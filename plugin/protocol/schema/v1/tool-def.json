@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.local/schema/tool-def.json",
+  "title": "PluginToolDef",
+  "description": "插件声明的单个工具。name 是局部名，系统会拼成 <plugin_id>.<name>。",
+  "type": "object",
+  "required": ["name", "description", "parameters"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "description": "局部名，只能是字母/数字/下划线/连字符，禁止点号（点号是命名空间分隔符）。",
+      "examples": ["create_issue", "list-repos"]
+    },
+    "chinese_name": {
+      "type": "string",
+      "description": "中文展示名。缺省时系统用 name 代替。",
+      "examples": ["创建 Issue"]
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "发给 LLM 看的工具描述，直接决定模型是否在正确时机调用它。请写清「什么时候该用」，而不只是「它做什么」。"
+    },
+    "parameters": {
+      "$ref": "#/$defs/parameterSchema"
+    },
+    "view_html": {
+      "type": "string",
+      "description": "可选的参数视图 HTML。用户确认工具调用时，系统把该次调用的 input 注入为 window.__AGENT_DATA，并在 sandbox=\"allow-scripts\" 的 iframe 内渲染。禁止依赖同源能力或网络请求。"
+    }
+  },
+  "$defs": {
+    "parameterSchema": {
+      "type": "object",
+      "description": "标准 JSON Schema，描述工具入参。约定根为 type: object。每个属性都应有 description。",
+      "required": ["type", "properties"],
+      "properties": {
+        "type": { "const": "object" },
+        "properties": {
+          "type": "object",
+          "additionalProperties": { "type": "object" }
+        },
+        "required": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+node_modules
+dist
+
+# 构建产物 / 工具缓存
+*.tsbuildinfo
+*.log
+pnpm-debug.log*

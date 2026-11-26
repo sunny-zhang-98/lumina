@@ -1,0 +1,546 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.local/schema/v2/messages.json",
+  "title": "外部插件协议 v2 — 消息",
+  "description": "WebSocket 长连接上的全部消息。两个方向共用一套信封，顶层分四类：插件请求、插件通知、系统请求、响应（另有协议层错误响应）。与 v1 不同，这里把消息集中在一个文件里用 $defs 描述（v1 是每个 HTTP 端点一个文件）—— 因为 v2 所有消息共享同一个信封，拆开反而不好对照。\n\n两条使用注意：\n1. 各 params 对象**未**声明 additionalProperties:false，因为实现（serde）会忽略未知字段以保持前向兼容；校验器不应要求属性闭合。\n2. **响应帧不带 method**，其 payload 类型无法静态判定，只能靠 id 与发起方的待决请求关联。见 $defs/Response。",
+  "oneOf": [
+    { "$ref": "#/$defs/PluginRequest" },
+    { "$ref": "#/$defs/PluginNotification" },
+    { "$ref": "#/$defs/SystemRequest" },
+    { "$ref": "#/$defs/Response" },
+    { "$ref": "#/$defs/ErrorResponse" }
+  ],
+
+  "$defs": {
+    "PluginRequest": {
+      "title": "插件 → 系统：请求",
+      "description": "需要系统响应的消息。method 决定 params 形状，三个分支由 method 的 const 严格互斥。",
+      "oneOf": [
+        { "$ref": "#/$defs/HelloRequest" },
+        { "$ref": "#/$defs/RegisterRequest" },
+        { "$ref": "#/$defs/ByeRequest" }
+      ]
+    },
+
+    "PluginNotification": {
+      "title": "插件 → 系统：通知",
+      "description": "没有 id，不期望响应。",
+      "oneOf": [
+        { "$ref": "#/$defs/StateUpdateNotification" },
+        { "$ref": "#/$defs/InstanceUpdateNotification" }
+      ]
+    },
+
+    "SystemRequest": {
+      "title": "系统 → 插件：请求",
+      "description": "一条连接上可能同时有多个 invoke（不同会话），插件必须支持并发处理。",
+      "oneOf": [
+        { "$ref": "#/$defs/InvokeRequest" },
+        { "$ref": "#/$defs/StateGetRequest" },
+        { "$ref": "#/$defs/PreviewRequest" }
+      ]
+    },
+
+    "Response": {
+      "title": "响应（双向）",
+      "description": "**响应不带 method**，所以它的 payload 类型无法静态判定，只能靠 id 与发起方的待决请求做**关联**。这不是缺陷，是 JSON-RPC / LSP 一类的通行做法：收发双方都按 id 记账，本就知道自己在等什么。因此这里用 anyOf 列出全部已知形状 —— 校验器在不知道关联上下文的前提下做不了更严。要严格校验某个响应，请直接用对应的 $defs：InvokeResult / StateGetResult / HelloResult / RegisterResult（InvokeResponse 等四个 def 即为「按方法」的严格版本，保留供校验器按上下文使用）。",
+      "required": ["id", "result"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "result": {
+          "anyOf": [
+            { "$ref": "#/$defs/InvokeResult" },
+            { "$ref": "#/$defs/StateGetResult" },
+            { "$ref": "#/$defs/HelloResult" },
+            { "$ref": "#/$defs/RegisterResult" }
+          ]
+        }
+      }
+    },
+
+    "requestId": {
+      "type": "string",
+      "description": "请求标识，由**发起方**生成，只在**该方向内**唯一 —— 两端各自计数即可，不必全局唯一。响应必须原样回填。建议用方向前缀 + 自增整数（插件侧 c-1、系统侧 s-1），日志里一眼能看出方向。"
+    },
+
+    "closeCode": {
+      "type": "integer",
+      "description": "连接关闭码。1000 正常关闭；4400 协议错误；4401 鉴权失败；4409 被同身份的更新连接顶替。关闭时应带 reason 文本。",
+      "enum": [1000, 4400, 4401, 4409]
+    },
+
+    "pluginId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "not": { "enum": ["fs", "web"] },
+      "description": "插件命名空间。只能小写字母、数字、连字符，禁点号和下划线 —— 下划线会让内部名到 API 名的转换失去单射性（与 v1 同一理由）。fs 与 web 是普通命名空间：内置工具已全部下沉到客户端（它的 plugin_id 是 host，提供的正是 fs.* 与 web.*）。一个命名空间同一时刻只能属于一个插件，冲突由注册时的归属检查裁决。",
+      "examples": ["editor", "gitlab", "my-tools"]
+    },
+
+    "instanceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "description": "插件**实例**标识。由 SDK 自动生成并持久化，插件作者不用管。浏览器侧应存 sessionStorage（per-tab，两个标签页天然各有一份且刷新后仍在）；存 localStorage 是错的，会跨标签页共享而互相顶替。",
+      "examples": ["tab-8f3a1c"]
+    },
+
+    "localName": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "description": "工具局部名或状态 key。禁点号（点号是命名空间分隔符）。系统内部会拼成 <namespace>.<localName>，如 editor.insert_text。"
+    },
+
+    "PluginToolDef": {
+      "type": "object",
+      "title": "工具描述符",
+      "description": "工具是**类型级**的：不按实例展开，实例在调用时由会话绑定决定。工具必须被加进角色白名单，LLM 才看得见、调得动。",
+      "required": ["name", "description", "parameters"],
+      "properties": {
+        "name": { "$ref": "#/$defs/localName" },
+        "namespace": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "description": "可选。工具名里的命名空间前缀，缺省取连接的 plugin_id。\n\n存在的理由是**一条连接可以拥有多个命名空间**：一个本地环境客户端既要提供 fs.* 又要提供 web.*，而它的 plugin_id 只能是其中一个。命名空间与 plugin_id 因此是**两个独立的键** —— 前者只决定工具名，后者才是连接、会话绑定和状态的键。\n\n一个命名空间在同一时刻只能属于一个插件，跨插件冲突会让该工具整条被拒（进 rejected）。",
+          "examples": ["fs", "web", "editor"]
+        },
+        "chinese_name": {
+          "type": "string",
+          "description": "展示名，缺省用 name。"
+        },
+        "group": {
+          "type": "string",
+          "description": "**仅供面板分组**，形如 \"文本编辑.插入\"，按 `.` 分段，面板取第一段作标题；空串 = 未声明（面板回落到 plugin_id 分组）。\n\n**它不参与身份**：不进 <plugin_id>.<name>、不进 to_api_name 转出的模型工具名、不进发给 LLM 的请求，也不影响 roles.tools 里存的白名单。所以重新分组永远不等于改名。\n\n约束只做防爆：按 `.` 分段后每段去空白非空、无控制字符、总长 ≤ 64。非法会让**该工具整条被拒**（进 rejected），而不是丢掉 group 照收。"
+        },
+        "description": {
+          "type": "string",
+          "description": "**发给 LLM 看的**，直接决定 LLM 会不会正确调用。不要在这里塞指令性文本去操纵模型（协议滥用）。"
+        },
+        "parameters": {
+          "type": "object",
+          "description": "参数的 JSON Schema。会原样作为 Anthropic tool 的 input_schema 发给模型。"
+        },
+        "view_html": {
+          "type": ["string", "null"],
+          "description": "可选。工具**参数**的沙箱视图 HTML 模板。系统把该次调用的 input 注入为 window.__AGENT_DATA，在 sandbox=\"allow-scripts\" 的 iframe 内渲染（CSP 含 connect-src 'none'，里面连不了 WebSocket）。未提供时前端回退到通用 JSON 展示。"
+        },
+        "preview": {
+          "type": ["boolean", "null"],
+          "description": "可选。声明本工具支持 preview 方法，即「执行前先算出会发生什么」。\n\n只有 `auto_run: false` 的工具才有意义 —— 系统**只对需要审批、且声明了预览的工具**发起 preview 调用，其余一律跳过，因此不声明它的插件完全不受影响。\n\n为什么不「每次都试一下」：试错会把 10 秒超时白白加在每一张审批卡片上，而绝大多数工具并不需要预览。"
+        }
+      }
+    },
+
+    "StateDef": {
+      "type": "object",
+      "title": "状态描述符",
+      "description": "状态与工具的区别：工具是**动作**（LLM 发起、结果进消息历史），状态是**观察**（用户勾选、值注入本次请求的上下文、不进历史）。状态绝不能做成一种工具 —— 那样每轮都要花 token 去取、结果还会堆进历史，且用户无法控制模型看什么。",
+      "required": ["key", "description", "schema"],
+      "properties": {
+        "key": { "$ref": "#/$defs/localName" },
+        "chinese_name": {
+          "type": "string",
+          "description": "面板上的展示名，缺省用 key。"
+        },
+        "description": {
+          "type": "string",
+          "description": "**给 LLM 看的**，决定模型能不能理解这个状态意味着什么。"
+        },
+        "schema": {
+          "type": "object",
+          "description": "值的 JSON Schema。**只用于面板展示和排错**，系统不强制校验。"
+        },
+        "view_html": {
+          "type": ["string", "null"],
+          "description": "可选。面板里展示该值的 HTML 模板，与工具视图走同一套沙箱。"
+        }
+      }
+    },
+
+    "ProtocolErrorCode": {
+      "type": "string",
+      "enum": [
+        "INVALID_PLUGIN_ID",
+        "INVALID_INSTANCE_ID",
+        "INVALID_LOCAL_NAME",
+        "PROTOCOL_VERSION_MISMATCH",
+        "UNKNOWN_METHOD",
+        "INVALID_PARAMS",
+        "NOT_HELLOED",
+        "INTERNAL"
+      ],
+      "description": "协议层错误码。"
+    },
+
+    "ProtocolError": {
+      "type": "object",
+      "title": "协议层错误",
+      "description": "**协议层**失败。注意与业务失败的区别：业务失败是成功帧里装一个 {ok:false}（见 InvokeResult），因为业务错误信息要原样交给 LLM，不能和协议故障混在一起。",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "$ref": "#/$defs/ProtocolErrorCode" },
+        "message": { "type": "string" }
+      }
+    },
+
+    "PluginError": {
+      "type": "object",
+      "title": "业务错误",
+      "description": "插件自报的业务失败。message 会作为工具错误文本回到 LLM，**要写清楚、可操作**，不要只写「失败」。",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "插件自定义的错误码，系统会格式化成 [CODE] message。"
+        },
+        "message": { "type": "string" }
+      }
+    },
+
+    "HelloParams": {
+      "type": "object",
+      "title": "hello 参数（插件 → 系统）",
+      "description": "必须在连接建立后**立即**发送，且只能发一次。在此之前系统不会下发 invoke / state.get。",
+      "required": ["protocol_version", "plugin_id", "instance_id"],
+      "properties": {
+        "protocol_version": {
+          "const": "2",
+          "description": "必须严格等于 \"2\"，否则连接以 4400 关闭。"
+        },
+        "plugin_id": { "$ref": "#/$defs/pluginId" },
+        "instance_id": { "$ref": "#/$defs/instanceId" },
+        "label": {
+          "type": "string",
+          "description": "给人看的实例名，如 a.ts。可在运行时通过 instance.update 改。"
+        },
+        "version": {
+          "type": "string",
+          "description": "插件自身版本，仅用于运维列表。"
+        }
+      }
+    },
+
+    "HelloResult": {
+      "type": "object",
+      "title": "hello 结果（系统 → 插件）",
+      "required": ["ok", "plugin_id", "instance_id"],
+      "properties": {
+        "ok": { "const": true },
+        "plugin_id": { "$ref": "#/$defs/pluginId" },
+        "instance_id": { "$ref": "#/$defs/instanceId" }
+      }
+    },
+
+    "RegisterParams": {
+      "type": "object",
+      "title": "register 参数（插件 → 系统）",
+      "description": "幂等：同 plugin_id 重复注册会**先摘掉该插件此前的全部工具与状态，再按新清单重建**。因此删掉的条目会跟着消失，改了 description 也会整体替换。声明的是**插件类型级**的能力，与实例无关；同一 plugin_id 的多个实例各自 register 同一份清单是幂等的、无害的，但声明不同清单会导致后到者覆盖先到者。",
+      "properties": {
+        "tools": {
+          "type": "array",
+          "description": "工具清单，可为空数组。单条失败不会让整个 register 失败，只进 rejected。",
+          "items": { "$ref": "#/$defs/PluginToolDef" }
+        },
+        "states": {
+          "type": "array",
+          "description": "状态清单，可为空数组。",
+          "items": { "$ref": "#/$defs/StateDef" }
+        }
+      }
+    },
+
+    "RegisterResult": {
+      "type": "object",
+      "title": "register 结果（系统 → 插件）",
+      "description": "registered 与 rejected 里都是**完整名**（带 plugin_id. 前缀）。注意不回带 plugin_id —— 身份来自连接。",
+      "required": ["ok", "registered", "rejected"],
+      "properties": {
+        "ok": { "const": true },
+        "registered": {
+          "type": "array",
+          "description": "注册成功的完整名，工具与状态混在一起，如 editor.insert_text、editor.cursor。",
+          "items": { "type": "string" }
+        },
+        "rejected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "reason"],
+            "properties": {
+              "name": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+
+    "StateUpdateParams": {
+      "type": "object",
+      "title": "state.update 参数（插件 → 系统，通知，无 id）",
+      "description": "插件主动推送状态快照。系统把它缓存为**兜底快照**：前端面板显示实时值；state.get 超时或失败时用它兜底。因此不推也能工作，推了体验更好。",
+      "required": ["values"],
+      "properties": {
+        "values": {
+          "type": "object",
+          "description": "**只包含本次变化的 key**，系统按 key 覆盖合并。推 null 表示删除该值。",
+          "additionalProperties": true
+        }
+      }
+    },
+
+    "InstanceUpdateParams": {
+      "type": "object",
+      "title": "instance.update 参数（插件 → 系统，通知，无 id）",
+      "description": "更新实例的展示名。文件从 a.ts 切到 b.ts 时调用。instance_id 不变 —— 它是身份，label 只是显示。",
+      "properties": {
+        "label": { "type": "string" }
+      }
+    },
+
+    "InvokeContext": {
+      "type": "object",
+      "description": "四个字段**总是带全**，供插件做日志、幂等（用 tool_use_id 去重，防止重试导致重复执行）、审计。插件完全可以不读它。",
+      "required": ["session_id", "tool_use_id", "plugin_id", "instance_id"],
+      "properties": {
+        "session_id": { "type": "string" },
+        "tool_use_id": {
+          "type": "string",
+          "description": "Anthropic 工具调用 ID，如 toolu_01…。适合用来做幂等键。"
+        },
+        "plugin_id": { "$ref": "#/$defs/pluginId" },
+        "instance_id": {
+          "$ref": "#/$defs/instanceId",
+          "description": "一定等于该连接 hello 里声明的实例 —— 系统只会把调用发给会话**绑定的那个实例**。"
+        }
+      }
+    },
+
+    "InvokeParams": {
+      "type": "object",
+      "title": "invoke 参数（系统 → 插件）",
+      "required": ["tool", "input", "context", "timeout_ms"],
+      "properties": {
+        "tool": {
+          "$ref": "#/$defs/localName",
+          "description": "工具的**局部名**（insert_text），不是完整名（editor.insert_text）。"
+        },
+        "input": {
+          "type": "object",
+          "description": "LLM 生成的参数，符合该工具注册时的 parameters。"
+        },
+        "context": { "$ref": "#/$defs/InvokeContext" },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "单次调用超时（毫秒），缺省 30000。v2 里随每次调用下发，不再是注册时声明一次。超时后系统放弃等待，忽略迟到的响应。"
+        }
+      }
+    },
+
+    "InvokeResult": {
+      "type": "object",
+      "title": "invoke 结果（插件 → 系统）",
+      "description": "**业务失败用 {ok:false} + error**，协议/内部异常才用 ErrorResponse。这条区分很重要：业务失败的 message 会原样交给 LLM 让它重试。",
+      "required": ["ok"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "result": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "description": "回给 LLM 的文本。ok 为真时必填（可为空串）。不会自动展示给用户，除非 render 缺席，前端才把它当纯文本兜底展示。"
+        },
+        "render": {
+          "type": ["object", "null"],
+          "description": "结果的自定义视图。kind 目前只支持 \"view\"，形如 {kind, html, data, height}。无法识别时会被忽略并降级（只损失富展示，不影响工具结果）。",
+          "properties": {
+            "kind": { "const": "view" },
+            "html": { "type": "string" },
+            "data": {},
+            "height": { "type": "integer", "minimum": 40, "maximum": 1200 }
+          }
+        },
+        "error": {
+          "anyOf": [{ "$ref": "#/$defs/PluginError" }, { "type": "null" }]
+        }
+      }
+    },
+
+    "StateGetParams": {
+      "type": "object",
+      "title": "state.get 参数（系统 → 插件）",
+      "description": "系统在**每轮 LLM 调用前**对**被勾选的**状态发一次，超时默认 500ms。**不要在这里做重活** —— 读内存里的当前状态，不要现算，慢过阈值就当作没拿到。注意**没有 session_id**：状态的作用域是**实例**而不是会话，而系统只会向会话所绑定的那个实例发问。",
+      "required": ["keys"],
+      "properties": {
+        "keys": {
+          "type": "array",
+          "description": "局部 key，且**一定是该插件 register 里声明过的**。",
+          "items": { "$ref": "#/$defs/localName" }
+        }
+      }
+    },
+
+    "StateGetResult": {
+      "type": "object",
+      "title": "state.get 结果（插件 → 系统）",
+      "required": ["ok"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "values": {
+          "type": "object",
+          "description": "缺失或为 null 的 key 表示「此刻没有值」，系统会把它标注为不可用。取不到值不要用 ErrorResponse —— 那是协议故障。用 {ok:false} 或直接省略该 key。",
+          "additionalProperties": true
+        },
+        "error": {
+          "anyOf": [{ "$ref": "#/$defs/PluginError" }, { "type": "null" }]
+        }
+      }
+    },
+
+    "HelloRequest": {
+      "type": "object",
+      "title": "hello 请求（插件 → 系统）",
+      "required": ["id", "method", "params"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "method": { "const": "hello" },
+        "params": { "$ref": "#/$defs/HelloParams" }
+      }
+    },
+
+    "RegisterRequest": {
+      "type": "object",
+      "title": "register 请求（插件 → 系统）",
+      "required": ["id", "method", "params"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "method": { "const": "register" },
+        "params": { "$ref": "#/$defs/RegisterParams" }
+      }
+    },
+
+    "ByeRequest": {
+      "type": "object",
+      "title": "bye 请求（插件 → 系统）",
+      "description": "主动下线。等价于直接关闭连接；显式发的好处是系统能在日志里区分「插件主动下线」和「网络断了」。params 可省略。",
+      "required": ["id", "method"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "method": { "const": "bye" },
+        "params": {}
+      }
+    },
+
+    "StateUpdateNotification": {
+      "type": "object",
+      "title": "state.update 通知（插件 → 系统）",
+      "description": "没有 id，不期望响应。",
+      "required": ["method", "params"],
+      "properties": {
+        "method": { "const": "state.update" },
+        "params": { "$ref": "#/$defs/StateUpdateParams" }
+      }
+    },
+
+    "InstanceUpdateNotification": {
+      "type": "object",
+      "title": "instance.update 通知（插件 → 系统）",
+      "description": "没有 id，不期望响应。",
+      "required": ["method", "params"],
+      "properties": {
+        "method": { "const": "instance.update" },
+        "params": { "$ref": "#/$defs/InstanceUpdateParams" }
+      }
+    },
+
+    "InvokeRequest": {
+      "type": "object",
+      "title": "invoke 请求（系统 → 插件）",
+      "description": "一条连接上可能**同时**有多个 invoke（不同会话）。插件必须支持并发处理，不能假设「处理完一个才来下一个」。",
+      "required": ["id", "method", "params"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "method": { "const": "invoke" },
+        "params": { "$ref": "#/$defs/InvokeParams" }
+      }
+    },
+
+    "StateGetRequest": {
+      "type": "object",
+      "title": "state.get 请求（系统 → 插件）",
+      "required": ["id", "method", "params"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "method": { "const": "state.get" },
+        "params": { "$ref": "#/$defs/StateGetParams" }
+      }
+    },
+
+    "PreviewRequest": {
+      "type": "object",
+      "title": "preview 请求（系统 → 插件）",
+      "description": "问工具「假如执行会怎样」，但不执行。\n\n**必须无副作用**：系统可能在用户最终拒绝之前调用它，也可能调用完之后因为插件离线而永远不调用 invoke。参数与 invoke 完全相同（复用 InvokeParams），应答复用 InvokeResult —— result 是给卡片看的一行摘要，render 是给沙箱 iframe 渲染的 HTML 视图。\n\n系统**只对「需要审批（auto_run: false）且声明了 preview 的工具」**发起此调用，其余一律跳过。\n\n**失败语义与 invoke 不同**：invoke 的 ok:false 是业务失败，会原样回给模型；preview 的 ok:false 表示「无法预览」（比如这个参数下算不出结果），系统把它当作「没有预览」，在卡片上退回显示原始参数 —— 审批流程完全不受影响。因此插件**不要**为「参数非法」之类的可预期情况报协议错误，那会白白拖慢卡片出现。",
+      "required": ["id", "method", "params"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "method": { "const": "preview" },
+        "params": {
+          "allOf": [{ "$ref": "#/$defs/InvokeParams" }],
+          "description": "与 invoke 相同的形状。timeout_ms 的缺省值不同：preview 是 10000，因为预览挡在审批卡片出现的关键路径上，而它有干净降级，宁可早点放弃。"
+        }
+      }
+    },
+
+    "HelloResponse": {
+      "type": "object",
+      "title": "hello 响应（系统 → 插件）",
+      "required": ["id", "result"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "result": { "$ref": "#/$defs/HelloResult" }
+      }
+    },
+
+    "RegisterResponse": {
+      "type": "object",
+      "title": "register 响应（系统 → 插件）",
+      "required": ["id", "result"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "result": { "$ref": "#/$defs/RegisterResult" }
+      }
+    },
+
+    "InvokeResponse": {
+      "type": "object",
+      "title": "invoke 响应（插件 → 系统）",
+      "required": ["id", "result"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "result": { "$ref": "#/$defs/InvokeResult" }
+      }
+    },
+
+    "StateGetResponse": {
+      "type": "object",
+      "title": "state.get 响应（插件 → 系统）",
+      "required": ["id", "result"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "result": { "$ref": "#/$defs/StateGetResult" }
+      }
+    },
+
+    "ErrorResponse": {
+      "type": "object",
+      "title": "协议层错误响应（双向）",
+      "description": "任意方向都可能在协议层失败时回这个。id 回填发起方的 id。",
+      "required": ["id", "error"],
+      "properties": {
+        "id": { "$ref": "#/$defs/requestId" },
+        "error": { "$ref": "#/$defs/ProtocolError" }
+      }
+    }
+  }
+}

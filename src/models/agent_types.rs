@@ -1,0 +1,529 @@
+use crate::tools::ToolRender;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+// ── Anthropic API 类型定义 ──────────────────────────────────────────────────
+// 与 Anthropic Messages API 对齐的消息格式，支持文本、思考、工具调用等混合内容
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnthropicMessage {
+    pub role: String,
+    pub content: Vec<ContentBlock>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ContentBlock {
+    #[serde(rename = "text")]
+    Text { text: String },
+    #[serde(rename = "thinking")]
+    Thinking { thinking: String, signature: String },
+    #[serde(rename = "redacted_thinking")]
+    RedactedThinking { data: String },
+    #[serde(rename = "tool_use")]
+    ToolUse { id: String, name: String, input: Value },
+    #[serde(rename = "tool_result")]
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+        /// 工具**未成功执行**（被拒 / 报错）时为 `true`。
+        ///
+        /// Anthropic 靠它区分「工具失败了」与「工具成功返回了这串文本」——
+        /// 不设的话，拒绝会被模型当成一次正常返回，于是它只会换个工具继续试。
+        /// 正常结果保持 `false`，序列化时该字段被跳过。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_error: bool,
+    },
+    #[serde(other)]
+    UnknownBlock,
+}
+
+/// 系统提示的一个块。
+///
+/// Anthropic 的 `system` 既接受字符串、也接受块数组。这里用数组是为了把**静态的
+/// 角色提示**与**每轮都变的环境状态**分成两个块：静态块在前、状态块在最后。
+///
+/// 顺序是有意的 —— 将来要开 prompt caching（`cache_control`）时，只需在静态块
+/// 尾部打标记，尾部那个每轮都变的状态块不会让前面的缓存整体失效。目前代码库里
+/// 还没有任何缓存标记，但把块切开是开缓存的前提，先切好不必再动调用方。
+#[derive(Debug, Clone, Serialize)]
+pub struct SystemBlock {
+    /// 恒为 `"text"`，固定值是为了让块类型可扩展时不必改调用方
+    #[serde(rename = "type")]
+    pub(crate) block_type: &'static str,
+    pub(crate) text: String,
+}
+
+impl SystemBlock {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self { block_type: "text", text: text.into() }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct AnthropicRequest<'a> {
+    pub(crate) model: String,
+    pub(crate) max_tokens: u32,
+    pub(crate) messages: &'a [AnthropicMessage],
+    pub(crate) tools: &'a [Value],
+    pub(crate) stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) system: Option<&'a [SystemBlock]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) thinking: Option<ThinkingConfig>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type")]
+pub(crate) enum ThinkingConfig {
+    #[serde(rename = "enabled")]
+    Enabled { budget_tokens: u32 },
+    #[serde(rename = "disabled")]
+    Disabled,
+}
+
+/// 上游一次 LLM 调用的 token 用量。
+///
+/// 字段全部带 `#[serde(default)]`：provider 之间差异很大，缺字段按 0 算，
+/// 绝不因为少一个数字就让**整条流**解析失败（那会连带把回答也弄丢）。
+///
+/// 口径（对 DeepSeek 的 Anthropic 兼容层实测确认）：`input_tokens` 与
+/// `cache_read_input_tokens` **互斥**，后者不含在前者里。所以总消耗是四者
+/// **相加**，不是「取其一」—— 漏掉缓存项会让长会话的总数显著偏低
+/// （实测：命中缓存后 input 从 250 掉到 122，那 128 挪进了 cache_read）。
+/// 真 Anthropic 同一口径。合计由前端求和，后端只负责如实透传这四个数。
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct TokenUsage {
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_read_input_tokens: u64,
+    #[serde(default)]
+    pub cache_creation_input_tokens: u64,
+}
+
+impl TokenUsage {
+    /// 用一份新的快照覆盖自己，**只覆盖非零字段**。
+    ///
+    /// `message_delta` 里带的是完整快照（实测确认），但各 provider 报的字段集
+    /// 不一定齐 —— 用「非零才覆盖」而不是整体赋值，是为了让缺失的字段退回
+    /// `#[serde(default)]` 的 0 时**不会把 `message_start` 已经填好的值抹掉**。
+    /// usage 是单调累加量、0 只表示「没报」，所以这个合并规则是安全的。
+    pub fn merge(&mut self, other: &TokenUsage) {
+        if other.input_tokens > 0 {
+            self.input_tokens = other.input_tokens;
+        }
+        if other.output_tokens > 0 {
+            self.output_tokens = other.output_tokens;
+        }
+        if other.cache_read_input_tokens > 0 {
+            self.cache_read_input_tokens = other.cache_read_input_tokens;
+        }
+        if other.cache_creation_input_tokens > 0 {
+            self.cache_creation_input_tokens = other.cache_creation_input_tokens;
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type")]
+#[allow(dead_code)]
+pub(crate) enum SseData {
+    #[serde(rename = "message_start")]
+    MessageStart { message: MessageStartInfo },
+    #[serde(rename = "content_block_start")]
+    ContentBlockStart {
+        index: u32,
+        content_block: ContentBlockStart,
+    },
+    #[serde(rename = "content_block_delta")]
+    ContentBlockDelta { index: u32, delta: Delta },
+    #[serde(rename = "content_block_stop")]
+    ContentBlockStop { index: u32 },
+    #[serde(rename = "message_delta")]
+    MessageDelta {
+        delta: MessageDeltaInfo,
+        /// ⚠️ `usage` 是 `delta` 的**兄弟**，不在 `delta` 里面 ——
+        /// 真实载荷长这样：
+        /// `{"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{...}}`
+        /// 曾按 Anthropic 文档的直觉把它声明进 `MessageDeltaInfo`，结果
+        /// `output_tokens` 恒为 0（`stream::tests` 抓到的）。
+        #[serde(default)]
+        usage: Option<TokenUsage>,
+    },
+    #[serde(rename = "message_stop")]
+    MessageStop,
+    #[serde(rename = "ping")]
+    Ping,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ContentBlockStart {
+    #[serde(rename = "type")]
+    pub(crate) block_type: String,
+    #[serde(default)]
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) text: String,
+    #[serde(default)]
+    pub(crate) input: Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type")]
+pub(crate) enum Delta {
+    #[serde(rename = "text_delta")]
+    TextDelta { text: String },
+    #[serde(rename = "input_json_delta")]
+    InputJsonDelta { partial_json: String },
+    #[serde(rename = "thinking_delta")]
+    ThinkingDelta { thinking: String },
+    #[serde(rename = "signature_delta")]
+    SignatureDelta { signature: String },
+    #[serde(other)]
+    Unknown,
+}
+
+/// `message_start` 里那条完整 message 对象。**只声明我们用得上的字段** ——
+/// 其余（id / role / content / model ...）serde 默认忽略。
+///
+/// 这里以前是裸的 `serde_json::Value`，`usage` 就躺在里面但没人读，
+/// 于是每次调用的用量被静默丢掉。
+#[derive(Debug, Deserialize)]
+pub(crate) struct MessageStartInfo {
+    #[serde(default)]
+    pub(crate) usage: TokenUsage,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct MessageDeltaInfo {
+    pub(crate) stop_reason: Option<String>,
+}
+
+// ── SSE 事件（发送给前端）─────────────────────────────────────────────────
+// 这是前后端通信的核心协议，每个事件对应前端的一种 UI 更新
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type")]
+pub enum SseEvent {
+    #[serde(rename = "session")]
+    Session { session_id: String },
+    #[serde(rename = "message_start")]
+    MessageStart { message_id: String },
+    #[serde(rename = "thinking")]
+    Thinking { thinking: String },
+    #[serde(rename = "text_delta")]
+    TextDelta { text: String },
+    #[serde(rename = "tool_call")]
+    ToolCall {
+        id: String,
+        name: String,
+        input: Value,
+    },
+    #[serde(rename = "tool_result")]
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+        /// 结果型富渲染描述符（如插件的自定义视图）。缺省时前端回退到 result_html 模板。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        render: Option<ToolRender>,
+        /// 工具**未成功执行**（被拒 / 中断）时为 `true`。前端据此把该工具显示为
+        /// 「已拒绝」而非「已确认」。正常结果保持 `false`，序列化时跳过该字段。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_error: bool,
+        /// 真正干活的工具名。只有元工具（`tool.invoke`）会填 —— 前端拿它渲染
+        /// 卡片（参数模板 / 插件视图 / 标题）。缺省时用外层 `tool_use` 的名字。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_name: Option<String>,
+    },
+    #[serde(rename = "tool_approval_required")]
+    ToolApprovalRequired {
+        message_id: String,
+        id: String,
+        name: String,
+        input: Value,
+        /// 预览的一行摘要（工具说「假如执行会怎样」）。没有预览时为 `None`。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        /// 预览的富视图，前端塞进沙箱 iframe 渲染。没有预览时为 `None`。
+        ///
+        /// **只在本次事件里存在** —— 预览不进 DB（工具历史里存的是原始参数，
+        /// 效果是运行时的、可重新问插件要的）。所以刷新页面后前端得重新取一次，
+        /// 见 `GET /api/preview`。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        render: Option<ToolRender>,
+        /// 工具策略强制转人工时给出的理由（如「删除操作必须确认」）。
+        /// 角色本来就需审批、或用户自己设成 ask 时为空。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        policy_note: Option<String>,
+        /// 危险操作（danger 策略命中 risky）。前端渲染红色警报卡片。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        danger: bool,
+    },
+    /// 插件实例上线 / 离线 / 改名。前端面板据此实时更新，不必轮询 `/api/plugins`。
+    ///
+    /// 载荷嵌在 `event` 字段里而不是摊平：`PluginStatusEvent` 是内部标记枚举
+    /// （`kind` 区分三种），摊平会和本枚举自己的 `type` 标记挤在同一层，
+    /// serde 的 `flatten` 处理内部标记枚举时行为也不可靠。多一层最省心。
+    #[serde(rename = "plugin_status")]
+    PluginStatus {
+        event: crate::plugins::manager::PluginStatusEvent,
+    },
+    /// 本轮因预算耗尽 / 异常而**明确停下** —— 与「正常答完」区分开。
+    ///
+    /// 存在的理由：`done` 只表示「流结束了」，它同时覆盖了「模型说完了」和
+    /// 「模型被砍断了」。前端拿 `done` 无从分辨，只能表现成界面莫名不动。
+    /// 这个事件把后一种情况单独标出来，让界面能给出「继续」的入口。
+    #[serde(rename = "truncated")]
+    Truncated {
+        /// 命中的信任度档位 1..=5
+        level: u8,
+        /// 该档的输出上限，用于文案
+        max_tokens: u32,
+        /// 机器可读原因：`"max_tokens"` = 撞上档位上限；
+        /// `"unknown"` = 流在没有任何 stop_reason 的情况下结束了
+        reason: String,
+    },
+    /// **一次** LLM 调用的 token 用量（一个 agent loop 轮次里有几次工具往返
+    /// 就有几条）。前端逐条累加，得到本会话的累计值。
+    ///
+    /// 发的是增量而不是后端算好的累计值：累计值前端在加载会话时已经从
+    /// 每条消息的用量列求过和了，再让后端推一份「权威累计」就等于两份真相，
+    /// 迟早对不上。
+    ///
+    /// 载荷摊平而不是嵌一层：字段名与上游 usage 同名，前端拿到的数就是
+    /// provider 报的数，中间没有改名这一步可以出错。
+    #[serde(rename = "usage")]
+    Usage {
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_read_input_tokens: u64,
+        cache_creation_input_tokens: u64,
+    },
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "error")]
+    Error { message: String },
+}
+
+// ── 角色配置（运行时使用）────────────────────────────────────────────────
+// 从数据库角色表加载，包含 system prompt 和每个工具的 auto_run 设置。
+// tool_auto_run 的 key 集合即为该角色的工具白名单。
+
+#[derive(Debug, Clone)]
+pub struct RoleConfig {
+    pub system_prompt: String,
+    pub tool_auto_run: std::collections::HashMap<String, bool>,
+    /// 每个工具挂的策略链：工具名 → (blacklist 链, whitelist 链)。不在表里的工具 = 链为空。
+    pub tool_policies: std::collections::HashMap<String, crate::agent::policy::Chains>,
+    /// 全局危险策略：与工具绑定无关，所有工具调用都先跑一遍。
+    pub global_danger: Vec<crate::repositories::policy::Model>,
+    /// 角色绑定的默认模型 ID（可选）
+    pub default_model_id: Option<String>,
+    /// 角色默认的工作模式。会话可以在 `sessions.mode_id` 里覆盖它。
+    ///
+    /// `None` = 没配 —— 那时路径 B（元工具间接调用）一律拒绝。
+    pub mode_id: Option<uuid::Uuid>,
+    /// 角色默认勾选的插件状态，完整名 `<plugin_id>.<state_key>`。
+    ///
+    /// 类型级的，与实例无关（和工具白名单同一套规则）。会话可以在
+    /// `sessions.state_selection` 里覆盖它，见 [`crate::agent::state`]。
+    pub state_selection: Vec<String>,
+    /// 是否下发四个元工具（`tool.list` / `detail` / `invoke` / `request`）。
+    ///
+    /// `true` 时它们**不受白名单影响**一律下发，且本身固定放行 / 固定审批
+    /// （见 `agent::tool_exec`）。业务工具仍要经 `tool.invoke` 走工作模式。
+    pub meta_tools: bool,
+}
+
+/// 工作模式的运行时形态：`tool.invoke` 路径（路径 B）的放行策略。
+///
+/// 与 [`RoleConfig`] 的 `tool_auto_run` / `tool_policies` **互不叠加**：
+/// 角色那套管「模型直接调白色单里的工具」，这套管「元工具间接调用的工具」。
+#[derive(Debug, Clone, Default)]
+pub struct ModeConfig {
+    /// 工具名 → 是否自动放行。不在表里 = 未授权（不做「默认放行」的猜测）。
+    pub tool_auto_run: std::collections::HashMap<String, bool>,
+    /// 工具名 → 黑白名单策略链。不在表里 = 链为空。
+    pub tool_policies: std::collections::HashMap<String, crate::agent::policy::Chains>,
+    /// 全局危险策略。**是全局的，不属于某个模式** —— 两条路径都跑同一份。
+    /// 放在这里只是因为路径 B 的裁决需要它，不是因为它归这个模式。
+    pub global_danger: Vec<crate::repositories::policy::Model>,
+}
+
+impl ModeConfig {
+    /// 获取 auto_run 值；不在表里返回 `None`（视为未授权）。
+    pub fn auto_run_for(&self, name: &str) -> Option<bool> {
+        self.tool_auto_run.get(name).copied()
+    }
+}
+
+impl RoleConfig {
+    /// 工具是否在角色配置中（白名单）
+    pub fn has_tool(&self, name: &str) -> bool {
+        self.tool_auto_run.contains_key(name)
+    }
+
+    /// 获取 auto_run 值，不在配置中的工具返回 None（视为未授权）
+    pub fn auto_run_for(&self, name: &str) -> Option<bool> {
+        self.tool_auto_run.get(name).copied()
+    }
+}
+
+// ── LLM 客户端 ────────────────────────────────────────────────────────────
+// 封装对 Anthropic 兼容 API（如 DeepSeek）的 HTTP 调用，支持流式和非流式两种模式
+
+#[derive(Clone)]
+pub struct LlmClient {
+    client: reqwest::Client,
+    api_key: String,
+    base_url: String,
+    model: String,
+}
+
+impl LlmClient {
+    pub fn new(api_key: String, base_url: String, model: String) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            api_key,
+            base_url,
+            model,
+        }
+    }
+
+    /// 流式请求：返回一个 SSE 事件流，每条事件都是一个 ContentBlockStart/Delta/MessageStop
+    /// 使用 futures::stream::unfold 将字节流解析为结构化的 SseData 事件
+    pub async fn chat_stream(
+        &self,
+        messages: &[AnthropicMessage],
+        tools: &[Value],
+        system: Option<&[SystemBlock]>,
+        thinking: Option<ThinkingConfig>,
+        max_tokens: u32,
+    ) -> Result<
+        std::pin::Pin<Box<dyn futures::Stream<Item = Result<SseData, String>> + Send>>,
+        String,
+    > {
+        use futures::StreamExt;
+
+        // 构建流式请求
+        let req = AnthropicRequest {
+            model: self.model.clone(),
+            max_tokens,
+            messages,
+            tools,
+            stream: true,
+            system,
+            thinking,
+        };
+
+        let resp = self
+            .client
+            .post(format!("{}/v1/messages", self.base_url))
+            .header("x-api-key", &self.api_key)
+            .header("anthropic-version", "2023-06-01")
+            .json(&req)
+            .send()
+            .await
+            .map_err(|e| format!("请求失败: {e}"))?;
+
+        if !resp.status().is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            // 带上 max_tokens：provider 上限配错时报的 400 只有把请求值一起
+            // 报出来才能自我诊断，否则只看到一句「invalid max_tokens」无从对账。
+            return Err(format!("API 错误 (max_tokens={max_tokens}): {body}"));
+        }
+
+        let buffer = String::new();
+        let stream = resp.bytes_stream();
+
+        Ok(Box::pin(futures::stream::unfold(
+            (stream, buffer),
+            |(mut stream, mut buffer)| async move {
+                loop {
+                    if let Some(pos) = buffer.find('\n') {
+                        let line = buffer[..pos].trim_end_matches('\r').to_string();
+                        buffer = buffer[pos + 1..].to_string();
+
+                        if line.is_empty() || line.starts_with(':') {
+                            continue;
+                        }
+                        if let Some(data) = line.strip_prefix("data: ") {
+                            match serde_json::from_str::<SseData>(data) {
+                                Ok(event) => {
+                                    return Some((Ok(event), (stream, buffer)));
+                                }
+                                Err(e) => {
+                                    return Some((
+                                        Err(format!("SSE 解析错误: {e} — {data}")),
+                                        (stream, buffer),
+                                    ));
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    match stream.next().await {
+                        Some(Ok(chunk)) => {
+                            buffer.push_str(&String::from_utf8_lossy(&chunk));
+                        }
+                        Some(Err(e)) => {
+                            return Some((
+                                Err(format!("流读取错误: {e}")),
+                                (stream, buffer),
+                            ));
+                        }
+                        None => {
+                            return None;
+                        }
+                    }
+                }
+            },
+        )))
+    }
+
+    /// OpenAI 兼容接口的非流式调用（用于压缩，默认指向本地 Ollama）。
+    /// 走 `/v1/chat/completions`，与主 LLM 的 Anthropic 接口是两套协议。
+    /// `api_key` 为空时不带 Authorization 头（Ollama 无需认证）。
+    pub async fn openai_chat_once(
+        &self,
+        system: &str,
+        user_text: &str,
+        max_tokens: u32,
+    ) -> Result<String, String> {
+        let body = serde_json::json!({
+            "model": self.model,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user_text }
+            ],
+            "max_tokens": max_tokens,
+            "stream": false
+        });
+        let mut req = self
+            .client
+            .post(format!("{}/v1/chat/completions", self.base_url))
+            .json(&body);
+        if !self.api_key.is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", self.api_key));
+        }
+        let resp = req.send().await.map_err(|e| format!("请求失败: {e}"))?;
+        if !resp.status().is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("API 错误: {body}"));
+        }
+        let json: Value = resp.json().await.map_err(|e| format!("解析响应: {e}"))?;
+        let text = json["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        Ok(text)
+    }
+}

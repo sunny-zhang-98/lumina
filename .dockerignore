@@ -1,0 +1,73 @@
+# 构建上下文只留 Dockerfile 和要拷进镜像的二进制。
+# 没有这个文件的话，docker 会把 target/（几个 G）全部发给 daemon。
+#
+# 注意：docker 的 ! 规则不能跨越被排除的父目录 —— 父目录被排除后，
+# 里面的文件再用 ! 放行不生效。所以这里用“逐个排除”的写法，
+# 而不是“排除 /target 再放行”。新增产物路径时，记得同步改 Dockerfile 的 COPY。
+
+/target/debug
+/target/doc
+/target/package
+/target/tmp
+/target/release/build
+/target/release/deps
+/target/release/incremental
+/target/release/examples
+/target/x86_64-unknown-linux-musl/debug
+/target/x86_64-unknown-linux-musl/build
+/target/x86_64-unknown-linux-musl/deps
+/target/x86_64-unknown-linux-musl/incremental
+
+# 源码与依赖
+/src
+/crates
+/clients
+/plugin
+/frontend
+/node_modules
+/migrations
+/doc
+/plan
+/corpus
+/preview
+
+# 环境与秘钥
+.env
+.env.example
+
+# 版本控制与 IDE
+.git
+.gitignore
+.idea
+.vscode
+
+# 其他
+*.md
+README.md
+
+# 源码与依赖
+/src
+/crates
+/clients
+/plugin
+/frontend
+/node_modules
+/migrations
+/doc
+/plan
+/corpus
+/preview
+
+# 环境与秘钥
+.env
+.env.example
+
+# 版本控制与 IDE
+.git
+.gitignore
+.idea
+.vscode
+
+# 其他
+*.md
+README.md

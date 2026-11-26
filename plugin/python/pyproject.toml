@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-plugin"
+version = "0.1.0"
+description = "用 Python 给 agent 写外部插件：只写 run() / get() 回调，不用碰 WebSocket"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+keywords = ["agent", "plugin", "websocket"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+]
+dependencies = ["websockets>=12"]
+
+[project.urls]
+Homepage = "http://nexus.zhunny.com"
+
+[tool.hatch.build.targets.wheel]
+# 单模块结构：故意不做成包目录。`import agent_plugin` 保持不变，
+# 「想直接把文件拷进项目」的人也依然能拷。
+only-include = ["agent_plugin.py"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["agent_plugin.py", "README.md", "examples"]

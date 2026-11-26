@@ -1,0 +1,218 @@
+/**
+ * 深海主题 · UI 基础组件样式
+ * 全部以 ds- 前缀命名，独立类，不覆盖、不依赖现有任何选择器。
+ * 依赖 tokens.css 中的 CSS 变量。
+ */
+
+/* ══════════ 按钮 ══════════ */
+.ds-btn {
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface-2);
+  color: var(--ds-text);
+  padding: 6px 15px;
+  border-radius: var(--ds-r-md);
+  cursor: pointer;
+  font-size: .87rem;
+  font-weight: 500;
+  font-family: inherit;
+  transition: background .15s, transform .08s, box-shadow .15s, border-color .15s, color .15s;
+}
+.ds-btn:hover { background: var(--ds-surface-3); color: var(--ds-text-strong); }
+.ds-btn:active { transform: translateY(1px); }
+.ds-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+.ds-btn--primary {
+  position: relative; overflow: hidden;
+  background: var(--ds-primary);
+  color: var(--ds-primary-ink);
+  border-color: transparent;
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--ds-primary-glow), 0 4px 16px var(--ds-primary-glow);
+}
+.ds-btn--primary:hover {
+  background: var(--ds-primary-hover);
+  box-shadow: 0 0 0 1px var(--ds-primary-glow-strong), 0 6px 20px var(--ds-primary-glow-strong);
+}
+.ds-btn--ghost { background: transparent; border-color: transparent; color: var(--ds-text-dim); }
+.ds-btn--ghost:hover { background: var(--ds-surface-2); color: var(--ds-text); }
+.ds-btn--danger { background: transparent; border-color: var(--ds-danger-border); color: var(--ds-danger); }
+.ds-btn--danger:hover { background: var(--ds-danger-hover-bg); }
+.ds-btn--success { background: var(--ds-success); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
+.ds-btn--warning { background: var(--ds-warning); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
+.ds-btn--accent { background: var(--ds-accent); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
+.ds-btn--solid-danger { background: var(--ds-danger); color: #fff; border-color: transparent; font-weight: 600; }
+.ds-btn--success:hover, .ds-btn--warning:hover, .ds-btn--accent:hover, .ds-btn--solid-danger:hover { filter: brightness(1.1); }
+.ds-btn--sm { padding: 4px 11px; font-size: .8rem; }
+.ds-btn--xs { padding: 2px 8px; font-size: .75rem; }
+.ds-btn--lg { padding: 9px 22px; font-size: 1rem; }
+
+/* ══════════ 卡片 ══════════ */
+.ds-card {
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-lg);
+  padding: 18px;
+  box-shadow: var(--ds-shadow-sm);
+  transition: box-shadow .25s, border-color .25s, transform .25s;
+}
+.ds-card:hover {
+  box-shadow: var(--ds-shadow-md), 0 0 0 1px var(--ds-focus-ring);
+  border-color: var(--ds-border-strong);
+  transform: translateY(-2px);
+}
+.ds-card__title { color: var(--ds-text-strong); font-size: .95rem; font-weight: 600; margin-bottom: 3px; letter-spacing: -.01em; }
+.ds-card__desc { font-size: .84rem; color: var(--ds-text-soft); line-height: 1.55; }
+
+/* ══════════ 输入框 ══════════ */
+.ds-input,
+.ds-textarea {
+  width: 100%;
+  padding: 10px 14px;
+  background: var(--ds-input-bg);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-md);
+  color: var(--ds-text-strong);
+  font-size: .9rem;
+  font-family: inherit;
+  outline: none;
+  box-shadow: var(--ds-shadow-inset);
+  transition: border-color .2s, box-shadow .25s, background .2s;
+}
+.ds-input:hover, .ds-textarea:hover { border-color: var(--ds-border-strong); }
+.ds-input::placeholder, .ds-textarea::placeholder { color: var(--ds-text-dim); opacity: .85; }
+.ds-input:focus, .ds-textarea:focus {
+  background: var(--ds-input-bg-focus);
+  border-color: var(--ds-primary-border);
+  box-shadow: var(--ds-shadow-inset-soft), 0 0 0 3px var(--ds-focus-ring), 0 0 22px var(--ds-primary-glow-soft);
+}
+.ds-textarea { resize: vertical; min-height: 68px; }
+
+/* ══════════ 标签 Tag ══════════ */
+.ds-tag {
+  display: inline-block;
+  font-size: .66rem;
+  padding: 2px 8px;
+  border-radius: var(--ds-r-full);
+  font-weight: 600;
+  letter-spacing: .02em;
+  background: var(--ds-surface-3);
+  color: var(--ds-text-soft);
+}
+.ds-tag--coral   { background: rgba(255,129,104,.14); color: var(--ds-coral); }
+.ds-tag--success { background: rgba(94,214,160,.13);  color: var(--ds-success); }
+.ds-tag--warn    { background: rgba(255,200,87,.13);  color: var(--ds-warning); }
+.ds-tag--info    { background: var(--ds-primary-bg);  color: var(--ds-primary); }
+
+/* ══════════ 徽章 Badge ══════════ */
+.ds-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: .68rem; font-weight: 600;
+  padding: 2px 8px; border-radius: var(--ds-r-full);
+  border: 1px solid var(--ds-border-strong);
+  color: var(--ds-text-soft);
+}
+.ds-badge--solid { background: var(--ds-coral); color: #2a0f08; border-color: transparent; }
+.ds-badge--dot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+/* ══════════ 开关 Switch ══════════ */
+.ds-switch { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; }
+.ds-switch input { display: none; }
+.ds-switch__track {
+  width: 38px; height: 22px; border-radius: var(--ds-r-full); position: relative;
+  background: rgba(9,22,36,.7); border: 1px solid rgba(150,200,235,.16);
+  transition: background .25s, border-color .25s, box-shadow .25s;
+}
+.ds-switch__track::before {
+  content: ''; position: absolute; top: 2px; left: 2px;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: var(--ds-text-soft);
+  transition: transform .25s, background .25s;
+}
+.ds-switch input:checked + .ds-switch__track {
+  background: var(--ds-primary); border-color: transparent;
+  box-shadow: 0 0 14px var(--ds-primary-border-soft);
+}
+.ds-switch input:checked + .ds-switch__track::before {
+  transform: translateX(16px); background: var(--ds-primary-ink);
+}
+.ds-switch__label { font-size: .85rem; color: var(--ds-text-soft); }
+
+/* ══════════ 模态框壳 ══════════ */
+.ds-modal {
+  width: 100%; max-width: 420px;
+  background: var(--ds-surface-2);
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--ds-r-lg);
+  box-shadow: var(--ds-shadow-lg);
+  overflow: hidden;
+  color: var(--ds-text);
+}
+.ds-modal__head {
+  padding: 15px 18px; border-bottom: 1px solid var(--ds-border);
+  display: flex; align-items: center; gap: 8px;
+}
+.ds-modal__head h3 { font-size: .96rem; color: var(--ds-text-strong); font-weight: 600; }
+.ds-modal__head .ds-modal__close {
+  margin-left: auto; color: var(--ds-text-dim); cursor: pointer;
+  border: none; background: none; font-size: .9rem;
+}
+.ds-modal__body { padding: 18px; font-size: .87rem; color: var(--ds-text-soft); }
+.ds-modal__foot {
+  padding: 13px 18px; border-top: 1px solid var(--ds-border);
+  display: flex; gap: 8px; justify-content: flex-end;
+  background: rgba(9,22,36,.35);
+}
+
+/* 遮罩层（可选配合 ds-modal 使用） */
+.ds-overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  background: rgba(6, 16, 26, .62);
+  backdrop-filter: blur(3px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+}
+
+/* ══════════ 旧类名别名 ══════════
+ * 项目里历史遗留的 .btn / .btn-primary 等类名，统一指向 ds-btn 的样式，
+ * 避免在几十个组件里逐个改类名。视觉由 ds-btn 一处控制。
+ */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface-2);
+  color: var(--ds-text);
+  padding: 6px 15px;
+  border-radius: var(--ds-r-md);
+  cursor: pointer;
+  font-size: .87rem;
+  font-weight: 500;
+  font-family: inherit;
+  line-height: 1;          /* 锁定行高，避免 emoji 高度不一撑开容器 */
+  text-align: center;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background .15s, transform .08s, box-shadow .15s, border-color .15s, color .15s;
+}
+.btn:hover { background: var(--ds-surface-3); color: var(--ds-text-strong); text-decoration: none; }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+
+.btn-primary {
+  background: var(--ds-primary);
+  color: var(--ds-primary-ink);
+  border-color: transparent;
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--ds-primary-glow), 0 4px 16px var(--ds-primary-glow);
+}
+.btn-primary:hover { background: var(--ds-primary-hover); color: var(--ds-primary-ink); }
+.btn-ghost { background: transparent; border-color: transparent; color: var(--ds-text-dim); }
+.btn-ghost:hover { background: var(--ds-surface-2); color: var(--ds-text); }
+.btn-danger { background: transparent; border-color: var(--ds-danger-border); color: var(--ds-danger); }
+.btn-danger:hover { background: var(--ds-danger-hover-bg); color: var(--ds-danger); }
+.btn-accent  { background: var(--ds-accent);  color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
+.btn-success { background: var(--ds-success); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
+.btn-warning { background: var(--ds-warning); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
+.btn-accent:hover, .btn-success:hover, .btn-warning:hover { filter: brightness(1.1); }
+.btn-sm { padding: 4px 11px; font-size: .8rem; }
+.btn-xs { padding: 2px 8px; font-size: .75rem; }
+.btn-lg { padding: 9px 22px; font-size: 1rem; }

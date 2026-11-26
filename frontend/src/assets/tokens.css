@@ -1,0 +1,224 @@
+/**
+ * 深海主题 · Design Tokens
+ * 只定义 CSS 变量，不含任何具体元素样式，引入即可全局使用。
+ * 不覆盖、不依赖现有任何选择器，可安全引入。
+ */
+
+:root {
+  /* ── 环境底色：晴朗浅海，透亮不沉闷 ── */
+  --ds-bg: #0D1D2E;
+
+  /* ── 层级：海底 → 水面，逐级抬升 ── */
+  --ds-surface: #122437;
+  --ds-surface-2: #182C42;
+  --ds-surface-3: #203850;
+  --ds-border: rgba(150, 200, 235, 0.11);
+  --ds-border-strong: rgba(150, 200, 235, 0.22);
+  /* 极淡的中性底：引用块、内嵌代码等（比 surface-2 更轻，只作缀底不占层级） */
+  --ds-surface-muted: rgba(148, 163, 184, 0.08);
+
+  /* ── 半透明面板：让海浪在背后透出 ── */
+  --ds-panel: rgba(13, 29, 46, 0.55);      /* 主内容区 */
+  --ds-panel-strong: rgba(18, 36, 55, 0.72); /* 侧栏等，更实一点 */
+  --ds-glass-blur: blur(10px) saturate(1.1);
+
+  /* ── 输入框底：比面板更暗，向内凹陷，聚焦时提亮 ── */
+  --ds-input-bg: rgba(9, 22, 36, 0.72);
+  --ds-input-bg-focus: rgba(9, 22, 36, 0.5);
+
+  /* ── 文字：四级灰度，层次分明 ── */
+  --ds-text-strong: #F0F7FC;   /* 标题 */
+  --ds-text: #C2D4E2;          /* 正文 */
+  --ds-text-soft: #8AA5B8;     /* 次级 */
+  --ds-text-dim: #5E778C;      /* 弱字 */
+
+  /* ── 主色：海面天光，清透冷青 ── */
+  --ds-primary: #53C4EE;
+  --ds-primary-hover: #6FD2F6;
+  --ds-primary-ink: #06141E;   /* 主色上的文字色 */
+
+  /* ── 情感锚点：珊瑚橙，唯一的多巴胺主输出 ── */
+  --ds-coral: #FF8168;
+
+  /* ── 状态色 ── */
+  --ds-success: #5ED6A0;
+  --ds-warning: #FFC857;
+  --ds-danger: #FF6B6B;
+  --ds-accent: #A78BFA;   /* 紫，次级强调（会话等） */
+
+  /* ── 状态色的半透明底（用于浅色块背景） ── */
+  --ds-success-bg: rgba(94, 214, 160, 0.13);
+  --ds-warning-bg: rgba(255, 200, 87, 0.13);
+  --ds-danger-bg: rgba(255, 107, 107, 0.12);
+  --ds-primary-bg: rgba(83, 196, 238, 0.14);
+  --ds-accent-bg: rgba(167, 139, 250, 0.14);
+
+  /* ── 状态色的半透明边框（浅色块描边） ── */
+  --ds-success-border: rgba(94, 214, 160, 0.4);
+  --ds-warning-border: rgba(255, 200, 87, 0.4);
+  --ds-danger-border-soft: rgba(255, 107, 107, 0.3);
+
+  /* ── 卡片柔和阴影（浅色块用，比 --ds-shadow-md 淡得多） ── */
+  --ds-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06);
+  --ds-shadow-card-hover: 0 2px 8px rgba(0, 0, 0, 0.08);
+  --ds-shadow-chip: 0 1px 2px rgba(0, 0, 0, 0.04);
+
+  /* ── 主色衍生：边框高亮 / 焦点环 / 发光 ── */
+  --ds-primary-border: rgba(83, 196, 238, 0.55);  /* 聚焦时边框亮起 */
+  --ds-primary-border-soft: rgba(83, 196, 238, 0.4);
+  --ds-focus-ring: rgba(83, 196, 238, 0.12);      /* 焦点外圈 */
+  --ds-primary-glow: rgba(83, 196, 238, 0.26);    /* 按钮发光 */
+  --ds-primary-glow-strong: rgba(83, 196, 238, 0.34);
+  --ds-primary-glow-soft: rgba(83, 196, 238, 0.18);
+
+  /* ── 危险色衍生 ── */
+  --ds-danger-border: rgba(255, 107, 107, 0.4);
+  --ds-danger-hover-bg: rgba(255, 107, 107, 0.1);
+
+  /* ── 遮罩层（弹窗背后压暗） ── */
+  --ds-overlay: rgba(0, 0, 0, 0.35);
+  /* 局部压暗（消息操作条、悬浮工具条等，比弹窗遮罩轻） */
+  --ds-overlay-soft: rgba(0, 0, 0, 0.25);
+
+  /* ── 滚动条 ── */
+  --ds-scrollbar: rgba(150, 200, 235, 0.18);
+  --ds-scrollbar-hover: rgba(150, 200, 235, 0.32);
+
+  /* ── 海浪背景（OceanBackdrop）── */
+  --ds-wave-line: rgba(160, 225, 255, 0.75);   /* 波纹线 */
+  --ds-wave-char: rgba(198, 228, 245, 1);      /* 涌动文字 */
+  --ds-wave-char-glow: rgba(140, 210, 255, 0.35);
+  --ds-wave-surface-glow: rgba(120, 205, 255, 0.35);  /* 海平面投影光 */
+  --ds-wave-sky: rgba(150, 215, 255, 0.05);    /* 海平面以上的天光 */
+
+  /* ── 圆角分档 ── */
+  --ds-r-sm: 5px;
+  --ds-r-md: 9px;
+  --ds-r-lg: 13px;
+  --ds-r-full: 999px;
+
+  /* ── 阴影：多层细腻 ── */
+  --ds-shadow-sm: 0 1px 2px rgba(0, 0, 0, .22);
+  --ds-shadow-md: 0 2px 10px rgba(0, 0, 0, .26), 0 1px 2px rgba(0, 0, 0, .18);
+  --ds-shadow-lg: 0 10px 32px rgba(0, 0, 0, .36), 0 2px 6px rgba(0, 0, 0, .24);
+  /* 弹窗浮起阴影：散而淡，拉出空间感 */
+  --ds-shadow-modal: 0 20px 60px rgba(0, 0, 0, 0.32);
+  /* 悬浮小件（回到顶部、下拉面板） */
+  --ds-shadow-float: 0 2px 8px rgba(0, 0, 0, 0.15);
+  --ds-shadow-dropdown: 0 8px 24px rgba(0, 0, 0, 0.3);
+  --ds-shadow-pop: 0 6px 20px rgba(15, 23, 42, 0.12);
+  /* 输入框内凹阴影 */
+  --ds-shadow-inset: inset 0 1px 3px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(0, 0, 0, .08);
+  --ds-shadow-inset-soft: inset 0 1px 3px rgba(0, 0, 0, .35);
+
+  /* ── 按钮尺寸档位（padding 固定，高度由 padding+字号撑开） ── */
+  --ds-btn-pad-sm: 4px 12px;
+  --ds-btn-pad-md: 7px 16px;
+  --ds-btn-pad-lg: 10px 24px;
+  --ds-btn-fs-sm: 0.8rem;
+  --ds-btn-fs-md: 0.87rem;
+  --ds-btn-fs-lg: 1rem;
+
+  /* ── 字体 ── */
+  --ds-font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --ds-font-mono: 'Fira Code', 'SF Mono', 'JetBrains Mono', ui-monospace,
+    'Cascadia Code', Consolas, monospace;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   亮色主题：日光下的浅海
+   只覆盖颜色类 token，圆角 / 字体 / 尺寸沿用 :root。
+   挂在 <html data-theme="light"> 上；组件代码零改动，全站自动切换。
+   ══════════════════════════════════════════════════════════════════════════ */
+[data-theme='light'] {
+  /* ── 环境底色：日光下的浅海白，带一点冷调 ── */
+  --ds-bg: #EEF4F9;
+
+  /* ── 层级：纸面 → 抬升，越靠上越白 ── */
+  --ds-surface: #FFFFFF;
+  --ds-surface-2: #F2F7FB;
+  --ds-surface-3: #E6EEF5;
+  --ds-border: rgba(30, 70, 105, 0.12);
+  --ds-border-strong: rgba(30, 70, 105, 0.24);
+  --ds-surface-muted: rgba(30, 70, 105, 0.055);
+
+  /* ── 半透明面板：让浅色海浪透出 ── */
+  --ds-panel: rgba(255, 255, 255, 0.62);
+  --ds-panel-strong: rgba(255, 255, 255, 0.82);
+
+  /* ── 输入框底：亮色下用极淡冷灰，聚焦转白 ── */
+  --ds-input-bg: rgba(255, 255, 255, 0.9);
+  --ds-input-bg-focus: rgba(255, 255, 255, 1);
+
+  /* ── 文字：深海墨蓝，四级灰阶 ── */
+  --ds-text-strong: #0C2233;
+  --ds-text: #274A63;
+  --ds-text-soft: #5A7A93;
+  --ds-text-dim: #8AA2B6;
+
+  /* ── 主色：亮色下压深一档，保证白底上的对比度 ── */
+  --ds-primary: #1899C9;
+  --ds-primary-hover: #0E82AE;
+  --ds-primary-ink: #FFFFFF;   /* 主色上的文字改为白 */
+
+  /* ── 情感锚点：珊瑚橙亮色下略深 ── */
+  --ds-coral: #F2634A;
+
+  /* ── 状态色：亮色下压深，用于文字/图标时才看得清 ── */
+  --ds-success: #1E9E6A;
+  --ds-warning: #D99612;
+  --ds-danger: #E0483C;
+  --ds-accent: #7C5CE0;
+
+  /* ── 状态色半透明底：亮色下更淡 ── */
+  --ds-success-bg: rgba(30, 158, 106, 0.12);
+  --ds-warning-bg: rgba(217, 150, 18, 0.13);
+  --ds-danger-bg: rgba(224, 72, 60, 0.1);
+  --ds-primary-bg: rgba(24, 153, 201, 0.1);
+  --ds-accent-bg: rgba(124, 92, 224, 0.1);
+
+  /* ── 状态边框 ── */
+  --ds-success-border: rgba(30, 158, 106, 0.4);
+  --ds-warning-border: rgba(217, 150, 18, 0.4);
+  --ds-danger-border: rgba(224, 72, 60, 0.4);
+  --ds-danger-border-soft: rgba(224, 72, 60, 0.3);
+
+  /* ── 主色衍生：边框 / 焦点环 / 发光（亮色下都淡一些） ── */
+  --ds-primary-border: rgba(24, 153, 201, 0.5);
+  --ds-primary-border-soft: rgba(24, 153, 201, 0.38);
+  --ds-focus-ring: rgba(24, 153, 201, 0.14);
+  --ds-primary-glow: rgba(24, 153, 201, 0.2);
+  --ds-primary-glow-strong: rgba(24, 153, 201, 0.28);
+  --ds-primary-glow-soft: rgba(24, 153, 201, 0.14);
+
+  /* ── 危险色衍生 ── */
+  --ds-danger-hover-bg: rgba(224, 72, 60, 0.08);
+
+  /* ── 遮罩 / 滚动条 ── */
+  --ds-overlay: rgba(20, 45, 65, 0.28);
+  --ds-overlay-soft: rgba(20, 45, 65, 0.16);
+  --ds-scrollbar: rgba(30, 70, 105, 0.2);
+  --ds-scrollbar-hover: rgba(30, 70, 105, 0.34);
+
+  /* ── 海浪背景：亮色下换成浅蓝水纹，在白底上可见 ── */
+  --ds-wave-line: rgba(40, 140, 190, 0.5);
+  --ds-wave-char: rgba(40, 120, 170, 0.75);
+  --ds-wave-char-glow: rgba(60, 160, 210, 0.2);
+  --ds-wave-surface-glow: rgba(80, 170, 220, 0.18);
+  --ds-wave-sky: rgba(120, 190, 240, 0.1);
+
+  /* ── 阴影：亮色下用淡蓝黑，避免发灰 ── */
+  --ds-shadow-sm: 0 1px 2px rgba(20, 45, 65, 0.08);
+  --ds-shadow-md: 0 2px 10px rgba(20, 45, 65, 0.1), 0 1px 2px rgba(20, 45, 65, 0.06);
+  --ds-shadow-lg: 0 10px 32px rgba(20, 45, 65, 0.16), 0 2px 6px rgba(20, 45, 65, 0.1);
+  --ds-shadow-modal: 0 20px 60px rgba(20, 45, 65, 0.18);
+  --ds-shadow-float: 0 2px 8px rgba(20, 45, 65, 0.12);
+  --ds-shadow-dropdown: 0 8px 24px rgba(20, 45, 65, 0.15);
+  --ds-shadow-pop: 0 6px 20px rgba(20, 45, 65, 0.1);
+  --ds-shadow-card: 0 1px 3px rgba(20, 45, 65, 0.07);
+  --ds-shadow-card-hover: 0 2px 8px rgba(20, 45, 65, 0.11);
+  --ds-shadow-chip: 0 1px 2px rgba(20, 45, 65, 0.05);
+  --ds-shadow-inset: inset 0 1px 3px rgba(20, 45, 65, 0.1), inset 0 0 0 1px rgba(20, 45, 65, 0.04);
+  --ds-shadow-inset-soft: inset 0 1px 3px rgba(20, 45, 65, 0.08);
+}

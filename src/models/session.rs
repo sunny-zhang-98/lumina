@@ -1,0 +1,70 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Session {
+    pub id: Uuid,
+    pub title: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    /// 当前看哪条分支；NULL = 根分支。
+    pub active_branch_id: Option<Uuid>,
+    /// 窗口起点：这一轮（1-based）以及更早的，整轮排除；0 = 不排除。
+    pub win_from: i32,
+    /// 简写终点：起点之后到这一轮（含，1-based）压成简写；再往后保留原文。
+    pub win_summarize: i32,
+}
+
+/// 列表页用的会话条目：在原 `Session` 之上附带聚合出来的展示信息。
+///
+/// 单独一个 DTO 而不是塞进 `Session`，是因为 `Session` 还被 `get_session`、
+/// 创建会话等路径复用 —— 那些路径不需要（也不该为）统计字段付代价。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionListItem {
+    #[serde(flatten)]
+    pub session: Session,
+    /// 会话当前角色名。NULL = 没记录过角色（早期会话或未绑角色）。
+    pub role_name: Option<String>,
+    /// 分支数。**根分支不建行，所以永远是 1 + 真分叉数**，不是 COUNT 原值。
+    pub branch_count: i64,
+    /// 会话总 token 消耗 = 四条 usage 字段之和。0 表示「没拿到 usage」，不是「没消耗」。
+    pub total_tokens: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Message {
+    pub id: Uuid,
+    pub session_id: Uuid,
+    pub role: String,
+    pub content: Vec<serde_json::Value>,
+    pub role_id: Option<Uuid>,
+    pub model_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    /// 生成本条 assistant 消息那**一次** LLM 调用的 token 用量。
+    /// 其余 role 恒为 0；provider 没报也是 0（「没拿到」≠「没消耗」）。
+    ///
+    /// 会话累计 = 这些列按 session_id 求和。口径见
+    /// [`crate::models::agent_types::TokenUsage`]：input 与 cache_read 互斥，四者相加才是总消耗。
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_input_tokens: i64,
+    pub cache_creation_input_tokens: i64,
+    // ── 消息标记 + 分支（本次新增）──
+    /// 标记：keep / compress / summarize / exclude；NULL = 没标记（等价 keep）。
+    pub action: Option<String>,
+    /// compress 压出来的摘要文本。
+    pub compress_summary: Option<String>,
+    /// summarize 生成的简写文本。
+    pub summarize_text: Option<String>,
+    /// 属于哪条分支；NULL = 根分支。
+    pub branch: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionRole {
+    pub id: Uuid,
+    pub session_id: Uuid,
+    pub role_id: Uuid,
+    pub switched_at: DateTime<Utc>,
+}

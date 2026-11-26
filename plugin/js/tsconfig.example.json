@@ -1,0 +1,16 @@
+{
+  // 示例单独一套配置，理由是 `types`：示例要 `process.env`（Node 类型），
+  // 而 `src/` 是跑在浏览器里的，**不该**看到 Node 的全局 —— 混进去的话
+  // `Buffer` 之类的类型会悄悄可用，直到真在浏览器里跑才炸。
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      // 让示例从**源码**解析，而不是从 `dist/`：这样全新 clone 下来
+      // （还没 build）也能直接 typecheck
+      "@agent/plugin-sdk": ["./src/index.ts"]
+    }
+  },
+  "include": ["src", "example"]
+}

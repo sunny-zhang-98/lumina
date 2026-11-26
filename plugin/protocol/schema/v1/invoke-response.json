@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.local/schema/invoke-response.json",
+  "title": "InvokeResponse",
+  "description": "插件对 POST /invoke 的响应。业务失败也用 HTTP 200 + ok:false —— 错误文本会回到 LLM，模型可据此调整参数重试。只有鉴权/协议层故障才用 4xx/5xx（系统会把响应体前 300 字符带进错误信息）。",
+  "type": "object",
+  "required": ["ok"],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] },
+      "then": { "required": ["result"] },
+      "else": { "required": ["error"] }
+    }
+  ],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "description": "true 表示业务成功。false 表示业务失败，此时必须提供 error。"
+    },
+    "result": {
+      "type": ["string", "null"],
+      "description": "给 LLM 看的文本结果。它不会自动展示给用户，除非 render 缺席，前端才把它当纯文本兜底展示。成功时必填（可为空串）。"
+    },
+    "render": {
+      "description": "可选的结果富展示。无法识别的结构会被系统忽略并降级为纯文本，只损失富展示，不会让工具调用失败。",
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/viewRender" }
+      ]
+    },
+    "error": {
+      "type": ["object", "null"],
+      "description": "业务失败时的错误信息。message 会作为工具错误文本回到 LLM，请写清楚、可操作，不要只写「失败」。",
+      "required": ["message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "机器可读的错误码，会以 [CODE] 前缀拼进错误文本。",
+          "examples": ["UPSTREAM_4XX", "NOT_FOUND", "RATE_LIMITED"]
+        },
+        "message": {
+          "type": "string",
+          "description": "人类/LLM 可读的错误描述。"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "viewRender": {
+      "type": "object",
+      "description": "沙箱视图渲染描述符。html 是不可信内容，前端一律在 sandbox=\"allow-scripts\" 的 iframe 内渲染。",
+      "required": ["kind", "html"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "view",
+          "description": "目前只支持 \"view\"。"
+        },
+        "html": {
+          "type": "string",
+          "description": "要渲染的 HTML。沙箱内可用的能力见 plugin/protocol/plugin-protocol-v1.md 第 5.3 节：内联脚本与样式可用，网络请求与同源访问不可用。数据通过 window.__AGENT_DATA 读取。"
+        },
+        "data": {
+          "description": "注入为 window.__AGENT_DATA 的任意 JSON。",
+          "type": ["object", "array", "string", "number", "boolean", "null"]
+        },
+        "height": {
+          "type": ["integer", "null"],
+          "minimum": 40,
+          "maximum": 1200,
+          "description": "初始高度（px），默认 120。实际高度会被 iframe 内上报的值覆盖。"
+        }
+      }
+    }
+  }
+}

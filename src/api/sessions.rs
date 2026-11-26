@@ -1,0 +1,370 @@
+use crate::agent::{self, turn_summaries};
+use crate::models;
+use crate::repositories::session::{MessageRepository, SessionRepository, SessionRoleRepository};
+use crate::AppState;
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    Json,
+};
+use serde::Deserialize;
+use std::sync::Arc;
+use uuid::Uuid;
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct CreateSessionBody {
+    role_id: Option<String>,
+    /// 用户自填的会话标题。缺省 = 留空，等第一条消息自动补。
+    title: Option<String>,
+}
+
+/// GET /api/sessions
+pub(crate) async fn list_sessions(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<models::session::SessionListItem>>, String> {
+    SessionRepository::list_with_stats(&state.sea_db)
+        .await
+        .map(Json)
+        .map_err(|e| format!("db: {e}"))
+}
+
+/// GET /api/sessions/:id
+pub(crate) async fn get_session(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, String> {
+    let session = SessionRepository::find_by_id(&state.sea_db, id)
+        .await
+        .map_err(|e| format!("db: {e}"))?
+        .ok_or_else(|| "Session not found".to_string())?;
+
+    let messages = MessageRepository::find_path(&state.sea_db, id, session.active_branch_id)
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+
+    // 「这次到底喂了什么」：上下文视图。前端「只看未排除」直接照它渲染 ——
+    // 简写 / 压缩的轮会是一条合成文本，而不是原消息（否则会出现「用户消息
+    // 留着、助手消息不见了」的错觉）。
+    let context_messages = crate::agent::context_entries(
+        &messages,
+        session.win_from,
+        session.win_summarize,
+    );
+
+    let current_role = SessionRoleRepository::current_role(&state.sea_db, id)
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+
+    // 实时开关：内存态，会话没有 run 时也会被创建，所以这里总能拿到
+    let live = state.runs.live(&id);
+
+    // `null` = 这个会话跟随角色默认的勾选（与 `[]`「一个都不要」不同）
+    let state_selection = SessionRepository::state_selection(&state.sea_db, id)
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+
+    // `null` = 用户没表过态，跟随 [`trust::DEFAULT_LEVEL`]
+    let trust_level = SessionRepository::trust_level(&state.sea_db, id)
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+
+    Ok(Json(serde_json::json!({
+        "session": session,
+        "messages": messages,
+        "context_messages": context_messages,
+        "current_role_id": current_role,
+        "state_selection": state_selection,
+        "trust_level": trust_level,
+        // 实时开关只活在内存里，刷新页面要靠它恢复
+        "live": {
+            "thinking": live.thinking(),
+            "model_id": *live.model_id.read().unwrap(),
+            "role_id": *live.role_id.read().unwrap(),
+            "mode_id": *live.mode_id.read().unwrap(),
+        },
+        // 实例绑定只活在内存里，所以这里读的是当前的运行时事实
+        "plugin_bindings": state.plugins.bindings().bindings_of(&id.to_string()),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct StateSelectionBody {
+    /// `null` / 缺省 = 恢复「跟随角色默认」；`[]` = 明确一个状态都不要
+    states: Option<Vec<String>>,
+}
+
+/// PUT /api/sessions/:id/state-selection — 设置会话级的状态勾选覆盖。
+///
+/// 勾选项是**类型级**的完整名 `<plugin_id>.<state_key>`，与实例无关：
+/// 换个实例不会让勾选失效。
+pub(crate) async fn set_state_selection(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<StateSelectionBody>,
+) -> Result<Json<serde_json::Value>, String> {
+    let json = body.states;
+    SessionRepository::set_state_selection(&state.sea_db, id, json.as_deref())
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "state_selection": json,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct LiveBody {
+    /// 任意子集：只改传了的，没传的不动。
+    thinking: Option<bool>,
+    model_id: Option<String>,
+    /// 工作模式（放行策略）。`null` = 明确清空，退回「不放行任何间接调用」。
+    mode_id: Option<Option<String>>,
+}
+
+/// PATCH /api/sessions/:id/live — 会话级实时开关，改完**立即生效**。
+///
+/// 存在内存里（`RunManager::live`），不落库：它描述的是「这个会话此刻怎么跑」，
+/// 重启后回到默认值是可接受的。
+///
+/// **没有 `role_id` 了**：角色即流，进入会话后就定了，不再允许中途换。
+pub(crate) async fn set_live(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<LiveBody>,
+) -> Result<Json<serde_json::Value>, String> {
+    let live = state.runs.live(&id);
+    if let Some(v) = body.thinking {
+        live.thinking.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(v) = body.model_id {
+        *live.model_id.write().unwrap() = Some(v);
+    }
+    if let Some(v) = body.mode_id {
+        let parsed = v
+            .map(|s| Uuid::parse_str(&s).map_err(|_| format!("invalid mode_id: {s}")))
+            .transpose()?;
+        *live.mode_id.write().unwrap() = parsed;
+        // 落库：不做的话刷新页面就退回角色默认模式了
+        if let Err(e) = crate::repositories::session::SessionRepository::set_mode(
+            &state.sea_db, id, parsed,
+        )
+        .await
+        {
+            eprintln!("⚠️ [sessions] 工作模式落库失败（内存已生效）: {e}");
+        }
+    }
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "thinking": live.thinking(),
+        "model_id": *live.model_id.read().unwrap(),
+        "role_id": *live.role_id.read().unwrap(),
+        "mode_id": *live.mode_id.read().unwrap(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct TrustLevelBody {
+    /// `null` / 缺省 = 恢复默认档（不是「第 1 档」）
+    level: Option<u8>,
+}
+
+/// PUT /api/sessions/:id/trust-level — 设置会话级信任度覆盖。
+///
+/// 只影响**下一次**对话：本轮的两个 token 上限在开流时就已经定死并烘进了
+/// `thinking` / `AnthropicRequest`，半途换档只会让模型前后拿到的约束不一致。
+/// 与状态勾选同一规则。
+pub(crate) async fn set_trust_level(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<TrustLevelBody>,
+) -> Result<Json<serde_json::Value>, String> {
+    // 越界的档位在 `trust::resolve` 里也会被回落到默认档，但写库前先拦一道，
+    // 免得脏数据留在 DB 里让 `get_session` 回一个前端画不出来的档位。
+    if let Some(level) = body.level {
+        if !(1..=5).contains(&level) {
+            return Err(format!("信任度档位必须在 1..=5，收到 {level}"));
+        }
+    }
+    SessionRepository::set_trust_level(&state.sea_db, id, body.level.map(i16::from))
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "trust_level": body.level,
+    })))
+}
+
+/// GET /api/sessions/:id/turns — 会话的轮概览（每轮的工具数与 token 合计）
+pub(crate) async fn list_session_turns(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<agent::TurnSummary>>, String> {
+    let branch = SessionRepository::active_branch(&state.sea_db, id)
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+    let msgs = MessageRepository::find_path(&state.sea_db, id, branch)
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+    Ok(Json(turn_summaries(&msgs)))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PluginBindingBody {
+    plugin_id: String,
+    /// `null` / 缺省 = 清掉绑定，交回系统自动决定（面板上的「自动」）。
+    ///
+    /// 注意「清掉绑定」**不等于**「这个插件不能用了」：只剩一个实例在线时
+    /// `BindingTable::resolve` 照样会用它。两者的区别只是「用户明确选过没有」。
+    instance_id: Option<String>,
+}
+
+/// PUT /api/sessions/:id/plugin-bindings — 设置本会话在某个插件上操作哪个实例。
+///
+/// 绑定**只活在内存里**（理由见 [`plugins::binding`]）：它指向的是「一条活着的
+/// WebSocket」，落库只会留下一份指向已消失实例的记录。
+///
+/// # 为什么离线实例要拒绝（409）而不是「写进去让 resolve 兜底」
+///
+/// `resolve` 的规则 3 是「恰好一个实例在线就自动用它」，**并且会覆盖失效的绑定**。
+/// 所以接受一个指向离线实例的绑定不会降级成「绑定大声失败」，而是**服务端静默改用
+/// 另一个实例**：面板显示 `tab-1`、下一轮实际操作 `tab-2`。必须在这里拒绝，才能
+/// 保住「表里每条绑定在写入时都指向活实例」这个不变量，面板的显示才可信。
+///
+/// （实例也可能在这行代码之后的一毫秒内掉线 —— 那个race 躲不掉，由 `resolve`
+/// 负责。这里挡的是**面板列表已经过期了几分钟**这个常见情况，而 409 正好告诉
+/// 用户去刷新。）
+pub(crate) async fn set_plugin_binding(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<PluginBindingBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    // 会话必须真的存在。`state_selection` 那边是 UPDATE 0 行也返回成功，
+    // 新端点不继承这个毛病：404 让前端知道该重新加载会话。
+    SessionRepository::find_by_id(&state.sea_db, id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("db: {e}")))?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "会话不存在".to_string()))?;
+
+    let session_id = id.to_string();
+    let bindings = state.plugins.bindings();
+
+    match &body.instance_id {
+        // 清绑定：对任何 plugin_id 都放行，**包括已经离线的插件** ——
+        // 否则一个插件下线后，用户就再也没法把指向它的绑定解开了。
+        None => {
+            bindings.clear(&session_id, &body.plugin_id);
+        }
+        Some(instance_id) => {
+            // 只有真的在线的实例才允许绑定（理由见上面的文档）
+            if state
+                .plugins
+                .table()
+                .get(&body.plugin_id, instance_id)
+                .is_none()
+            {
+                return Err((
+                    StatusCode::CONFLICT,
+                    format!(
+                        "实例 `{instance_id}` 当前不在线，无法绑定。\
+                         插件 `{}` 此刻在线的实例：{}",
+                        body.plugin_id,
+                        {
+                            let online: Vec<String> = state
+                                .plugins
+                                .table()
+                                .instances_of(&body.plugin_id)
+                                .iter()
+                                .map(|c| c.instance_id().to_string())
+                                .collect();
+                            if online.is_empty() {
+                                "（一个都没有）".to_string()
+                            } else {
+                                online.join("、")
+                            }
+                        }
+                    ),
+                ));
+            }
+            bindings.set(&session_id, &body.plugin_id, instance_id);
+        }
+    }
+
+    // 回写后的真相 —— 面板不用再补一次 GET
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "plugin_id": body.plugin_id,
+        "instance_id": body.instance_id,
+        "bindings": bindings.bindings_of(&session_id),
+    })))
+}
+
+/// POST /api/sessions
+pub(crate) async fn create_session(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CreateSessionBody>,
+) -> Result<Json<models::session::Session>, String> {
+    // 标题：用户自己填的优先，没填就留空（第一条消息落库时会自动补上）
+    let title = body.title.as_deref().unwrap_or("").trim();
+    let session = SessionRepository::create(&state.sea_db, title)
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+
+    // 实时开关是内存态，新会话必须**显式初始化** —— 否则第一次读到的是
+    // `Default`（thinking=false 且 role/model 全空），跟用户看到的界面脱节。
+    let live = state.runs.live(&session.id);
+    {
+        let mut role = live.role_id.write().unwrap();
+        *role = body
+            .role_id
+            .as_deref()
+            .and_then(|s| Uuid::parse_str(s).ok());
+    }
+    if let Some(role_id_str) = &body.role_id {
+        // 模型跟着角色的默认值，没有就用全局默认
+        let configured = match crate::role_config_cached(&state, role_id_str).await {
+            Ok(Some(cfg)) => cfg.default_model_id.clone(),
+            _ => None,
+        };
+        let model = match configured {
+            Some(m) => m,
+            None => state.model_resolver.read().await.default_model_id.clone(),
+        };
+        *live.model_id.write().unwrap() = Some(model);
+    }
+
+    // Record initial role if provided
+    if let Some(role_id_str) = &body.role_id {
+        let role_id = Uuid::parse_str(role_id_str).map_err(|_| "invalid role_id".to_string())?;
+        SessionRoleRepository::record_switch(&state.sea_db, session.id, role_id)
+            .await
+            .map_err(|e| format!("db: {e}"))?;
+    }
+
+    // 工作模式跟着角色默认走。不显式初始化的话第一次读到的是 `None`，
+    // 路径 B（元工具间接调用）会一律拒绝，而界面上却显示着角色配了模式。
+    if let Some(role_id_str) = &body.role_id {
+        if let Ok(Some(cfg)) = crate::role_config_cached(&state, role_id_str).await {
+            if let Some(mid) = cfg.mode_id {
+                *live.mode_id.write().unwrap() = Some(mid);
+                let _ = SessionRepository::set_mode(&state.sea_db, session.id, Some(mid)).await;
+            }
+        }
+    }
+
+    Ok(Json(session))
+}
+
+/// DELETE /api/sessions/:id
+pub(crate) async fn delete_session(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, String> {
+    SessionRepository::delete(&state.sea_db, id)
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+    // 绑定只在内存里，会话没了就该跟着走。漏了也只是留一小撮死数据，不影响正确性。
+    state.plugins.bindings().forget_session(&id.to_string());
+    state.runs.drop_live(&id);
+    Ok(Json(serde_json::json!({"ok": true})))
+}
+

@@ -1,0 +1,434 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+// ── 数据目录 ──────────────────────────────────────────────────────────────
+//
+// 配置、数据库、日志等一切“用户的东西”都放这里。
+// 绝不能是当前工作目录：macOS 的 `.app` 和 Windows 的 `Program Files`
+// 对普通用户是只读的，写进去就是一个启动即崩的 bug。
+
+/// 解析顺序：
+///
+/// 1. `AGENT_DATA_DIR` 环境变量（便携部署 / 测试用）
+/// 2. 系统约定目录（Linux `~/.local/share/agent`、macOS `~/Library/Application Support/agent`、
+///    Windows `%APPDATA%\agent`）
+/// 3. 都没有 → 退回当前目录，并打一条警告
+///
+/// 目录不存在时会建出来。
+pub fn data_dir() -> PathBuf {
+    let dir = match std::env::var("AGENT_DATA_DIR") {
+        Ok(p) if !p.trim().is_empty() => PathBuf::from(p),
+        _ => system_data_dir(),
+    };
+
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!(
+            "⚠️ 无法创建数据目录 {}（{e}），退回当前目录",
+            dir.display()
+        );
+        return PathBuf::from(".");
+    }
+    dir
+}
+
+/// 各平台约定目录。拿不到就退回当前目录（只有极端情况会走到）。
+fn system_data_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+
+    let Some(home) = home else {
+        eprintln!("⚠️ 认不出家目录，数据目录退回当前目录");
+        return PathBuf::from(".");
+    };
+
+    if cfg!(target_os = "windows") {
+        // %APPDATA% 优先；没有就用 ~\AppData\Roaming
+        std::env::var_os("APPDATA")
+            .map(|p| PathBuf::from(p).join("agent"))
+            .unwrap_or_else(|| home.join("AppData").join("Roaming").join("agent"))
+    } else if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support").join("agent")
+    } else {
+        // Linux：遵守 XDG 约定
+        std::env::var_os("XDG_DATA_HOME")
+            .map(|p| PathBuf::from(p).join("agent"))
+            .unwrap_or_else(|| home.join(".local").join("share").join("agent"))
+    }
+}
+
+// ── 配置文件类型 ──────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ProvidersConfig {
+    pub providers: Vec<ProviderDef>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ProviderDef {
+    pub id: String,
+    pub label: String,
+    pub base_url: String,
+    /// 明文，或 `${ENV_NAME}` 形式的环境变量引用。
+    #[serde(default)]
+    pub api_key: String,
+    pub models: Vec<ModelDef>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ModelDef {
+    pub id: String,    // e.g. "deepseek-chat"
+    pub label: String, // e.g. "DeepSeek V3"
+    /// 模型类别，缺省 = chat；`embedding` 用于向量化（场景相似检索）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+// ── 运行时索引结构 ────────────────────────────────────────────────────────
+
+/// 全局唯一 model_id = "provider_id:model_id"
+pub type ModelId = String;
+
+#[derive(Debug, Clone)]
+pub struct ModelResolver {
+    /// model_id -> (base_url, api_key, api_model_name, provider_label, model_label)
+    models: HashMap<ModelId, ModelEntry>,
+    /// provider_id -> Vec<model_id>
+    by_provider: HashMap<String, Vec<ModelId>>,
+    /// 第一个 provider 的第一个 model，作为系统默认
+    pub default_model_id: ModelId,
+    /// 标记为 `kind: embedding` 的模型（全局第一个），供 /api/embed 用。
+    /// 没有显式标 embedding 时回落到 default_model_id（保持旧行为）。
+    pub embedding_model_id: ModelId,
+    /// 前端用的列表（脱敏，不包含 api_key）
+    pub provider_list: Vec<ProviderInfo>,
+    /// 原始配置（含 api_key）。设置页读它来回填，不在上面脱敏的列表里。
+    raw: Vec<ProviderDef>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ModelEntry {
+    pub base_url: String,
+    pub api_key: String,
+    /// 发给 API 的 model 参数值（即 provider 中 model.id 原值）
+    pub api_model_name: String,
+    pub provider_label: String,
+    pub model_label: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ProviderInfo {
+    pub id: String,
+    pub label: String,
+    pub models: Vec<ModelInfo>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ModelInfo {
+    pub id: String,   // 全局唯一 model_id，如 "deepseek:deepseek-chat"
+    pub label: String,
+}
+
+// ── 构造逻辑 ──────────────────────────────────────────────────────────────
+
+impl ModelResolver {
+    /// 从 providers.yaml 的配置构造运行时索引
+    pub fn from_config(config: ProvidersConfig) -> Self {
+        let mut models: HashMap<ModelId, ModelEntry> = HashMap::new();
+        let mut by_provider: HashMap<String, Vec<ModelId>> = HashMap::new();
+        let mut provider_list: Vec<ProviderInfo> = Vec::new();
+        let mut default_model_id = String::new();
+        let mut embedding_model_id = String::new();
+
+        for provider in &config.providers {
+            let mut model_infos = Vec::new();
+            for m in &provider.models {
+                let model_id = format!("{}:{}", provider.id, m.id);
+                model_infos.push(ModelInfo {
+                    id: model_id.clone(),
+                    label: m.label.clone(),
+                });
+                models.insert(
+                    model_id.clone(),
+                    ModelEntry {
+                        base_url: provider.base_url.clone(),
+                        // 只在这里展开 `${ENV}`：`raw` 保持原样，落盘不会把占位符固化成明文。
+                        api_key: resolve_env_vars(&provider.api_key),
+                        api_model_name: m.id.clone(),
+                        provider_label: provider.label.clone(),
+                        model_label: m.label.clone(),
+                    },
+                );
+            }
+            by_provider.insert(provider.id.clone(), model_infos.iter().map(|mi| mi.id.clone()).collect());
+            provider_list.push(ProviderInfo {
+                id: provider.id.clone(),
+                label: provider.label.clone(),
+                models: model_infos,
+            });
+
+            // 第一个 provider 的第一个 model 作为系统默认
+            if default_model_id.is_empty() && !provider.models.is_empty() {
+                default_model_id = format!("{}:{}", provider.id, provider.models[0].id);
+            }
+            // 第一个标了 kind: embedding 的模型作为 embedding 模型
+            if embedding_model_id.is_empty() {
+                if let Some(em) = provider.models.iter().find(|m| m.kind.as_deref() == Some("embedding")) {
+                    embedding_model_id = format!("{}:{}", provider.id, em.id);
+                }
+            }
+        }
+
+        // 没显式标 embedding 时，回落到默认模型（保持旧行为）
+        if embedding_model_id.is_empty() {
+            embedding_model_id = default_model_id.clone();
+        }
+
+        Self {
+            models,
+            by_provider,
+            default_model_id,
+            embedding_model_id,
+            provider_list,
+            raw: config.providers,
+        }
+    }
+
+    /// 原始配置（含 api_key），供设置页回填。
+    pub fn providers_raw(&self) -> &[ProviderDef] {
+        &self.raw
+    }
+
+    /// 根据 model_id 查找对应的 ModelEntry
+    pub fn resolve(&self, model_id: &str) -> Option<&ModelEntry> {
+        self.models.get(model_id)
+    }
+
+    /// 验证 model_id 是否有效
+    pub fn is_valid(&self, model_id: &str) -> bool {
+        self.models.contains_key(model_id)
+    }
+}
+
+// ── 配置文件加载与落盘 ────────────────────────────────────────────────────
+
+/// 内置默认模板。编译进二进制，不依赖安装包里的任何文件。
+const DEFAULT_TEMPLATE: &str = include_str!("../assets/providers.default.yaml");
+
+/// `providers.yaml` 在数据目录中的位置。
+pub fn providers_path() -> PathBuf {
+    data_dir().join("providers.yaml")
+}
+
+/// 加载配置；文件不存在或为空时先用内置模板展开一份。
+///
+/// 解析失败**不静默覆盖**：把原文件改名备份，再用模板重建，并记一条警告。
+/// 返回值第二项是给前端提示的警告（无警告时为 `None`）。
+pub fn load_or_init(path: &Path) -> (ProvidersConfig, Option<String>) {
+    let mut warning = None;
+
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) if !t.trim().is_empty() => t,
+        Ok(_) => {
+            // 0 字节 / 全空白：一定是上次写入被打断，按不存在处理。
+            save_atomic(path, &DEFAULT_TEMPLATE.to_string())
+                .unwrap_or_else(|e| panic!("写默认模型配置失败（{}）: {e}", path.display()));
+            DEFAULT_TEMPLATE.to_string()
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            save_atomic(path, &DEFAULT_TEMPLATE.to_string())
+                .unwrap_or_else(|e| panic!("写默认模型配置失败（{}）: {e}", path.display()));
+            DEFAULT_TEMPLATE.to_string()
+        }
+        Err(e) => panic!("读模型配置失败（{}）: {e}", path.display()),
+    };
+
+    // 解析原文，不预先展开 `${ENV}`：占位符留到构造 ModelEntry 时才替换，
+    // 否则 raw 里只剩明文，设置页一保存就把占位符固化了。
+    match serde_yaml::from_str::<ProvidersConfig>(&text) {
+        Ok(cfg) if !cfg.providers.is_empty() => (cfg, warning),
+        other => {
+            // 语法错 / 空 providers：备份原文件后重建，绝不吞掉用户数据。
+            let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+            let broken = path.with_extension(format!("yaml.broken-{stamp}"));
+            let _ = std::fs::rename(path, &broken);
+
+            let reason = match other {
+                Ok(_) => "providers 为空".to_string(),
+                Err(e) => format!("YAML 解析失败: {e}"),
+            };
+            warning = Some(format!(
+                "模型配置{}，已备份为 {} 并重建默认配置，请重新填写 api key",
+                reason,
+                broken.display()
+            ));
+
+            save_atomic(path, &DEFAULT_TEMPLATE.to_string())
+                .unwrap_or_else(|e| panic!("重建模型配置失败（{}）: {e}", path.display()));
+            let cfg = serde_yaml::from_str::<ProvidersConfig>(DEFAULT_TEMPLATE)
+                .expect("内置模型配置模板自身不合法");
+            (cfg, warning)
+        }
+    }
+}
+
+/// 原子写入：先写 `.tmp`，再 rename 覆盖。
+///
+/// 直接覆写的话，写到一半断电就会留下一个坏文件 —— 而那是启动即崩的故障。
+/// 写入的 `text` 是调用方给的原始内容（`${ENV}` 占位符原样保留，不会被展开成明文）。
+pub fn save_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("yaml.tmp");
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// 把配置对象序列化成 yaml 并落盘。
+pub fn save_config(path: &Path, cfg: &ProvidersConfig) -> Result<(), String> {
+    let text = serde_yaml::to_string(cfg).map_err(|e| format!("序列化失败: {e}"))?;
+    save_atomic(path, &text).map_err(|e| format!("写入失败（{}）: {e}", path.display()))
+}
+
+/// 把 `${VAR_NAME}` 占位符替换为环境变量的值；变量不存在时原样保留。
+pub fn resolve_env_vars(text: &str) -> String {
+    let re = regex::Regex::new(r"\$\{(\w+)\}").unwrap();
+    re.replace_all(text, |caps: &regex::Captures| {
+        std::env::var(&caps[1]).unwrap_or_else(|_| caps[0].to_string())
+    })
+    .to_string()
+}
+
+/// 校验前端提交的配置。返回中文错误信息，前端可直接展示。
+pub fn validate(cfg: &ProvidersConfig) -> Result<(), String> {
+    if cfg.providers.is_empty() {
+        return Err("至少需要一个提供商".to_string());
+    }
+
+    let id_re = regex::Regex::new(r"^[a-z0-9][a-z0-9-]*$").unwrap();
+    let mut seen_providers = std::collections::HashSet::new();
+
+    for p in &cfg.providers {
+        if !id_re.is_match(&p.id) {
+            return Err(format!(
+                "提供商标识 `{}` 非法：只能是小写字母、数字、连字符，且以字母或数字开头",
+                p.id
+            ));
+        }
+        if !seen_providers.insert(&p.id) {
+            return Err(format!("提供商标识 `{}` 重复", p.id));
+        }
+        if !(p.base_url.starts_with("http://") || p.base_url.starts_with("https://")) {
+            return Err(format!(
+                "提供商 `{}` 的 base_url 必须以 http:// 或 https:// 开头",
+                p.id
+            ));
+        }
+        if p.models.is_empty() {
+            return Err(format!("提供商 `{}` 下至少需要一个模型", p.id));
+        }
+
+        let mut seen_models = std::collections::HashSet::new();
+        for m in &p.models {
+            if m.id.trim().is_empty() {
+                return Err(format!("提供商 `{}` 下存在模型标识为空的项", p.id));
+            }
+            if !seen_models.insert(&m.id) {
+                return Err(format!("提供商 `{}` 下的模型 `{}` 重复", p.id, m.id));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+// ── 运行时配置（config.yaml）──────────────────────────────────────────────
+//
+// 这是「用户的数据目录里那份 config.yaml」对应的类型与加载逻辑。
+// 与 providers.yaml 同一套路：不存在就用内置模板展开，启动时读一次。
+//
+// 优先级设计（本项目的约定）：config.yaml 是**唯一**配置源，
+// 不使用环境变量（除 AGENT_DATA_DIR 用于定位数据目录本身）。
+// 这层必须存在：config.yaml 也得知道放在哪个目录，而数据目录只能靠它定位。
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct RuntimeConfig {
+    /// 数据库连接串。空 = 默认 SQLite（数据目录 agent.db）。
+    pub database_url: String,
+    /// 监听地址。默认 127.0.0.1。
+    pub host: String,
+    /// 监听端口。默认 3000。
+    pub port: u16,
+    /// 外部插件接入鉴权令牌。空 = 插件接入禁用。
+    pub plugin_register_token: String,
+}
+
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            database_url: String::new(),
+            host: "127.0.0.1".to_string(),
+            port: 3000,
+            plugin_register_token: String::new(),
+        }
+    }
+}
+
+/// `config.yaml` 在数据目录中的位置。
+pub fn config_path() -> PathBuf {
+    data_dir().join("config.yaml")
+}
+
+/// 加载运行时配置。文件不存在 / 为空时先用内置模板展开一份。
+///
+/// 解析失败**不静默覆盖**：把原文件改名备份，再用模板重建，并记一条警告。
+/// 返回值第二项是给前端/日志的警告（无警告时为 `None`）。
+pub fn load_or_init_runtime(path: &Path) -> (RuntimeConfig, Option<String>) {
+    let mut warning = None;
+
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) if !t.trim().is_empty() => t,
+        Ok(_) => {
+            save_atomic(path, &DEFAULT_RUNTIME_TEMPLATE.to_string())
+                .unwrap_or_else(|e| panic!("写默认运行时配置失败（{}）: {e}", path.display()));
+            DEFAULT_RUNTIME_TEMPLATE.to_string()
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            save_atomic(path, &DEFAULT_RUNTIME_TEMPLATE.to_string())
+                .unwrap_or_else(|e| panic!("写默认运行时配置失败（{}）: {e}", path.display()));
+            DEFAULT_RUNTIME_TEMPLATE.to_string()
+        }
+        Err(e) => panic!("读运行时配置失败（{}）: {e}", path.display()),
+    };
+
+    match serde_yaml::from_str::<RuntimeConfig>(&text) {
+        Ok(cfg) => (cfg, warning),
+        Err(e) => {
+            // 语法错：备份原文件后重建，绝不吞掉用户数据。
+            let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+            let broken = path.with_extension(format!("yaml.broken-{stamp}"));
+            let _ = std::fs::rename(path, &broken);
+
+            warning = Some(format!(
+                "运行时配置解析失败（{e}），已备份为 {} 并重建默认配置",
+                broken.display()
+            ));
+
+            save_atomic(path, &DEFAULT_RUNTIME_TEMPLATE.to_string())
+                .unwrap_or_else(|e| panic!("重建运行时配置失败（{}）: {e}", path.display()));
+            (RuntimeConfig::default(), warning)
+        }
+    }
+}
+
+/// 内置默认模板。编译进二进制，不依赖安装包里的任何文件。
+const DEFAULT_RUNTIME_TEMPLATE: &str = include_str!("../assets/config.default.yaml");
+

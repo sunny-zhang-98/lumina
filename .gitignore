@@ -1,0 +1,28 @@
+/target
+
+# 环境变量（含真实密钥，不入库；模板见 .env.example）
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+
+# 打包产物（plugin/js 里 pnpm pack 留下的）
+*.tgz
+
+# 根目录的工具缓存（plugin/js 那边跑 pnpm 时落下的）
+node_modules/
+
+# 语料（本地下载的测试文本）
+/corpus/
+
+# 本地构思草稿，不入库
+doc/构思.md
+
+# IDE / 编辑器本地配置（不共享）
+/.idea/
+/.vscode/
+
+# VSCode 插件编译/打包产物
+plugin/vscode/out/
+plugin/vscode/*.vsix

@@ -1,0 +1,41 @@
+{
+  "name": "@agent/plugin-sdk",
+  "version": "0.2.1",
+  "description": "用 JS/TS 给 agent 写外部插件：只写 run() / get() 回调，不用碰 WebSocket",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "agent",
+    "plugin",
+    "websocket"
+  ],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.example.json",
+    "prepublishOnly": "pnpm typecheck && pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.4",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.16",
+    "vite-plugin-dts": "^5.1.1"
+  }
+}

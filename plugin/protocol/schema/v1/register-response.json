@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.local/schema/register-response.json",
+  "title": "RegisterResponse",
+  "description": "POST /api/plugins/register 的成功响应（HTTP 200）。整个注册失败时返回 400 并带上错误文本，不使用本结构。",
+  "type": "object",
+  "required": ["ok", "plugin_id", "registered", "rejected"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": {
+      "const": true,
+      "description": "请求被处理即为 true。工具级别的失败体现在 rejected 里，不影响该字段。"
+    },
+    "plugin_id": {
+      "type": "string",
+      "description": "原样回显请求里的 plugin_id。"
+    },
+    "registered": {
+      "type": "array",
+      "description": "注册成功的工具，元素是完整内部名（带 plugin_id 前缀）。",
+      "items": { "type": "string" },
+      "examples": [["gitlab.create_issue", "gitlab.list_repos"]]
+    },
+    "rejected": {
+      "type": "array",
+      "description": "被拒绝的工具及原因。常见原因：局部名含点号、命名空间非法、API 名与已有工具冲突。",
+      "items": {
+        "type": "object",
+        "required": ["name", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "完整内部名。"
+          },
+          "reason": {
+            "type": "string",
+            "description": "人类可读的拒绝原因。"
+          }
+        }
+      }
+    }
+  }
+}

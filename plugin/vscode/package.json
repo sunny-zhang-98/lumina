@@ -1,0 +1,80 @@
+{
+  "name": "agent-vscode",
+  "displayName": "Agent 编辑器桥",
+  "description": "把 VSCode 接成 agent 的外部插件：预览修改、在编辑器内审批、读取选区、执行命令",
+  "version": "0.1.0",
+  "publisher": "sunny",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "agent.setToken",
+        "title": "Agent: 设置令牌"
+      },
+      {
+        "command": "agent.connect",
+        "title": "Agent: 连接到服务端"
+      },
+      {
+        "command": "agent.disconnect",
+        "title": "Agent: 断开连接"
+      },
+      {
+        "command": "agent.acceptPreview",
+        "title": "接受修改",
+        "icon": "$(check)"
+      },
+      {
+        "command": "agent.rejectPreview",
+        "title": "拒绝修改",
+        "icon": "$(close)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "agent.acceptPreview",
+          "when": "resourceScheme == agent-preview && agent.previewPending",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agent.rejectPreview",
+          "when": "resourceScheme == agent-preview && agent.previewPending",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Agent 编辑器桥",
+      "properties": {
+        "agent.url": {
+          "type": "string",
+          "default": "ws://localhost:3000",
+          "description": "服务端地址。WS 走 /api/plugin-ws，HTTP 走同源"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --outfile=out/extension.js --external:vscode --platform=node --format=cjs --sourcemap",
+    "watch": "npm run build -- --watch"
+  },
+  "dependencies": {
+    "@agent/plugin-sdk": "^0.2.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "@types/ws": "^8.5.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,38 @@
+# 模型提供商和模型配置（默认模板）
+#
+# 本文件是「首次启动时展开到数据目录」的骨架，api_key 一律留空，
+# 请在界面的「模型设置」页填写，或直接编辑数据目录里的 providers.yaml。
+#
+# model_id 全局唯一 = 提供商标识:模型标识
+# api_key 支持两种写法：直接写明文，或写 ${ENV_NAME} 引用环境变量
+
+providers:
+  - id: deepseek
+    label: DeepSeek
+    base_url: https://api.deepseek.com/anthropic
+    api_key: ""
+    models:
+      - id: deepseek-v4-flash
+        label: DeepSeek Flash
+      - id: deepseek-v4-pro
+        label: DeepSeek Pro
+
+  - id: glm
+    label: GLM
+    base_url: https://open.bigmodel.cn/api/anthropic
+    api_key: ""
+    models:
+      - id: glm-5.3-flash
+        label: GLM-5.3-Flash
+      - id: glm-5.3
+        label: GLM-5.3
+
+  # 本地 LM Studio。原生提供 Anthropic 兼容的 /v1/messages。
+  # 注意 base_url 不带 /v1，代码里自行拼接。api_key 留空：LM Studio 默认不鉴权。
+  - id: lmstudio
+    label: LM Studio (本地)
+    base_url: http://127.0.0.1:1234
+    api_key: ""
+    models:
+      - id: qwen3-coder-30b-a3b-instruct
+        label: Qwen3 Coder 30B A3B

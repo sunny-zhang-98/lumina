@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.local/schema/invoke-request.json",
+  "title": "InvokeRequest",
+  "description": "系统调用 POST {base_url}/invoke 时的请求体。若注册时声明了 token，本请求会带 Authorization: Bearer <token>，插件应校验。",
+  "type": "object",
+  "required": ["protocol_version", "tool", "input", "context"],
+  "additionalProperties": false,
+  "properties": {
+    "protocol_version": {
+      "const": "1",
+      "description": "协议主版本，恒为 \"1\"。"
+    },
+    "tool": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "description": "要执行的工具，用**局部名**（注册时 tools[].name 的原值），不含 plugin_id 前缀。",
+      "examples": ["create_issue"]
+    },
+    "input": {
+      "type": "object",
+      "description": "LLM 生成的工具参数，形状由注册时声明的 parameters JSON Schema 决定。插件必须对入参做校验，不能假设它合法。"
+    },
+    "context": {
+      "type": "object",
+      "description": "调用上下文，用于日志与追踪。",
+      "required": ["session_id", "tool_use_id", "plugin_id"],
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "description": "会话 ID。"
+        },
+        "tool_use_id": {
+          "type": "string",
+          "description": "本次工具调用的唯一 ID（Anthropic tool_use id）。"
+        },
+        "plugin_id": {
+          "type": "string",
+          "description": "插件自身的命名空间。"
+        }
+      }
+    }
+  }
+}

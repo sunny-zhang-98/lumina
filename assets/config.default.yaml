@@ -1,0 +1,20 @@
+# 运行时配置（默认模板）
+#
+# 本文件是「首次启动时展开到数据目录」的骨架。
+# 优先级：config.yaml 为唯一配置源，不使用环境变量（除 AGENT_DATA_DIR 用于定位数据目录）。
+# 仅启动时读取一次，改动后需重启生效。
+
+# 数据库连接串。留空 = 默认 SQLite（数据目录下的 agent.db）。
+#   postgres://user:pass@host:5432/db  → PostgreSQL
+#   sqlite:///path/to.db               → SQLite
+#   留空                               → SQLite，落在数据目录 agent.db
+database_url: ""
+
+# 监听地址。默认 127.0.0.1（仅本机）；设为 0.0.0.0 可让其他机器访问。
+host: "127.0.0.1"
+
+# 监听端口。默认 3000。
+port: 3000
+
+# 外部插件接入鉴权令牌。留空 = 插件接入整体禁用（安全默认）。
+plugin_register_token: ""

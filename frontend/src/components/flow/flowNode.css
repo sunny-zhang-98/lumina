@@ -1,0 +1,88 @@
+/* 流程节点卡片共用样式 —— 三个 node 组件共享，避免复制三份。 */
+.flow-node {
+  position: relative;
+  min-width: 150px;
+  max-width: 260px;
+  padding: 8px 12px 8px 16px;
+  border: 1px solid var(--ds-border);
+  border-left: 5px solid var(--type-color);
+  border-radius: var(--ds-r-sm);
+  background: var(--ds-surface);
+  font-size: 13px;
+}
+.flow-node.selected {
+  box-shadow: 0 0 0 3px var(--ds-primary, #4f8cff);
+}
+/* 运行态：会话当前停在这个节点 */
+.flow-node.current {
+  outline: 2px solid var(--ds-primary, #4f8cff);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--ds-primary, #4f8cff) 22%, transparent);
+}
+.current-badge {
+  font-size: 11px;
+  color: var(--ds-primary, #4f8cff);
+  animation: flow-pulse 1.2s ease-in-out infinite;
+}
+@keyframes flow-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+.flow-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.type-badge {
+  padding: 0 5px;
+  border-radius: var(--ds-r-lg);
+  background: color-mix(in srgb, var(--type-color) 16%, transparent);
+  color: var(--type-color);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.start-badge {
+  font-size: 12px;
+}
+.edit-btn {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.flow-node:hover .edit-btn {
+  opacity: 1;
+}
+.flow-preview {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ds-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.start-btn {
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ds-primary, #4f8cff);
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.flow-node:hover .start-btn {
+  opacity: 1;
+}

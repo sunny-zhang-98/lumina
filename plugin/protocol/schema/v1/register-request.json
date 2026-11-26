@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.local/schema/register-request.json",
+  "title": "RegisterRequest",
+  "description": "POST /api/plugins/register 的请求体。幂等：同 plugin_id 重复注册会整体替换其工具集。必须带 Authorization: Bearer <PLUGIN_REGISTER_TOKEN>。",
+  "type": "object",
+  "required": ["protocol_version", "plugin_id", "base_url", "tools"],
+  "additionalProperties": false,
+  "properties": {
+    "protocol_version": {
+      "const": "1",
+      "description": "本系统实现的协议主版本。必须严格等于 \"1\"，否则整个注册返回 400。"
+    },
+    "plugin_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "not": { "enum": ["fs", "web"] },
+      "description": "命名空间。只能小写字母、数字、连字符，禁止点号和下划线 —— 下划线会让内部名到 API 名的转换失去单射性。fs 与 web 是内置命名空间，不可占用。",
+      "examples": ["gitlab", "k8s", "my-tools"]
+    },
+    "label": {
+      "type": "string",
+      "description": "展示名，仅用于运维列表。",
+      "examples": ["GitLab 工具集"]
+    },
+    "version": {
+      "type": "string",
+      "description": "插件自身的版本号，仅用于运维列表。",
+      "examples": ["0.3.1"]
+    },
+    "base_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://",
+      "description": "系统回调插件的基址。必须是系统能访问到的地址，不要带尾斜杠（带了也会被容忍）。",
+      "examples": ["http://10.0.0.5:8081"]
+    },
+    "token": {
+      "type": ["string", "null"],
+      "description": "插件自定义的令牌。系统调用 /invoke 时会以 Authorization: Bearer <token> 带上，插件应据此校验来源。"
+    },
+    "timeout_ms": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "description": "单次调用超时（毫秒）。缺省 30000。"
+    },
+    "tools": {
+      "type": "array",
+      "description": "工具清单。可为空数组。单个工具注册失败不会让整个注册失败，只会出现在响应的 rejected 里。",
+      "items": { "$ref": "https://agent.local/schema/tool-def.json" }
+    }
+  }
+}

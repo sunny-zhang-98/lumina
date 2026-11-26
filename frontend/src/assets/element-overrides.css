@@ -1,0 +1,43 @@
+/**
+ * Element Plus 主题对齐：把 EP 的变量映射到项目 --ds-* token。
+ * 只映射变量，不写元素样式 —— 深浅两套主题自动跟随。
+ */
+
+:root {
+  --el-color-primary: var(--ds-primary);
+  --el-color-primary-light-3: var(--ds-primary-hover);
+  --el-color-primary-light-5: var(--ds-primary-glow);
+  --el-color-primary-light-7: var(--ds-primary-glow-soft);
+  --el-color-primary-light-9: var(--ds-primary-bg);
+  --el-color-primary-dark-2: var(--ds-primary);
+
+  --el-color-danger: var(--ds-danger);
+  --el-color-danger-light-9: var(--ds-danger-bg);
+  --el-color-success: var(--ds-success);
+  --el-color-success-light-9: var(--ds-success-bg);
+  --el-color-warning: var(--ds-warning);
+  --el-color-warning-light-9: var(--ds-warning-bg);
+
+  --el-bg-color: var(--ds-surface);
+  --el-bg-color-page: var(--ds-bg);
+  --el-bg-color-overlay: var(--ds-surface-2);
+  --el-fill-color-blank: var(--ds-surface);
+  --el-fill-color: var(--ds-surface-2);
+  --el-fill-color-light: var(--ds-surface-2);
+  --el-fill-color-lighter: var(--ds-surface-muted);
+
+  --el-text-color-primary: var(--ds-text-strong);
+  --el-text-color-regular: var(--ds-text);
+  --el-text-color-secondary: var(--ds-text-soft);
+  --el-text-color-placeholder: var(--ds-text-dim);
+  --el-text-color-disabled: var(--ds-text-dim);
+
+  --el-border-color: var(--ds-border);
+  --el-border-color-light: var(--ds-border);
+  --el-border-color-lighter: var(--ds-border);
+  --el-border-color-extra-light: var(--ds-border);
+  --el-border-radius-base: var(--ds-r-sm, 6px);
+
+  --el-font-family: inherit;
+  --el-mask-color: var(--ds-overlay);
+}

@@ -1,0 +1,336 @@
+//! `messages` 的数据访问层（SeaORM）。
+//!
+//! 对外仍返回 `models::session::Message` 这个 DTO —— 上层 agent / api 看到的形态不变。
+//! 实体 `Model.content` 是 `Json`（任意 JSON），DTO 要 `Json<Vec<Value>>`，
+//! 转换时统一按数组取（落库本就是数组，异常给空数组兜底）。
+
+pub mod entity;
+
+pub use entity::Entity as Message;
+
+use crate::models::session::Message as MessageDto;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+};
+use uuid::Uuid;
+
+/// 实体 → DTO。
+fn to_dto(m: entity::Model) -> MessageDto {
+    let blocks = match m.content {
+        serde_json::Value::Array(v) => v,
+        _ => Vec::new(),
+    };
+    MessageDto {
+        id: m.id,
+        session_id: m.session_id,
+        role: m.role,
+        content: blocks,
+        role_id: m.role_id,
+        model_id: m.model_id,
+        created_at: m.created_at,
+        input_tokens: m.input_tokens,
+        output_tokens: m.output_tokens,
+        cache_read_input_tokens: m.cache_read_input_tokens,
+        cache_creation_input_tokens: m.cache_creation_input_tokens,
+        action: m.action,
+        compress_summary: m.compress_summary,
+        summarize_text: m.summarize_text,
+        branch: m.branch,
+    }
+}
+
+/// 查某个会话的所有消息，按创建时间排序。
+pub async fn find_by_session(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+) -> Result<Vec<MessageDto>, sea_orm::DbErr> {
+    let rows = Message::find()
+        .filter(entity::Column::SessionId.eq(session_id))
+        .order_by_asc(entity::Column::CreatedAt)
+        .all(db)
+        .await?;
+    Ok(rows.into_iter().map(to_dto).collect())
+}
+
+/// 最近 N 条某工具的调用参数（从所有消息的 tool_use block 里捞）。
+///
+/// 策略用例的来源之一：用户/模型直接拿历史真实参数当测试输入。
+/// 只读 `content`，按消息时间倒序取够 `limit` 条就停。
+/// 最近 N 条某工具的调用参数（从所有消息的 tool_use block 里捞）。
+///
+/// 策略用例的来源之一：用户/模型直接拿历史真实参数当测试输入。
+pub async fn recent_tool_inputs(
+    db: &DatabaseConnection,
+    tool: &str,
+    limit: u64,
+) -> Result<Vec<serde_json::Value>, sea_orm::DbErr> {
+    Ok(recent_tool_calls(db, tool, limit)
+        .await?
+        .into_iter()
+        .map(|c| c.params)
+        .collect())
+}
+
+/// 一次历史工具调用：参数 + 上下文。
+pub struct ToolCallRecord {
+    pub params: serde_json::Value,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub session_id: Uuid,
+}
+
+/// 最近 N 条某工具的调用，按时间**从新到旧**，带时间戳。
+///
+/// `tool` 可以写内部名（`fs.run_command`）或 API 名（`fs_run_command`）：
+/// 消息里存的是**发给 LLM 的 API 名**，内部名要转一下才匹配得上。
+pub async fn recent_tool_calls(
+    db: &DatabaseConnection,
+    tool: &str,
+    limit: u64,
+) -> Result<Vec<ToolCallRecord>, sea_orm::DbErr> {
+    let api_name = crate::tools::to_api_name(tool);
+    let rows = Message::find()
+        .order_by_desc(entity::Column::CreatedAt)
+        .all(db)
+        .await?;
+    let mut out = Vec::new();
+    for m in rows {
+        let serde_json::Value::Array(blocks) = m.content else { continue };
+        for b in blocks {
+            let name = b.get("name").and_then(|n| n.as_str());
+            let is_match = b.get("type").and_then(|t| t.as_str()) == Some("tool_use")
+                && (name == Some(tool) || name == Some(api_name.as_str()));
+            if !is_match {
+                continue;
+            }
+            if let Some(input) = b.get("input") {
+                out.push(ToolCallRecord {
+                    params: input.clone(),
+                    created_at: m.created_at,
+                    session_id: m.session_id,
+                });
+                if out.len() as u64 >= limit {
+                    return Ok(out);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 按 id 查一条。
+pub async fn find_by_id(db: &DatabaseConnection, id: Uuid) -> Result<Option<MessageDto>, sea_orm::DbErr> {
+    Ok(Message::find_by_id(id).one(db).await?.map(to_dto))
+}
+
+/// 创建一条消息（user / assistant / tool_result）。
+///
+/// `id` 与 `created_at` 必须应用层生成：SQLite 没有 gen_random_uuid() / NOW() 的列默认值。
+pub async fn create(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+    role: &str,
+    content: &[serde_json::Value],
+    role_id: Option<Uuid>,
+    model_id: Option<&str>,
+    branch: Option<Uuid>,
+) -> Result<MessageDto, sea_orm::DbErr> {
+    let am = entity::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        created_at: Set(chrono::Utc::now().into()),
+        session_id: Set(session_id),
+        role: Set(role.to_string()),
+        content: Set(serde_json::Value::Array(content.to_vec())),
+        role_id: Set(role_id),
+        model_id: Set(model_id.map(|s| s.to_string())),
+        branch: Set(branch),
+        ..Default::default()
+    };
+    Ok(to_dto(am.insert(db).await?))
+}
+
+/// 创建一条消息，使用预生成的 id（流式场景：先发 MessageStart 再写 DB）。
+///
+/// `usage` 是生成本条消息那次 LLM 调用的用量。只有 assistant 消息在这里落库。
+pub async fn create_with_id(
+    db: &DatabaseConnection,
+    id: Uuid,
+    session_id: Uuid,
+    role: &str,
+    content: &[serde_json::Value],
+    role_id: Option<Uuid>,
+    model_id: Option<&str>,
+    usage: &crate::models::agent_types::TokenUsage,
+    branch: Option<Uuid>,
+) -> Result<MessageDto, sea_orm::DbErr> {
+    let am = entity::ActiveModel {
+        id: Set(id),
+        created_at: Set(chrono::Utc::now().into()),
+        session_id: Set(session_id),
+        role: Set(role.to_string()),
+        content: Set(serde_json::Value::Array(content.to_vec())),
+        role_id: Set(role_id),
+        model_id: Set(model_id.map(|s| s.to_string())),
+        branch: Set(branch),
+        input_tokens: Set(usage.input_tokens as i64),
+        output_tokens: Set(usage.output_tokens as i64),
+        cache_read_input_tokens: Set(usage.cache_read_input_tokens as i64),
+        cache_creation_input_tokens: Set(usage.cache_creation_input_tokens as i64),
+        ..Default::default()
+    };
+    Ok(to_dto(am.insert(db).await?))
+}
+
+/// 覆盖一条消息的 `content`（JSONB）。
+pub async fn update_content(
+    db: &DatabaseConnection,
+    id: Uuid,
+    content: &[serde_json::Value],
+) -> Result<(), sea_orm::DbErr> {
+    Message::update_many()
+        .col_expr(
+            entity::Column::Content,
+            sea_orm::sea_query::Expr::value(serde_json::Value::Array(content.to_vec())),
+        )
+        .filter(entity::Column::Id.eq(id))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// 设一条消息的 action 标记。`None` = 清除标记（三列全清）。
+///
+/// 注意：这里只动 `action` 列。compress / summarize 的产物文本由
+/// `set_compress_summary` / `set_summarize_text` 分别回填。
+pub async fn set_action(
+    db: &DatabaseConnection,
+    id: Uuid,
+    action: Option<&str>,
+) -> Result<(), sea_orm::DbErr> {
+    let Some(m) = Message::find_by_id(id).one(db).await? else {
+        return Err(sea_orm::DbErr::RecordNotFound(format!("message {id}")));
+    };
+    let mut am: entity::ActiveModel = m.into();
+    am.action = Set(action.map(|s| s.to_string()));
+    if action.is_none() {
+        am.compress_summary = Set(None);
+        am.summarize_text = Set(None);
+    }
+    am.update(db).await?;
+    Ok(())
+}
+
+/// 回填 compress 摘要（压缩任务完成后调用）。
+pub async fn set_compress_summary(
+    db: &DatabaseConnection,
+    id: Uuid,
+    summary: &str,
+) -> Result<(), sea_orm::DbErr> {
+    let Some(m) = Message::find_by_id(id).one(db).await? else {
+        return Err(sea_orm::DbErr::RecordNotFound(format!("message {id}")));
+    };
+    let mut am: entity::ActiveModel = m.into();
+    am.compress_summary = Set(Some(summary.to_string()));
+    am.update(db).await?;
+    Ok(())
+}
+
+/// 回填 summarize 简写文本。
+pub async fn set_summarize_text(
+    db: &DatabaseConnection,
+    id: Uuid,
+    text: &str,
+) -> Result<(), sea_orm::DbErr> {
+    let Some(m) = Message::find_by_id(id).one(db).await? else {
+        return Err(sea_orm::DbErr::RecordNotFound(format!("message {id}")));
+    };
+    let mut am: entity::ActiveModel = m.into();
+    am.summarize_text = Set(Some(text.to_string()));
+    am.update(db).await?;
+    Ok(())
+}
+
+/// 列出某会话所有 `action = 'compress'` 的消息（含已压好与待压）。
+pub async fn list_compress_marked(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+) -> Result<Vec<entity::Model>, sea_orm::DbErr> {
+    Message::find()
+        .filter(entity::Column::SessionId.eq(session_id))
+        .filter(entity::Column::Action.eq("compress"))
+        .all(db)
+        .await
+}
+
+/// 取某个分支的完整消息路径（站在该分支看到的完整对话）。
+///
+/// 逻辑（见 `plan/多视图融合进消息轮.md`）：
+/// - `branch_id` 为 `None` → 根分支：返回 `branch IS NULL` 的消息。
+/// - 否则沿 `fork_at` 回溯收集分支链「根 → 目标」，逐段拼接：
+///   每段取该分支的消息，截断到下一段的 `fork_at`（即下一段的起点消息，
+///   不含它自己——它已属于下一段）。
+pub async fn find_path(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+    branch_id: Option<Uuid>,
+) -> Result<Vec<MessageDto>, sea_orm::DbErr> {
+    // 全部消息（含 branch），按时间。
+    let all = Message::find()
+        .filter(entity::Column::SessionId.eq(session_id))
+        .order_by_asc(entity::Column::CreatedAt)
+        .all(db)
+        .await?;
+    let all: Vec<MessageDto> = all.into_iter().map(to_dto).collect();
+
+    // 根分支：branch IS NULL 的那些。
+    let root: Vec<MessageDto> = all.iter().filter(|m| m.branch.is_none()).cloned().collect();
+    let Some(target) = branch_id else {
+        return Ok(root);
+    };
+
+    // 收集分支链（目标 → 根），用 (branch_id, fork_at) 表示。
+    let mut chain: Vec<(Uuid, Uuid)> = Vec::new();
+    let mut cur = Some(target);
+    while let Some(b) = cur {
+        let Some(row) = crate::repositories::branch::find_by_id(db, b).await? else {
+            break;
+        };
+        chain.push((row.id, row.fork_at));
+        // fork_at 指向的消息的 branch 决定上一段；None = 到根。
+        let fork_msg = all.iter().find(|m| m.id == row.fork_at);
+        cur = fork_msg.and_then(|m| m.branch);
+    }
+    chain.reverse(); // 根 → 目标
+
+    // 分叉点所在的「轮」整体不带入：一轮 = 一条用户消息 + 它后面的一堆助手消息。
+    // 分叉点是助手消息时，往回找到该轮的用户消息，从它开始截断（不含）。
+    let round_start = |fa: Uuid| -> Option<chrono::DateTime<chrono::Utc>> {
+        let idx = all.iter().position(|m| m.id == fa)?;
+        let start = all[..=idx]
+            .iter()
+            .rposition(|m| m.role == "user")
+            .unwrap_or(idx);
+        all.get(start).map(|m| m.created_at)
+    };
+
+    // 根段的上界：链上第一段的分叉点所在轮。
+    let root_upper = chain.first().and_then(|(_, fa)| round_start(*fa));
+    let mut out: Vec<MessageDto> = root
+        .into_iter()
+        .filter(|m| root_upper.map_or(true, |t| m.created_at < t))
+        .collect();
+    for (i, (branch, _fork_at)) in chain.iter().enumerate() {
+        // 本段的上界：下一段（子分支）的分叉点所在轮。
+        let upper_time = chain.get(i + 1).and_then(|(_, fa)| round_start(*fa));
+        let seg: Vec<MessageDto> = all
+            .iter()
+            .filter(|m| m.branch == Some(*branch))
+            .filter(|m| upper_time.map_or(true, |t| m.created_at < t))
+            .cloned()
+            .collect();
+        out.extend(seg);
+    }
+
+    // 按时间重排（每段内部已有序，跨段拼接后可能因 created_at 相同而乱）。
+    out.sort_by_key(|m| m.created_at);
+    Ok(out)
+}

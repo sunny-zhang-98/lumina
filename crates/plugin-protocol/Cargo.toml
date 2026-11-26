@@ -1,0 +1,17 @@
+[package]
+name = "plugin-protocol"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# 插件协议 v2 的**唯一权威实现**，被 hub 与本地环境客户端（clients/host-tools）共用。
+#
+# 为什么单独成 crate：协议类型是**两侧共用的词汇表**，抄第二份必然漂移 ——
+# 一处改了字段、另一处没改，症状是运行期静默丢字段，不是编译错误。JS/Python 两个
+# SDK 各自重实现是因为跨语言没得选；同一种语言里没有这个借口。
+#
+# 依赖刻意压到最小：只有 serde。协议是纯数据，不该拖进任何运行时。
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
