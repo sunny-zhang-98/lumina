@@ -1,0 +1,183 @@
+# 三平台构建：Linux / macOS / Windows
+#
+# 触发方式：
+#   1. 手动：GitHub 仓库页 → Actions → "Build (3 platforms)" → Run workflow
+#   2. 发版：给仓库打 tag（形如 v0.1.0）并 push，会自动构建并上传到 GitHub Release
+#
+# 产物：每个平台一个 agent 可执行文件（前端已 embed 进二进制），作为 artifact 下载。
+#   - Linux   : agent-linux-x86_64-gnu.tar.gz  (glibc 动态链接)
+#               agent-linux-x86_64-musl.tar.gz (musl 静态链接，任意 Linux 可跑)
+#   - macOS   : agent-macos-x86_64 / agent-macos-arm64
+#   - Windows : agent-windows-x86_64.exe
+#
+# 注意：前端必须先 pnpm build，因为 src/main.rs 用 #[folder = "frontend/dist"]
+# 在编译期嵌入静态资源，dist 不存在会直接编译失败。
+
+name: Build (3 platforms)
+
+on:
+  workflow_dispatch: {}
+  push:
+    tags:
+      - 'v*'
+
+# 同一 ref 只跑一个构建；tag 发版时也不要被后来的手动触发打断
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write # 发版时上传到 Release 需要
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64 (glibc, dynamic)
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: agent-linux-x86_64-gnu
+            bin: agent
+            package: tar
+          - name: Linux x86_64 (musl, static)
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            artifact: agent-linux-x86_64-musl
+            bin: agent
+            package: tar
+            musl: true
+          # macos-13 是 Intel 机器，编 x86_64 原生；macos-14 是 arm64，编 arm64 原生。
+          # 不用 macos-latest 是因为它随 GitHub 迁移换机器，交叉编译容易出意外。
+          - name: macOS x86_64 (Intel)
+            os: macos-13
+            target: x86_64-apple-darwin
+            artifact: agent-macos-x86_64
+            bin: agent
+          - name: macOS arm64 (Apple Silicon)
+            os: macos-14
+            target: aarch64-apple-darwin
+            artifact: agent-macos-arm64
+            bin: agent
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: agent-windows-x86_64
+            bin: agent.exe
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── 前端：pnpm 安装 + 构建出 frontend/dist ─────────────────────────
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          package_json_file: frontend/package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      # ── 后端：Rust 构建 ──────────────────────────────────────────────
+      - name: Install musl toolchain
+        if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build (release)
+        env:
+          # 变量名带 target 前缀，只有编 musl 目标时 cc crate 才会读它；
+          # 其他目标下设了也无害。保证 vendored Lua 的 C 代码用 musl-gcc 编。
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: cargo build --release --target ${{ matrix.target }}
+
+      # 二进制路径：target/<target>/release/<bin>
+      - name: Package artifact (Linux, tar.gz)
+        if: matrix.package == 'tar'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="target/${{ matrix.target }}/release/${{ matrix.bin }}"
+          OUT="${{ matrix.artifact }}"
+          mkdir -p dist
+          cp "$SRC" "dist/$OUT"
+          chmod +x "dist/$OUT"
+          tar -C dist -czf "dist/$OUT.tar.gz" "$OUT"
+          rm "dist/$OUT"
+          ls -lh "dist/$OUT.tar.gz"
+
+      - name: Package artifact (macOS, bare binary)
+        if: runner.os == 'macOS' && matrix.package != 'tar'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="target/${{ matrix.target }}/release/${{ matrix.bin }}"
+          OUT="${{ matrix.artifact }}"
+          mkdir -p dist
+          cp "$SRC" "dist/$OUT"
+          chmod +x "dist/$OUT"
+          ls -lh "dist/$OUT"
+
+      - name: Package artifact (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $src = "target/${{ matrix.target }}/release/${{ matrix.bin }}"
+          $out = "dist/${{ matrix.artifact }}.exe"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $src $out
+          Get-Item $out | Format-List Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*
+          if-no-files-found: error
+
+  # ── 打 tag 时：把四个产物汇总发到 GitHub Release ──────────────────────
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          mkdir -p release
+          find artifacts -type f -exec cp {} release/ \;
+          ls -lh release/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true
