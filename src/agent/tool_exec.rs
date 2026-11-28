@@ -150,34 +150,23 @@ impl<'a> InCall<'a> {
         }
 
         // 正经路径：白名单 + 策略链。
-        // 普通工具看角色，`tool.invoke` 的内层看工作模式 —— 两条路径互不叠加。
-        let (auto_run, chains, danger) = if self.is_invoke {
-            let Some(m) = mode else {
-                return Verdict::Deny(format!(
-                    "🚫 当前角色未配置工作模式，无法间接调用 `{}`。",
-                    self.judged_name
-                ));
-            };
-            (
-                m.auto_run_for(&self.judged_name),
-                m.tool_policies.get(&self.judged_name).cloned().unwrap_or_default(),
-                m.global_danger.clone(),
-            )
-        } else {
-            (
-                role_config.as_ref().and_then(|c| c.auto_run_for(&self.judged_name)),
-                role_config
-                    .as_ref()
-                    .and_then(|c| c.tool_policies.get(&self.judged_name).cloned())
-                    .unwrap_or_default(),
-                role_config.as_ref().map(|c| c.global_danger.clone()).unwrap_or_default(),
-            )
-        };
+        //
+        // C 方案后工作模式已合并进角色表（调用方传进来的 `role_config` 就是
+        // 合并后的 `effective`），所以这里**不再按 is_invoke 分叉**，两条路径
+        // 共用同一份数据源。`mode` 参数保留仅为签名兼容 / 未来扩展。
+        let _ = mode;
+        let (auto_run, chains, danger) = (
+            role_config.as_ref().and_then(|c| c.auto_run_for(&self.judged_name)),
+            role_config
+                .as_ref()
+                .and_then(|c| c.tool_policies.get(&self.judged_name).cloned())
+                .unwrap_or_default(),
+            role_config.as_ref().map(|c| c.global_danger.clone()).unwrap_or_default(),
+        );
 
         let Some(auto_run) = auto_run else {
-            let who = if self.is_invoke { "工作模式" } else { "角色" };
             return Verdict::Deny(format!(
-                "🚫 当前{who}未授权使用工具 `{}`，已拒绝执行。",
+                "🚫 当前角色未授权使用工具 `{}`，已拒绝执行。",
                 self.judged_name
             ));
         };

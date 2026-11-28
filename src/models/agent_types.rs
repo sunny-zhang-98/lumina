@@ -374,6 +374,21 @@ impl RoleConfig {
     pub fn auto_run_for(&self, name: &str) -> Option<bool> {
         self.tool_auto_run.get(name).copied()
     }
+
+    /// 把工作模式合并进角色表（C 方案）：模式覆盖角色。
+    /// 同名的 tool_auto_run / tool_policies 以模式为准；global_danger 是全局的，
+    /// 两边本就是同一份，不覆盖。
+    ///
+    /// 注意：这是**就地合并**。请对副本调用（见 loop 里的 `effective`），
+    /// 否则每轮累积会残留上一轮模式的工具。
+    pub fn merge_mode(&mut self, mode: &ModeConfig) {
+        for (k, v) in &mode.tool_auto_run {
+            self.tool_auto_run.insert(k.clone(), *v);
+        }
+        for (k, v) in &mode.tool_policies {
+            self.tool_policies.insert(k.clone(), v.clone());
+        }
+    }
 }
 
 // ── LLM 客户端 ────────────────────────────────────────────────────────────

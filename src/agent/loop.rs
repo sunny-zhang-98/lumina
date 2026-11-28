@@ -104,13 +104,21 @@ pub async fn run_agent_loop(
             .unwrap_or_default();
 
         let resume_mode = load_mode(db, session_id, &role_config).await;
+        // resume 不在循环内，没有 `effective` —— 这里单独合并一份，否则上次的
+        // tool_use 若是「模式工具」会被当成未授权拒掉。
+        let mut resume_effective = role_config.clone();
+        if let Some(m) = &resume_mode {
+            if let Some(rc) = resume_effective.as_mut() {
+                rc.merge_mode(m);
+            }
+        }
         let call_ctx = super::tool_exec::CallCtx {
             db, session_id, role_id, registry,
             pending_notifies: &pending_notifies, approvals: &approvals,
             tx: &tx, msg_id: &msg_id,
         };
         let (results, _) = super::tool_exec::resolve_tool_uses(
-            &pending, &call_ctx, &role_config, resume_mode.as_ref(),
+            &pending, &call_ctx, &resume_effective, resume_mode.as_ref(),
         ).await?;
         // 合并到最后一个 user 消息（如果存在），避免同一 assistant 消息的
         // tool_result 分散在多个连续的 user 消息中，违反 Anthropic API 约束。
@@ -159,11 +167,22 @@ pub async fn run_agent_loop(
                 None => eprintln!("⚠️ [loop] 角色 {new_id} 不在缓存里，沿用旧的"),
             }
         }
-        tools = tool_list(registry, &role_config);
+        // 每轮先把工作模式合并进角色配置（C 方案：模式覆盖角色），得到一个
+        // **独立副本** `effective`。工具下发、状态勾选兜底、工具裁决统一用它。
+        // 不写回 `role_config` —— 否则每轮累积会残留上一轮模式的工具，
+        // 用户切走模式后旧工具还在。
+        let mode_now = load_mode(db, session_id, &role_config).await;
+        let mut effective = role_config.clone();
+        if let Some(m) = &mode_now {
+            if let Some(rc) = effective.as_mut() {
+                rc.merge_mode(m);
+            }
+        }
+        tools = tool_list(registry, &effective);
         selection = match SessionRepository::state_selection(db, session_id).await {
             Ok(Some(v)) => v,
-            Ok(_) => role_states(&role_config),
-            Err(_) => role_states(&role_config),
+            Ok(_) => role_states(&effective),
+            Err(_) => role_states(&effective),
         };
 
         // ── 第二步：预生成 message_id，通知前端创建消息气泡 ──
@@ -192,9 +211,8 @@ pub async fn run_agent_loop(
         }
         let system = if system_blocks.is_empty() { None } else { Some(&system_blocks[..]) };
 
-        // 工具放行策略（路径 B）：每轮现读，和 thinking / model 同一个道理 ——
-        // 模式可能刚被流里的 switch_mode 节点换掉，缓存住就变成「下一轮才生效」。
-        let mode_now = load_mode(db, session_id, &role_config).await;
+        // 工具放行策略（路径 B）：上面已读好 `mode_now`（与角色表合并进 `effective`），
+        // 这里只是取个引用，供 `tool.invoke` 等仍需要 `mode` 的地方使用。
         let mode = mode_now.as_ref();
 
         // 实时开关：think / model 在这里现读，永不在 loop 入口缓存 ——
@@ -400,7 +418,7 @@ pub async fn run_agent_loop(
             tx: &tx, msg_id: &msg_id_str,
         };
         let (tool_results, interrupted) = super::tool_exec::resolve_tool_uses(
-            &tool_uses, &call_ctx, &role_config, mode,
+            &tool_uses, &call_ctx, &effective, mode,
         ).await?;
 
         // ── 第七步：追加 tool_result 到 LLM 上下文，继续下一轮 ──
