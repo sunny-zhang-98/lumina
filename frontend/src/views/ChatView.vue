@@ -17,6 +17,7 @@ import {
   fetchToolPreview,
   fetchTools,
   fetchTrustLevels,
+  fetchUsableSops,
   listBranches,
   type Message,
   type MessageAction,
@@ -32,6 +33,7 @@ import {
   type SessionLive,
   setWindows,
   startRun,
+  type SopItem,
   type TokenUsage,
   type ToolDef,
   type ToolUseBlock,
@@ -50,6 +52,7 @@ import {runStateToMessages} from '@/api/runStateToMessage'
 import {useCommands} from '@/composables/useCommands'
 import RoleSettingsDialog from '@/components/RoleSettingsDialog.vue'
 import SessionPanel from '@/components/SessionPanel.vue'
+import { getSop } from '@/api/flow'
 import CreateSessionPanel from '@/components/CreateSessionPanel.vue'
 import PluginModal from '@/components/PluginModal.vue'
 import MessageNav from '@/components/MessageNav.vue'
@@ -145,7 +148,7 @@ const chatSessions = new ChatSessions()
 const streamingMessages = computed<Message[]>(() => {
   if (!sessionId.value) return []
   const run = chatSessions.get(sessionId.value).run
-  return runStateToMessages(run, selectedRole.value?.id ?? null)
+  return runStateToMessages(run)
 })
 
 /** `messages` + 正在生成的那些。模板里渲染这个，不再直接渲染 `messages`。 */
@@ -183,19 +186,18 @@ agentEvents({
 // 所以放在模块级调用一次就够。
 agentSocket.connect()
 
-// 后端流程里切了角色 → 把选择器同步过来。只处理当前会话。
-agentSocket.onFrame((frame) => {
-  if (frame.type !== 'role_switch') return
-  if (frame.session_id !== sessionId.value) return
-  const role = roles.value.find(r => r.id === frame.role_id) ?? null
-  if (role && role.id !== selectedRole.value?.id) selectedRole.value = role
-})
-
 // 后端流程状态变了（走到新节点 / 结束）→ 重拉完整状态。
 // 广播只当「有变化」的信号：choices 等字段还得从接口取全。
 agentSocket.onFrame((frame) => {
   if (frame.type !== 'flow_state') return
   if (frame.session_id !== sessionId.value) return
+  // 后端推进失败也会通过这条帧发出来（`{ running: false, error: "..." }`）。
+  // 不弹出来的话，用户只会看到「界面卡住不动」，完全不知道为什么。
+  const err = (frame.state as { error?: string } | null)?.error
+  if (err) {
+    ElMessage.error(`流程推进失败：${err}`)
+    return
+  }
   void refreshFlowState(sessionId.value)
   // 流程里的「切模式」节点改的是后端的会话模式，前端那份 `modeId` 不会自己变。
   // 借这个「有变化」的信号顺带同步一次 —— 否则界面上模式名一直停着不动。
@@ -238,7 +240,34 @@ function onMessagesScroll(): void {
 const roles = ref<Role[]>([])
 provide('roles', roles)
 const allTools = ref<ToolDef[]>([])
-const selectedRole = ref<Role | null>(null)
+
+/**
+ * 可选 SOP 列表，只给创建面板用。
+ *
+ * 和 `roles` 是两条独立的线：`roles` 还挂在旧的 `/api/roles` 上（本轮不动），
+ * 而建会话走的是 SOP。等画布 / 角色设置那部分也迁过来，这两条线才能合并。
+ * 只收 `ok === true` 的 —— 加载失败的 SOP 选中了也建不出来。
+ */
+const sops = ref<SopItem[]>([])
+
+/**
+ * 当前会话绑定的 SOP 名。`null` = 纯对话会话。
+ *
+ * 来源是会话详情（`session.sop_name`），切换会话时跟着刷新。
+ * 画布弹窗靠它决定「编辑哪份 SOP」—— 没有 SOP 就没有图可画。
+ */
+const sessionSopName = ref<string | null>(null)
+
+/** 当前 SOP 的显示标题（`spec.title`）。空就用 `sessionSopName` 本身。 */
+const sessionSopTitle = ref<string | null>(null)
+
+/**
+ * 当前会话的 SOP 开了元工具吗。
+ *
+ * 决定「切模式」有没有意义 —— 没开元工具时模型看不见 `tool.invoke`，
+ * 模式切了也不会有任何效果，界面上要明说。
+ */
+const sopMetaTools = ref(false)
 
 const providers = ref<Provider[]>([])
 const selectedModelId = ref<string>('')
@@ -452,8 +481,21 @@ async function loadRolesAndTools(): Promise<void> {
     console.error('Failed to load:', e)
   }
   await loadTrustLevels()
+  // SOP 单独拉：它挂了只影响「能不能建会话」，不该把角色和工具一起拖下水。
+  // 反过来也一样 —— 旧的 `/api/roles` 已经没了，两者不能再放在同一个 Promise.all 里，
+  // 否则一个 404 会让另一个也拿不到结果。
+  await refreshSops()
   // 插件列表单独拉：它挂了不该把角色和工具一起拖下水（角色面板要用它列可选状态）
   await refreshPlugins()
+}
+
+/** 重取可用 SOP 列表。失败保留旧值，不让创建面板突然变空。 */
+async function refreshSops(): Promise<void> {
+  try {
+    sops.value = await fetchUsableSops()
+  } catch (e) {
+    console.error('Failed to refresh SOPs:', e)
+  }
 }
 
 /**
@@ -508,8 +550,8 @@ const router = useRouter()
 /**
  * 恢复期间不要往 URL 回写。
  *
- * 恢复时 `sessionId` / `selectedRole` 是一个一个填的，中途回写会把**还没读
- * 出来的那个参数**当成「没有」抹掉 —— 自己把自己的存档删了。
+ * 恢复时 `sessionId` 是一个一个填的，中途回写会把**还没读出来的那个参数**
+ * 当成「没有」抹掉 —— 自己把自己的存档删了。
  */
 let restoring = false
 
@@ -524,35 +566,23 @@ function syncUrl(): void {
 
   const next: Record<string, string> = {}
   if (sessionId.value) next.session = sessionId.value
-  if (selectedRole.value) next.role = selectedRole.value.id
 
   // 没变就别动 history。否则每个 watch 触发都是一次真实的导航。
-  if (queryValue('session') === (next.session ?? '') && queryValue('role') === (next.role ?? '')) {
-    return
-  }
-  // replace 而非 push：换角色不该在后退历史里堆一长串，后退键应当离开本页，
+  if (queryValue('session') === (next.session ?? '')) return
+  // replace 而非 push：换会话不该在后退历史里堆一长串，后退键应当离开本页，
   // 而不是在参数之间来回跳。
   router.replace({ query: next }).catch(e => console.error('Failed to sync URL:', e))
 }
 
-watch([sessionId, selectedRole], syncUrl)
+watch(sessionId, syncUrl)
 
 /**
- * 从 URL 恢复。必须挂在 `loadRolesAndTools` **之后** —— 角色要先有列表才
- * 解析得出 `Role` 对象，`handleSelectSession` 也要靠 `roles` 去认
- * `current_role_id`。
+ * 从 URL 恢复。会话绑定的 SOP 由会话自己决定（`session.sop_name`），
+ * URL 里不再记角色 —— 那套 id 已经不存在了。
  */
 async function restoreFromUrl(): Promise<void> {
   restoring = true
   try {
-    // 角色先落、会话后落：`handleSelectSession` 会用会话自己的
-    // `current_role_id` 覆盖它。那是服务端的事实，比 URL 里记的更新。
-    const roleId = queryValue('role')
-    if (roleId) {
-      const role = roles.value.find(r => r.id === roleId) ?? null
-      if (role) selectedRole.value = role
-    }
-
     const sid = queryValue('session')
     if (sid && !(await handleSelectSession(sid))) {
       // 会话被删了 / id 是脏的：留在 URL 里会每次刷新都白失败一次
@@ -600,9 +630,9 @@ const offlineModeTools = computed<string[]>(() => {
   return Object.keys(auto).filter(n => !online.has(n)).sort()
 })
 
-/** 当前���效的模式（`modeId` 显式指定，否则回落角色的默认模式）。 */
+/** 当前生效的模式。`modeId` 是流程推过来的，没有就是没在模式里。 */
 const currentMode = computed(() => {
-  const id = modeId.value ?? selectedRole.value?.default_mode_id ?? null
+  const id = modeId.value
   if (!id) return null
   return workModes.value.find(m => m.id === id) ?? null
 })
@@ -616,14 +646,29 @@ function openModeEditor(id: string): void {
   showModeEditor.value = true
 }
 
+/**
+ * 拉当前 SOP 的模式表。
+ *
+ * 模式住在 `sop.yaml` 的 `modes` 里，没有独立的 `/api/work-modes` 了。
+ * 没绑 SOP 就没有模式，控件不显示，不影响对话。
+ */
 async function loadWorkModes(): Promise<void> {
+  const name = sessionSopName.value
+  if (!name) {
+    workModes.value = []
+    return
+  }
   try {
-    const res = await fetch('/api/work-modes')
-    if (!res.ok) return
-    workModes.value = await res.json()
+    const d = await getSop(name)
+    const modes = d.spec?.modes ?? {}
+    workModes.value = Object.entries(modes).map(([id, m]) => ({
+      id,
+      name: m.name,
+      tool_auto_run: m.auto_run,
+    }))
   } catch (e) {
     // 拉不到就只是没有下拉，不影响对话
-    console.warn('加载工作模式失败:', e)
+    console.warn('加载 SOP 模式失败:', e)
   }
 }
 
@@ -662,17 +707,6 @@ async function pushLive(patch: Partial<SessionLive>): Promise<void> {
 watch(showThinking, (v) => { void pushLive({ thinking: v }) })
 watch(selectedModelId, (v) => { if (v) void pushLive({ model_id: v }) })
 // 模式只能由流程推（用户的切换走 `onModePick` 自己推），所以这里不挂 watch。
-
-// 角色切换时自动更新默认模型
-watch(selectedRole, (role) => {
-  if (role?.default_model_id && providers.value.length > 0) {
-    // 检查该 model_id 是否存在于 provider 列表中
-    const exists = providers.value.some(p => p.models.some(m => m.id === role.default_model_id))
-    if (exists) {
-      selectedModelId.value = role.default_model_id
-    }
-  }
-})
 
 // ── Session management ──────────────────────────────────────────────────────
 
@@ -813,6 +847,8 @@ async function handleSelectSession(sid: string): Promise<boolean> {
     // 未读/角标靠 active 判定，切过来即清未读。
     chatSessions.setActive(sid)
     sessionId.value = detail.session.id
+    // 画布靠它知道要编辑哪份 SOP。纯对话会话这里是 null。
+    sessionSopName.value = detail.session.sop_name ?? null
     activeBranchId.value = detail.session.active_branch_id ?? null
     winFrom.value = detail.session.win_from
     winSummarize.value = detail.session.win_summarize
@@ -829,9 +865,23 @@ async function handleSelectSession(sid: string): Promise<boolean> {
     modeId.value = detail.live?.mode_id ?? null
     showThinking.value = detail.live?.thinking ?? showThinking.value
     if (detail.live?.model_id) selectedModelId.value = detail.live.model_id
-    if (detail.current_role_id) {
-      const role = roles.value.find(r => r.id === detail.current_role_id) ?? null
-      selectedRole.value = role
+    // 头部标题和「元工具是否开启」都要从 SOP 本体拿。
+    // 列表接口（`/api/sops`）只给了 title，没有 meta_tools —— 得读一次详情。
+    // 读失败就不改这两项，界面退回「用名字显示 / 当作没开元工具」，
+    // 不影响对话本身。
+    if (sessionSopName.value) {
+      const name = sessionSopName.value
+      getSop(name)
+        .then(d => {
+          // 期间用户可能又切走了，别把结果写到新会话头上。
+          if (sessionSopName.value !== name) return
+          sessionSopTitle.value = d.spec?.title ?? null
+          sopMetaTools.value = d.spec?.meta_tools ?? false
+        })
+        .catch(e => console.warn('读取 SOP 详情失败:', e))
+    } else {
+      sessionSopTitle.value = null
+      sopMetaTools.value = false
     }
     // 库里存的是**传输层的行布局**（tool_result 单独成行、工具名是 API 名），
     // 不能直接当 UI 用 —— 见 `toUiMessages` 的说明。归一后得到的形状与
@@ -879,31 +929,26 @@ async function handleSelectSession(sid: string): Promise<boolean> {
 /**
  * 从创建面板建会话。
  *
- * 顺序有讲究：先建会话（拿到 id），再把角色的流启动起来。反过来的话流程
- * 没有会话可挂。
+ * SOP 即流：`POST /api/sessions` �� `sop_name` 之后，后端在同一个事务里把
+ * 会话的起点（SOP 的 `entry`）一起写好了，**不需要**再单独启动流程。
+ * 早先那条 `startRoleFlow` 是给「先建空会话、再挂流」的旧模型用的，现在
+ * 那套接口已经删了。
  */
-async function handleCreateSession(roleId: string, title: string): Promise<void> {
+async function handleCreateSession(sopName: string, title: string): Promise<void> {
   if (creatingSession.value) return
-  const role = roles.value.find(r => r.id === roleId) ?? null
-  if (!role) return
 
   creatingSession.value = true
   try {
     const res = await fetch('/api/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role_id: roleId, title }),
+      body: JSON.stringify({ sop_name: sopName, title }),
     })
     if (!res.ok) throw new Error(await res.text())
     const session = (await res.json()) as { id: string }
 
-    selectedRole.value = role
     const ok = await handleSelectSession(session.id)
     if (!ok) throw new Error('会话创建后加载失败')
-
-    // 角色即流：会话一建起来就启动这张流。空图会返回「没有 start 节点」，
-    // 那是常态（纯对话角色），`startRoleFlow` 自己吞掉。
-    void startRoleFlow(roleId, session.id)
   } catch (e) {
     ElMessage.error(`创建会话失败：${e instanceof Error ? e.message : String(e)}`)
   } finally {
@@ -924,26 +969,15 @@ function openRoleEditor(): void {
 /**
  * 保存角色后刷新。
  *
- * 必须**同时**更新 `roles` 列表和 `selectedRole` 指向的对象：后者是列表里的
- * 一份拷贝的快照引用，只刷列表的话，头部标题 / 工具数还是旧的。
+ * SOP 就是角色的升级版，所以这里刷的是 `sops` 列表，不是 `roles`。
  */
-async function refreshRolesAndRole(saved?: Role): Promise<void> {
-  await refreshRoles()
-  if (saved && saved.id === selectedRole.value?.id) {
-    const fresh = roles.value.find(r => r.id === saved.id)
-    if (fresh) selectedRole.value = fresh
-    return
-  }
-  const cur = selectedRole.value
-  if (!cur) return
-  const fresh = roles.value.find(r => r.id === cur.id)
-  if (fresh) selectedRole.value = fresh
+async function refreshRolesAndRole(): Promise<void> {
+  await refreshSops()
 }
 
-/** 新建角色保存后：刷新列表，并把新角色设成当前选中（但还没建会话，走创建面板）。 */
-async function handleRoleCreated(saved: Role): Promise<void> {
-  await refreshRoles()
-  selectedRole.value = roles.value.find(r => r.id === saved.id) ?? saved
+/** 新建 SOP 保存后：刷新列表。新 SOP 要用户在创建面板里选中才会用来建会话。 */
+async function handleRoleCreated(): Promise<void> {
+  await refreshSops()
 }
 
 function handleNewSession(): void {
@@ -1006,19 +1040,6 @@ const previewModalRef = ref<{ onKeydown: (e: KeyboardEvent) => void } | null>(nu
 // 两者都是「浮在所有东西上面」的层，所以打开时都占 `modal` 作用域 —— 背后的
 // `y` / `t` 自动失效，不需要在这里再写一遍「面板开着就别响应」。
 const showPalette = ref(false)
-
-const paletteItems = computed<PaletteItem[]>(() =>
-  roles.value.map(r => ({
-    id: r.id,
-    label: r.name,
-    sub: `${r.tools.length} 个工具`,
-  })),
-)
-
-function selectRole(item: PaletteItem): void {
-  const role = roles.value.find(r => r.id === item.id)
-  if (role) selectedRole.value = role
-}
 
 /**
  * 把当前会话里**待审批、且库里没带预览**的工具重新问一遍预览。
@@ -1113,7 +1134,7 @@ function denyTool(messageId: string, tool_use_id: string, reason?: string): void
 
 async function sendMessage(): Promise<void> {
   const text = inputText.value.trim()
-  if (!text || isStreaming.value || !selectedRole.value) return
+  if (!text || isStreaming.value) return
   inputText.value = ''
 
   messages.value.push({
@@ -1133,7 +1154,6 @@ async function sendMessage(): Promise<void> {
     const res = await postMessage(
       sessionId.value,
       text,
-      selectedRole.value.id,
       sessionId.value ? undefined : sessionBindings.value,
     )
     sid = res.session_id
@@ -1144,7 +1164,6 @@ async function sendMessage(): Promise<void> {
       role: 'assistant',
       content: [plainBlock(`❌ ${e instanceof Error ? e.message : String(e)}`)],
       timestamp: Date.now(),
-      role_id: selectedRole.value.id,
     })
     return
   }
@@ -1177,7 +1196,6 @@ async function sendMessage(): Promise<void> {
   }
 
   await startRun(sid, {
-    roleId: selectedRole.value.id,
     thinkingEnabled: showThinking.value,
     modelId: selectedModelId.value,
     trustLevel: trustLevel.value,
@@ -1192,9 +1210,9 @@ async function sendMessage(): Promise<void> {
 const {
   showDialog: showFlowDialog,
   flowChoices,
+  flowHint,
   flowState,
   refreshFlowState,
-  startRoleFlow,
   pickChoice,
 } = useFlowEditor()
 /** 流程状态跟着 sessionId 走：首次挂载时它是 null（onMounted 拉不到），
@@ -1229,7 +1247,7 @@ function trustLabel(level: number): string {
  * 代价是界面上会多一个「继续」气泡 —— 那正是用户今天手打的内容，只是省了打字。
  */
 async function continueTurn(): Promise<void> {
-  if (isStreaming.value || !sessionId.value || !selectedRole.value) return
+  if (isStreaming.value || !sessionId.value) return
   inputText.value = '继续'
   await sendMessage()
 }
@@ -1239,7 +1257,6 @@ async function startResume(): Promise<void> {
   const sid = sessionId.value
   // 先启动再订阅，理由同 `sendMessage`
   await startRun(sid, {
-    roleId: selectedRole.value?.id,
     thinkingEnabled: showThinking.value,
     modelId: selectedModelId.value,
     trustLevel: trustLevel.value,
@@ -1400,7 +1417,7 @@ registerCommands(
      * 转写中再按 v 什么都不会发生（`toggle` 自己忽略），这是对的：
      * 上传已经在跑，反悔没有意义。
      */
-    when: () => !isStreaming.value && !!selectedRole.value,
+    when: () => !isStreaming.value,
     run: () => voice.toggle(),
   },
   {
@@ -1464,19 +1481,19 @@ onBeforeUnmount(() => {
 
     <!-- ═══ CENTER ═══ -->
     <!--
-      还没建会话：满屏的创建面板。角色即流 —— 角色在这里选定，进了会话就定了。
+      还没建会话：满屏的创建面板。SOP 即流 ��— 在这里选定，进了会话就定了。
+      注意传的是 `sops` 而不是 `roles`：建会话认 `sop_name`，不认角色 id。
     -->
     <CreateSessionPanel
       v-if="!sessionId"
-      :roles="roles"
+      :sops="sops"
       :creating="creatingSession"
       @create="handleCreateSession"
-      @new-role="showCreateRole = true"
     />
 
     <main v-else class="chat-view">
       <div class="chat-header">
-        <h1>🤖 {{ selectedRole ? selectedRole.name : '请选择角色' }}</h1>
+        <h1>🤖 {{ sessionSopTitle || sessionSopName || '未绑定 SOP' }}</h1>
         <span class="session-badge" v-if="sessionId">
           {{ sessionId.slice(0, 8) }}
         </span>
@@ -1560,8 +1577,8 @@ onBeforeUnmount(() => {
         </div>
         <div class="messages" ref="messagesContainer" @scroll="onMessagesScroll">
         <div v-if="messages.length === 0" class="empty-hint">
-          <p v-if="!selectedRole">👈 请点击左侧角色开始对话</p>
-          <p v-else>👋 向 {{ selectedRole.name }} 发送消息</p>
+          <p v-if="!sessionSopName">这个会话没有绑定 SOP，没有流程可走。</p>
+          <p v-else>👋 向「{{ sessionSopTitle || sessionSopName }}」发送消息</p>
         </div>
 
         <!--
@@ -1622,7 +1639,12 @@ onBeforeUnmount(() => {
               @click="pickChoice(c, sessionId)"
             >{{ c.label || c.title }}</button>
           </template>
-          <button type="button" class="flow-open" title="编辑当前角色的流程（f）" @click="showFlowDialog = true">
+          <!--
+            没有卡片时给出原因。否则「流程走到一半什么都没了」和「走完了」
+            在界面上长得一模一样，只能靠猜。
+          -->
+          <span v-else-if="flowHint" class="flow-hint flow-hint-warn">{{ flowHint }}</span>
+          <button type="button" class="flow-open" title="编辑当前 SOP 的流程（f）" @click="showFlowDialog = true">
             🔀 编辑流程
           </button>
         </div>
@@ -1647,8 +1669,8 @@ onBeforeUnmount(() => {
           @keydown="handleKeydown"
           @focus="instruction.focus()"
           @blur="instruction.blur()"
-          :disabled="isStreaming || !selectedRole"
-          :placeholder="selectedRole ? '输入消息，Enter 发送（# 调指令）...' : '请先选择角色'"
+          :disabled="isStreaming"
+          placeholder="输入消息，Enter 发送（# 调指令）..."
           rows="1"
         />
 
@@ -1665,7 +1687,7 @@ onBeforeUnmount(() => {
             -->
             <button
               :class="['voice-btn', voice.phase.value]"
-              :disabled="isStreaming || !selectedRole || voice.phase.value === 'transcribing'"
+              :disabled="isStreaming || voice.phase.value === 'transcribing'"
               :title="
                 voice.phase.value === 'recording'
                   ? '停止录音并转写'
@@ -1696,13 +1718,13 @@ onBeforeUnmount(() => {
             -->
             <div v-if="workModes.length > 0" class="mode-picker">
               <span class="think-label" title="工作模式：元工具间接调用工具时的放行策略">🎚️ 模式</span>
-              <span class="mode-name" :title="currentMode?.name ?? '跟随角色默认'">
-                {{ currentMode?.name ?? '跟随角色默认' }}
+              <span class="mode-name" :title="currentMode?.name ?? '跟随 SOP 默认'">
+                {{ currentMode?.name ?? '跟随 SOP 默认' }}
               </span>
               <span
-                v-if="!selectedRole?.meta_tools"
+                v-if="!sopMetaTools"
                 class="mode-off"
-                title="这个角色没开「元工具」，模型看不见 tool.invoke —— 换工作模式不会有任何效果。去角色设置里打开元工具。"
+                title="这份 SOP 没开「元工具」，模型看不见 tool.invoke —— 换工作模式不会有任何效果。去 SOP 设置里打开元工具。"
               >⚠️ 切换不生效</span>
               <!--
                 当前模式授权的工具里，有插件已经下线。具体是谁在模式编辑器里
@@ -1751,18 +1773,18 @@ onBeforeUnmount(() => {
           <div class="input-actions">
             <button
               @click="sendMessage"
-              :disabled="isStreaming || !inputText.trim() || !selectedRole"
+              :disabled="isStreaming || !inputText.trim()"
               class="btn btn-primary"
             >发送</button>
             <button
               @click="inputText.trim() && saveAsInstruction(inputText.trim())"
-              :disabled="isStreaming || !inputText.trim() || !selectedRole"
+              :disabled="isStreaming || !inputText.trim()"
               class="btn"
               title="发送并把这个内容存为指令（Ctrl+Enter）"
             >存指令</button>
             <button
               @click="startResume"
-              :disabled="isStreaming || !sessionId || !selectedRole"
+              :disabled="isStreaming || !sessionId"
               class="btn btn-accent"
               title="不新增消息，让模型接着往下说"
             >继续</button>
@@ -1798,21 +1820,21 @@ onBeforeUnmount(() => {
       @toggleOnlyInContext="onlyInContext = !onlyInContext"
     />
 
-    <!-- ═══ 角色设置（顶部「角色设置」进来）═══ -->
+    <!-- ═══ SOP 设置（顶部「角色设置」进来）═══ -->
     <RoleSettingsDialog
       v-model="showRoleEditor"
-      :role="selectedRole"
+      :sopName="sessionSopName"
       :allTools="allTools"
       :providers="providers"
       @saved="refreshRolesAndRole"
       @refreshTools="refreshTools"
     />
 
-    <!-- ═══ 新建角色（创建会话面板的「＋ 新建角色」）═══ -->
+    <!-- ═══ 新建 SOP（创建会话面板的「＋ 新建」）═══ -->
     <RoleSettingsDialog
       v-model="showCreateRole"
       mode="create"
-      :role="null"
+      :sopName="null"
       :allTools="allTools"
       :providers="providers"
       @saved="handleRoleCreated"
@@ -1827,7 +1849,7 @@ onBeforeUnmount(() => {
       :pluginsLoading="pluginsLoading"
       :stateSelection="sessionStateSelection"
       :bindings="sessionBindings"
-      :roleStateSelection="selectedRole?.state_selection ?? []"
+      :roleStateSelection="[]"
       @refresh="refreshPlugins"
       @update:stateSelection="sessionStateSelection = $event"
       @update:bindings="sessionBindings = $event"
@@ -1847,33 +1869,15 @@ onBeforeUnmount(() => {
     <!-- ═══ 流程编排弹窗（f） ═══ -->
     <FlowDialog
       v-model="showFlowDialog"
-      :role-id="selectedRole?.id ?? null"
+      :sop-name="sessionSopName"
       :current-step-id="flowState?.current_step?.id ?? null"
       :session-defaults="{
         thinking: showThinking,
         model_id: selectedModelId || null,
-        role_id: selectedRole?.id ?? null,
         trust_level: trustLevel,
       }"
       :providers="providers"
       :all-tools="allTools"
-    />
-
-    <WorkModeEditorDialog
-      v-model="showModeEditor"
-      :mode-id="editingModeId"
-      :all-tools="allTools"
-      @saved="loadWorkModes"
-    />
-
-    <!-- ═══ 命令面板 / 键位表 ═══ -->
-    <CommandPalette
-      v-model:visible="showPalette"
-      title="选择角色"
-      placeholder="搜索角色..."
-      :items="paletteItems"
-      :currentId="selectedRole?.id ?? null"
-      @select="selectRole"
     />
   </div>
 </template>
@@ -2120,6 +2124,15 @@ onBeforeUnmount(() => {
 }
 .flow-hint {
   color: var(--ds-text-dim);
+}
+/* 没有出口卡片时的原因说明：要显眼，否则用户以为是卡死了 */
+.flow-hint-warn {
+  color: var(--ds-warning);
+  font-size: 11px;
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .flow-choice {
   padding: 4px 10px;

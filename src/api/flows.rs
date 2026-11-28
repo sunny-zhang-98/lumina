@@ -82,59 +82,6 @@ pub async fn next(
 /// GET /api/roles/{id}/flow —— 整张图（角色上的流：节点 + 连线）一次给前端。
 ///
 /// **没有「流程列表」了**：角色就是流，选角色的地方就是选流的地方。
-pub async fn get_flow(
-    State(state): State<Arc<AppState>>,
-    Path(role_id): Path<String>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let role_id = Uuid::parse_str(&role_id).map_err(|_| bad("invalid role_id"))?;
-    let steps = crate::repositories::flow::StepRepository::list_by_role(&state.sea_db, role_id)
-        .await
-        .map_err(internal)?;
-    let connects =
-        crate::repositories::flow::ConnectRepository::list_by_role(&state.sea_db, role_id)
-            .await
-            .map_err(internal)?;
-    Ok(Json(serde_json::json!({
-        "role_id": role_id,
-        "start_step_id": crate::repositories::role_flow::start_step_id(&state.sea_db, role_id)
-            .await
-            .map_err(internal)?
-            .flatten(),
-        "steps": steps,
-        "connects": connects,
-    })))
-}
-
-#[derive(Deserialize)]
-pub struct UpdateFlowBody {
-    /// 明确区分「不动」和「清空」：不传 = 不动，传 null = 清空。
-    #[serde(default, deserialize_with = "double_option")]
-    pub start_step_id: Option<Option<Uuid>>,
-}
-
-/// 把 JSON 的 `null` 和「字段缺失」区分开。
-fn double_option<'de, D>(d: D) -> Result<Option<Option<Uuid>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Some(Option::<Uuid>::deserialize(d)?))
-}
-
-/// PUT /api/roles/{id}/flow —— 目前只改 start 节点。
-pub async fn update_flow(
-    State(state): State<Arc<AppState>>,
-    Path(role_id): Path<String>,
-    Json(body): Json<UpdateFlowBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let role_id = Uuid::parse_str(&role_id).map_err(|_| bad("invalid role_id"))?;
-    if let Some(start) = body.start_step_id {
-        crate::repositories::role_flow::set_start(&state.sea_db, role_id, start)
-            .await
-            .map_err(internal)?;
-    }
-    Ok(Json(serde_json::json!({ "ok": true })))
-}
-
 #[derive(Deserialize)]
 pub struct StepBody {
     #[serde(rename = "type")]
@@ -143,136 +90,11 @@ pub struct StepBody {
     pub config: Option<serde_json::Value>,
 }
 
-/// POST /api/roles/{id}/steps
-pub async fn create_step(
-    State(state): State<Arc<AppState>>,
-    Path(role_id): Path<String>,
-    Json(body): Json<StepBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let role_id = Uuid::parse_str(&role_id).map_err(|_| bad("invalid role_id"))?;
-    let ty = body.r#type.unwrap_or_else(|| "user_talk".to_string());
-    if crate::models::flow::StepType::parse(&ty).is_none() {
-        return Err(bad("未知节点类型"));
-    }
-    let step = crate::repositories::flow::StepRepository::create(
-        &state.sea_db,
-        role_id,
-        &ty,
-        body.title.as_deref().unwrap_or(""),
-        body.config.unwrap_or_else(|| serde_json::json!({})),
-    )
-    .await
-    .map_err(internal)?;
-    Ok(Json(serde_json::json!(step)))
-}
-
-/// PUT /api/flows/steps/{step_id}
-pub async fn update_step(
-    State(state): State<Arc<AppState>>,
-    Path(step_id): Path<String>,
-    Json(body): Json<StepBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let step_id = Uuid::parse_str(&step_id).map_err(|_| bad("invalid step_id"))?;
-    if let Some(ty) = &body.r#type {
-        if crate::models::flow::StepType::parse(ty).is_none() {
-            return Err(bad("未知节点类型"));
-        }
-    }
-    let step = crate::repositories::flow::StepRepository::update(
-        &state.sea_db,
-        step_id,
-        body.r#type,
-        body.title,
-        body.config,
-    )
-    .await
-    .map_err(internal)?;
-    Ok(Json(serde_json::json!(step)))
-}
-
-/// DELETE /api/flows/steps/{step_id}
-pub async fn delete_step(
-    State(state): State<Arc<AppState>>,
-    Path(step_id): Path<String>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let step_id = Uuid::parse_str(&step_id).map_err(|_| bad("invalid step_id"))?;
-    crate::repositories::flow::StepRepository::delete(&state.sea_db, step_id)
-        .await
-        .map_err(internal)?;
-    Ok(Json(serde_json::json!({ "deleted": true })))
-}
-
 #[derive(Deserialize)]
 pub struct ConnectBody {
     pub source_step_id: Uuid,
     pub target_step_id: Uuid,
     pub label: Option<String>,
-}
-
-/// POST /api/roles/{id}/connects
-pub async fn create_connect(
-    State(state): State<Arc<AppState>>,
-    Path(role_id): Path<String>,
-    Json(body): Json<ConnectBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let role_id = Uuid::parse_str(&role_id).map_err(|_| bad("invalid role_id"))?;
-    if body.source_step_id == body.target_step_id {
-        return Err(bad("不能连自己"));
-    }
-    let exists = crate::repositories::flow::ConnectRepository::exists(
-        &state.sea_db,
-        body.source_step_id,
-        body.target_step_id,
-    )
-    .await
-    .map_err(internal)?;
-    if exists {
-        return Err(bad("这条连线已存在"));
-    }
-    let connect = crate::repositories::flow::ConnectRepository::create(
-        &state.sea_db,
-        role_id,
-        body.source_step_id,
-        body.target_step_id,
-        body.label,
-    )
-    .await
-    .map_err(internal)?;
-    Ok(Json(serde_json::json!(connect)))
-}
-
-#[derive(Deserialize)]
-pub struct UpdateConnectBody {
-    pub label: Option<String>,
-}
-
-/// PUT /api/flows/connects/{connect_id}
-pub async fn update_connect(
-    State(state): State<Arc<AppState>>,
-    Path(connect_id): Path<String>,
-    Json(body): Json<UpdateConnectBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let connect_id = Uuid::parse_str(&connect_id).map_err(|_| bad("invalid connect_id"))?;
-    let connect = crate::repositories::flow::ConnectRepository::update_label(
-        &state.sea_db,
-        connect_id,
-        body.label,
-    )
-    .await
-    .map_err(internal)?;
-    Ok(Json(serde_json::json!(connect)))
-}
-
-/// DELETE /api/flows/connects/{connect_id}
-pub async fn delete_connect(
-    State(state): State<Arc<AppState>>,
-    Path(connect_id): Path<String>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let connect_id = Uuid::parse_str(&connect_id).map_err(|_| bad("invalid connect_id"))?;
-    crate::repositories::flow::ConnectRepository::delete(&state.sea_db, connect_id)
-        .await
-        .map_err(internal)?;
-    Ok(Json(serde_json::json!({ "deleted": true })))
 }
 
 pub async fn flow_state(
@@ -293,7 +115,6 @@ pub async fn flow_state(
     else {
         return Ok(Json(serde_json::json!({})));
     };
-    let role_id = step.role_id;
     let step = Some(step);
 
     let is_user_talk = step
@@ -303,72 +124,56 @@ pub async fn flow_state(
         .unwrap_or(false);
 
     let choices = if is_user_talk {
-        let cur_step = step.as_ref().unwrap().id;
-        let connects =
-            crate::repositories::flow::ConnectRepository::downstream(&state.sea_db, cur_step)
-                .await
-                .map_err(internal)?;
+        let cur = step.as_ref().unwrap();
         let mut out = Vec::new();
-        for c in connects {
-            let target =
-                crate::repositories::flow::StepRepository::find_by_id(&state.sea_db, c.target_step_id)
-                    .await
-                    .map_err(internal)?;
-            let (label, ty, title) = match &target {
-                Some(t) => (
-                    c.label.clone().unwrap_or_else(|| t.title.clone()),
-                    t.r#type.clone(),
-                    t.title.clone(),
-                ),
-                None => (c.label.clone().unwrap_or_default(), String::new(), String::new()),
-            };
+        let mut seen: Vec<Uuid> = Vec::new();
+
+        for edge in &cur.next {
+            let target_id = edge.target();
+            let Some(t) = ctx.sops.node(target_id) else { continue };
+            let mut label = edge.label().unwrap_or(&t.title).to_string();
             // 切工作模式节点：把目标模式名拼进 label，让流程条按钮上直接显示「切到谁」。
-            let label = if ty == "switch_mode" {
-                let mid = target
-                    .as_ref()
-                    .and_then(|t| t.config.get("mode_id"))
+            if t.r#type == "switch_mode" {
+                if let Some(mid) = t
+                    .config
+                    .get("mode_id")
                     .and_then(|v| v.as_str())
-                    .and_then(|s| Uuid::parse_str(s).ok());
-                match mid {
-                    Some(mid) => match crate::repositories::work_mode::find(&state.sea_db, mid).await {
-                        Ok(Some(m)) => format!("{label} → {}", m.name),
-                        _ => label,
-                    },
-                    None => label,
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                {
+                    if let Some(m) = ctx
+                        .sops
+                        .get_by_step(target_id)
+                        .and_then(|s| s.spec.modes.get(&mid).cloned())
+                    {
+                        label = format!("{label} → {}", m.name);
+                    }
                 }
-            } else {
-                label
-            };
+            }
+            seen.push(target_id);
             out.push(serde_json::json!({
-                "target_step_id": c.target_step_id,
+                "target_step_id": target_id,
                 "label": label,
-                "type": ty,
-                "title": title,
+                "type": t.r#type,
+                "title": t.title,
             }));
         }
 
         // 「直达」也是出口：user_talk 节点可以额外指定一个别的 user_talk 节点，
         // 不画连线就能跳过去。它和连线出口并列，用户看到的是同一排卡片。
-        if let Some(step) = &step {
-            let jump = step
-                .config
-                .get("jump_to")
-                .and_then(|v| v.as_str())
-                .and_then(|s| Uuid::parse_str(s).ok());
-            if let Some(target_id) = jump {
-                if let Ok(Some(t)) =
-                    crate::repositories::flow::StepRepository::find_by_id(&state.sea_db, target_id)
-                        .await
-                {
-                    // 防重：用户可能同时画了连线又配了直达，指向同一个节点
-                    if !out.iter().any(|c| c["target_step_id"] == t.id.to_string()) {
-                        out.push(serde_json::json!({
-                            "target_step_id": t.id.to_string(),
-                            "label": if t.title.is_empty() { "直达".to_string() } else { t.title.clone() },
-                            "type": t.r#type.clone(),
-                            "title": t.title.clone(),
-                        }));
-                    }
+        let jump = cur
+            .config
+            .get("jump_to")
+            .and_then(|v| v.as_str())
+            .and_then(|s| Uuid::parse_str(s).ok());
+        if let Some(target_id) = jump {
+            if !seen.contains(&target_id) {
+                if let Some(t) = ctx.sops.node(target_id) {
+                    out.push(serde_json::json!({
+                        "target_step_id": target_id,
+                        "label": if t.title.is_empty() { "直达".to_string() } else { t.title.clone() },
+                        "type": t.r#type,
+                        "title": t.title,
+                    }));
                 }
             }
         }
@@ -381,10 +186,39 @@ pub async fn flow_state(
         .await
         .map_err(internal)?;
 
+    // 上一次推进失败的原因。`drive` 会把它写进当前位置那条 frame 的 payload，
+    // 所以刷新页面也还在 —— 光靠广播的话，用户刷新时早就错过了。
+    let last_error = crate::repositories::flow::FrameRepository::current(&state.sea_db, session_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|f| {
+            f.payload
+                .get("error")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        });
+
+    // 为什么没有出口卡片？把判断依据原样给出去。
+    //
+    // 以前这里只回 `choices: []`，前端就「没有任何可点的按钮」，用户只能猜是
+    // 卡住了还是走完了。下面这几个字段让人一眼看出是哪种情况：
+    // - `at` 不是 user_talk → 流程停在中间节点上，本来就不该有卡片（那是 bug 或还在跑）
+    // - `at` 是 user_talk 但 `outgoing` 为空 → 这个节点压根没配 `next`，流程到这就完了
+    let outgoing = step
+        .as_ref()
+        .map(|s| s.next.len() + usize::from(s.config.get("jump_to").is_some()))
+        .unwrap_or(0);
+
     Ok(Json(serde_json::json!({
-        "role_id": role_id,
         "current_step": step,
         "choices": choices,
         "history": history,
+        // 给界面看的诊断：当前位置的类型 / 有没有下游。
+        "at_type": step.as_ref().map(|s| s.r#type.clone()),
+        "at_id": step.as_ref().map(|s| s.id),
+        "outgoing": outgoing,
+        "is_user_talk": is_user_talk,
+        "error": last_error,
     })))
 }

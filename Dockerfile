@@ -4,8 +4,8 @@
 #   cd frontend && pnpm build && cd ..
 #   cargo build --release
 # 然后：
-#   docker build -t agent:local .
-#   docker run -d -p 3000:3000 -v agent-data:/data --name agent agent:local
+#   docker build -t lumina:local .
+#   docker run -d -p 3000:3000 -v lumina-data:/data --name lumina lumina:local
 #
 # ⚠️ 基础镜像二选一，取决于二进制的链接方式：
 #   statically linked（musl）→ alpine:3.20
@@ -25,14 +25,14 @@ ENV PORT=3000
 RUN mkdir -p /data \
     && chown 10001:10001 /data
 
-COPY target/x86_64-unknown-linux-musl/release/agent /usr/local/bin/agent
+COPY target/x86_64-unknown-linux-musl/release/lumina /usr/local/bin/lumina
 
 WORKDIR /data
 USER 10001:10001
 
 EXPOSE 3000
 
-# 命名卷：providers.yaml 与 agent.db 都落在这里，容器重建不丢。
+# 命名卷：providers.yaml 与 lumina.db 都落在这里，容器重建不丢。
 VOLUME ["/data"]
 
-ENTRYPOINT ["/usr/local/bin/agent"]
+ENTRYPOINT ["/usr/local/bin/lumina"]

@@ -2,38 +2,39 @@
 /**
  * 工作模式编辑弹窗 —— 编辑**一个**模式的名称与工具放行策略。
  *
- * 以前没有任何地方能改模式本体：流图里的「切模式」节点只有一个下拉选模式，
- * 想改它得去别处（而别处并不存在）。所以把编辑器做成独立组件，谁能拿到
- * mode_id 谁就能就地打开它。
+ * **不再发请求**：模式现在住在 `sop.yaml` 的 `modes` 里，整份 SOP 由画布
+ * 统一保存。这里改的是父组件传进来的副本，点「保存」通过 `saved` 事件交回去，
+ * 由 `useSopDraft` 合进草稿。
  *
- * `tool_auto_run`：`{ 工具名: bool }`。缺省的工具 = **未授权**，不做默认放行。
+ * `auto_run`：`{ 工具名: bool }`。没列出的工具 = **未授权**，不做默认放行。
+ * `policies`：`{ 工具名: [策略名] }`，引用 SOP 顶层 `policies` 库。
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ElDialog } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import type { ToolDef } from '@/api/chat'
+import type { ModeDef } from '@/api/flow'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
-import PolicyDialog from '@/components/policy/PolicyDialog.vue'
-
-interface WorkMode {
-  id: string
-  name: string
-  tool_auto_run: Record<string, boolean>
-  tool_policies: Record<string, string[]>
-}
+import SopPolicyDialog from '@/components/policy/SopPolicyDialog.vue'
 
 const props = defineProps<{
   modelValue: boolean
-  /** 要编辑的模式 id；null = 弹窗关闭或无内容。 */
+  /** 要编辑的模式 id（`spec.modes` 的 key）。 */
   modeId: string | null
+  /** 该模式的当前定义。由父组件从草稿里取。 */
+  mode: ModeDef | null
   allTools: ToolDef[]
+  /** SOP 顶层的策略库。策略弹窗要拿它列可选策略。 */
+  policies?: Record<string, import('@/api/flow').PolicyDef>
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [v: boolean]
-  /** 保存成功：带上最新的模式，调用方可以直接回填下拉。 */
-  saved: [mode: WorkMode]
+  /** 保存：交回改动，父组件负责合进草稿。 */
+  saved: []
+  /** 策略库本身的改动（新建 / 删除策略），父组件据此更新草稿。 */
+  'update:policies': [policies: Record<string, import('@/api/flow').PolicyDef>]
 }>()
 
 const visible = computed({
@@ -43,8 +44,7 @@ const visible = computed({
 
 const name = ref('')
 const autoRun = ref<Record<string, boolean>>({})
-const loading = ref(false)
-const saving = ref(false)
+const toolPolicies = ref<Record<string, string[]>>({})
 
 /** 已授权的工具名，按名字排序后展示。 */
 const selected = computed(() => Object.keys(autoRun.value).sort())
@@ -60,33 +60,26 @@ function isOffline(n: string): boolean {
   return !onlineNames.value.has(n)
 }
 
-/** `{ 工具名: [策略id] }`，模式级的策略绑定。 */
-const toolPolicies = ref<Record<string, string[]>>({})
-
 /** 正在编辑策略的工具名；null = 策略弹窗关闭。 */
 const policyTool = ref<string | null>(null)
 
-function policyIdsOf(n: string): string[] {
+function policyNamesOf(n: string): string[] {
   return toolPolicies.value[n] ?? []
 }
 
-/** 策略弹窗保存：写回该工具的策略 id 列表。 */
-function onPolicySave(ids: string[]): void {
+/** 策略弹窗保存：写回该工具的策略**名**列表。 */
+function onPolicySave(names: string[]): void {
   const n = policyTool.value
   if (!n) return
   const next = { ...toolPolicies.value }
-  if (ids.length) next[n] = ids
+  if (names.length) next[n] = names
   else delete next[n]
   toolPolicies.value = next
   policyTool.value = null
 }
 
-/** 工具选择弹窗：和角色那边同一个组件，能搜索、能按服务分组。 */
+/** 工具选择弹窗。 */
 const showToolPicker = ref(false)
-
-function openToolPicker(): void {
-  showToolPicker.value = true
-}
 
 /** 从选择器里挑中一个工具：加进放行表，默认自动运行。 */
 function addToolByName(n: string): void {
@@ -98,57 +91,47 @@ function removeTool(n: string): void {
   const next = { ...autoRun.value }
   delete next[n]
   autoRun.value = next
+  // 工具都不放行了，挂在它上面的策略绑定也该一起清掉。
+  const bp = { ...toolPolicies.value }
+  delete bp[n]
+  toolPolicies.value = bp
 }
 
 watch(
-  () => [props.modelValue, props.modeId] as const,
-  async ([open, id]) => {
-    if (!open || !id) return
-    loading.value = true
-    try {
-      const res = await fetch(`/api/work-modes/${id}`)
-      if (!res.ok) throw new Error(await res.text())
-      const m: WorkMode = await res.json()
-      name.value = m.name
-      autoRun.value = { ...(m.tool_auto_run ?? {}) }
-      toolPolicies.value = { ...(m.tool_policies ?? {}) }
-    } catch (e) {
-      ElMessage.error(`加载工作模式失败：${e instanceof Error ? e.message : String(e)}`)
-    } finally {
-      loading.value = false
-    }
+  () => [props.modelValue, props.modeId, props.mode] as const,
+  ([open, , m]) => {
+    if (!open || !m) return
+    name.value = m.name
+    autoRun.value = { ...(m.auto_run ?? {}) }
+    toolPolicies.value = { ...(m.policies ?? {}) }
   },
   { immediate: true },
 )
 
-async function save(): Promise<void> {
+function save(): void {
   if (!props.modeId) return
   if (!name.value.trim()) {
     ElMessage.warning('名称不能为空')
     return
   }
-  saving.value = true
-  try {
-    const res = await fetch(`/api/work-modes/${props.modeId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: name.value.trim(),
-        tool_auto_run: autoRun.value,
-        tool_policies: toolPolicies.value,
-      }),
-    })
-    if (!res.ok) throw new Error(await res.text())
-    const m: WorkMode = await res.json()
-    ElMessage.success('已保存')
-    emit('saved', m)
-    visible.value = false
-  } catch (e) {
-    ElMessage.error(`保存失败：${e instanceof Error ? e.message : String(e)}`)
-  } finally {
-    saving.value = false
+  emit('saved')
+  visible.value = false
+}
+
+/** 父组件保存时需要的改动。 */
+function snapshot(): {
+  name: string
+  auto_run: Record<string, boolean>
+  policies: Record<string, string[]>
+} {
+  return {
+    name: name.value.trim(),
+    auto_run: autoRun.value,
+    policies: toolPolicies.value,
   }
 }
+
+defineExpose({ snapshot })
 </script>
 
 <template>
@@ -163,7 +146,7 @@ async function save(): Promise<void> {
   >
     <div class="wm-body">
       <label class="wm-label">名称</label>
-      <input v-model="name" class="wm-input" :disabled="loading" />
+      <input v-model="name" class="wm-input" />
 
       <label class="wm-label">
         放行的工具
@@ -180,10 +163,11 @@ async function save(): Promise<void> {
           <span v-if="isOffline(n)" class="wm-tool-offline">离线</span>
           <button
             class="btn btn-xs"
-            :class="{ 'btn-primary': policyIdsOf(n).length > 0 }"
-            :title="`策略 ${policyIdsOf(n).length} 条`"
+            :class="{ 'btn-primary': policyNamesOf(n).length > 0 }"
+            :title="`策略 ${policyNamesOf(n).length} 条`"
             @click="policyTool = n"
-          >策略{{ policyIdsOf(n).length || '' }}</button>          <label class="wm-toggle" :title="autoRun[n] ? '自动运行' : '需要确认'">
+          >策略{{ policyNamesOf(n).length || '' }}</button>
+          <label class="wm-toggle" :title="autoRun[n] ? '自动运行' : '需要确认'">
             <input
               type="checkbox"
               :checked="autoRun[n]"
@@ -193,15 +177,13 @@ async function save(): Promise<void> {
           </label>
         </div>
         <div v-if="selected.length === 0" class="wm-hint">还没有放行任何工具。</div>
-        <button class="wm-add" @click="openToolPicker">＋ 添加工具</button>
+        <button class="wm-add" @click="showToolPicker = true">＋ 添加工具</button>
       </div>
     </div>
 
     <template #footer>
       <button class="wm-btn" @click="visible = false">取消</button>
-      <button class="wm-btn primary" :disabled="saving || loading" @click="save">
-        {{ saving ? '保存中…' : '保存' }}
-      </button>
+      <button class="wm-btn primary" @click="save">保存</button>
     </template>
   </ElDialog>
 
@@ -212,12 +194,14 @@ async function save(): Promise<void> {
     @pick="addToolByName"
   />
 
-  <PolicyDialog
+  <SopPolicyDialog
     :visible="policyTool !== null"
     :tool-name="policyTool ?? ''"
-    :policy-ids="policyTool ? policyIdsOf(policyTool) : []"
+    :bound-names="policyTool ? policyNamesOf(policyTool) : []"
+    :policies="policies ?? {}"
     @close="policyTool = null"
     @save="onPolicySave"
+    @update:policies="(p) => emit('update:policies', p)"
   />
 </template>
 

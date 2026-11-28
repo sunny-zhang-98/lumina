@@ -23,7 +23,6 @@ pub mod executor;
 pub mod runner;
 
 use crate::models::flow::StepType;
-use crate::repositories::flow::FlowStep;
 use executor::FlowCtx;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,8 +35,7 @@ pub trait StepExecutor: Send + Sync {
         &self,
         ctx: &FlowCtx,
         session_id: Uuid,
-        role_id: Uuid,
-        step: &FlowStep,
+        step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String>;
 }
 
@@ -97,7 +95,7 @@ impl FlowEngine {
         &self,
         ctx: &FlowCtx,
         session_id: Uuid,
-    ) -> Result<Option<FlowStep>, String> {
+    ) -> Result<Option<crate::sop::StepNode>, String> {
         let frame = crate::repositories::flow::FrameRepository::current(&ctx.db, session_id)
             .await
             .map_err(|e| e.to_string())?;
@@ -109,60 +107,52 @@ impl FlowEngine {
             // 起点通常是个 user_talk 节点，回去之后就是「用户在那儿一直对话」。
             return self.start_step_of_session(ctx, session_id).await;
         }
-        crate::repositories::flow::StepRepository::find_by_id(&ctx.db, frame.step_id)
-            .await
-            .map_err(|e| e.to_string())
+        Ok(ctx.sops.node(frame.step_id))
     }
 
-    /// 会话所属角色的 start 节点。
+    /// 会话所属 SOP 的 entry 节点。
     ///
-    /// 会话的角色在创建时就定死了，所以这里直接查，不用调用方传。
+    /// 会话挂哪个 SOP 在创建时就定死了，所以这里直接查，不用调用方传。
     async fn start_step_of_session(
         &self,
         ctx: &FlowCtx,
         session_id: Uuid,
-    ) -> Result<Option<FlowStep>, String> {
-        let role_id =
-            crate::repositories::session::SessionRoleRepository::current_role(&ctx.db, session_id)
+    ) -> Result<Option<crate::sop::StepNode>, String> {
+        let Some(name) =
+            crate::repositories::session::SessionRepository::sop_name(&ctx.db, session_id)
                 .await
-                .map_err(|e| e.to_string())?;
-        let Some(role_id) = role_id else {
+                .map_err(|e| e.to_string())?
+        else {
             return Ok(None);
         };
-        let start = crate::repositories::role_flow::start_step_id(&ctx.db, role_id)
-            .await
-            .map_err(|e| e.to_string())?
-            .flatten();
-        let Some(start) = start else {
+        let Some(sop) = ctx.sops.get(&name) else {
             return Ok(None);
         };
-        crate::repositories::flow::StepRepository::find_by_id(&ctx.db, start)
-            .await
-            .map_err(|e| e.to_string())
+        Ok(sop.node(sop.spec.entry).cloned())
     }
 
     /// 启动流程：把 start 节点记成当前位置，然后推进。
     pub async fn start_flow(
         &self,
         ctx: &FlowCtx,
-        role_id: Uuid,
+        _role_id: Uuid,
         session_id: Uuid,
     ) -> Result<(), String> {
-        let start = crate::repositories::role_flow::start_step_id(&ctx.db, role_id)
+        // 会话挂的 SOP 决定起点。`role_id` 只留给旧接口占位，不再参与。
+        let name = crate::repositories::session::SessionRepository::sop_name(&ctx.db, session_id)
             .await
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| "角色不存在".to_string())?
-            .ok_or_else(|| "这条流没有 start 节点".to_string())?;
-
-        let step = crate::repositories::flow::StepRepository::find_by_id(&ctx.db, start)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "start 节点不存在".to_string())?;
-        if step.role_id != role_id {
-            return Err("start 节点不属于这个角色".to_string());
+            .ok_or_else(|| "会话没有绑定 SOP".to_string())?;
+        let sop = ctx
+            .sops
+            .get(&name)
+            .ok_or_else(|| format!("SOP 未加载: {name}"))?;
+        let start = sop.spec.entry;
+        if sop.node(start).is_none() {
+            return Err("SOP 的 entry 节点不存在".to_string());
         }
 
-        self.commit_and_drive(ctx, session_id, role_id, start).await?;
+        self.commit_and_drive(ctx, session_id, start).await?;
         Ok(())
     }
 
@@ -182,11 +172,8 @@ impl FlowEngine {
             return Err("当前不在用户对话节点".to_string());
         }
 
-        // 合法出口有两种：①连线 ②节点自己配的 jump_to 直达
-        let is_downstream =
-            crate::repositories::flow::ConnectRepository::exists(&ctx.db, cur.id, target_step_id)
-                .await
-                .map_err(|e| e.to_string())?;
+        // 合法出口有两种：①节点自己声明的 next ②jump_to 直达
+        let is_downstream = cur.next.iter().any(|e| e.target() == target_step_id);
         let is_jump = cur
             .config
             .get("jump_to")
@@ -197,8 +184,7 @@ impl FlowEngine {
             return Err("不是当前节点的下游".to_string());
         }
 
-        self.commit_and_drive(ctx, session_id, cur.role_id, target_step_id)
-            .await?;
+        self.commit_and_drive(ctx, session_id, target_step_id).await?;
         Ok(())
     }
 
@@ -207,30 +193,65 @@ impl FlowEngine {
         &self,
         ctx: &FlowCtx,
         session_id: Uuid,
-        role_id: Uuid,
         target: Uuid,
     ) -> Result<DriveOutcome, String> {
         crate::repositories::flow::FrameRepository::append(
             &ctx.db,
             session_id,
-            role_id,
             target,
             serde_json::json!({}),
         )
         .await
         .map_err(|e| e.to_string())?;
-        self.drive(ctx, session_id, role_id).await
+        self.drive(ctx, session_id).await
     }
 
     /// 从当前位置一路推到「需要外部输入」或「没有下游」。
     ///
-    /// 每推一步都往 `flow_frames` 写一条 —— 那既是轨迹也是**唯一**的进度来源。
-    /// 中途崩溃最多丢掉「还没写下来的那一步」，不会出现内存和 DB 对不上的情况。
+    /// 这是 [`drive_inner`] 的包壳：**任何失败都要广播出去**。
+    /// 流程推进是 `tokio::spawn` 里跑的，错误只 `eprintln` 到服务端的话，
+    /// 前端只会看到「界面卡住不动」，完全不知道为什么 —— 这个坑踩过一次。
     async fn drive(
         &self,
         ctx: &FlowCtx,
         session_id: Uuid,
-        role_id: Uuid,
+    ) -> Result<DriveOutcome, String> {
+        let out = self.drive_inner(ctx, session_id).await;
+        if let Err(e) = &out {
+            // ① 记进当前位置那条 frame —— 广播是一次性的，用户刷新时早就没了。
+            //    `flow_state` 每次都会读最后一条，所以错误能一直挂在那儿，
+            //    直到有人推进流程（那时会 append 新的一条）才消失。
+            if let Ok(Some(cur)) =
+                crate::repositories::flow::FrameRepository::current(&ctx.db, session_id).await
+            {
+                // 只改 payload，不新增一条：当前位置没变，变的只是「它为什么停在这」。
+                let _ = crate::repositories::flow::FrameRepository::set_error(
+                    &ctx.db,
+                    cur.id,
+                    e,
+                )
+                .await;
+            }
+            // ② 同时广播，正在看页面的人立刻看到。
+            let _ = ctx.flow_state_tx.send((
+                session_id,
+                serde_json::json!({
+                    "running": false,
+                    "error": e,
+                }),
+            ));
+        }
+        out
+    }
+
+    /// 真正的推进循环。
+    ///
+    /// 每推一步都往 `flow_frames` 写一条 —— 那既是轨迹也是**唯一**的进度来源。
+    /// 中途崩溃最多丢掉「还没写下来的那一步」，不会出现内存和 DB 对不上的情况。
+    async fn drive_inner(
+        &self,
+        ctx: &FlowCtx,
+        session_id: Uuid,
     ) -> Result<DriveOutcome, String> {
         loop {
             let Some(step) = self.current_step(ctx, session_id).await? else {
@@ -249,7 +270,6 @@ impl FlowEngine {
                     session_id,
                     serde_json::json!({
                         "running": true,
-                        "role_id": step.role_id,
                         "current_step": &step,
                     }),
                 ));
@@ -259,7 +279,7 @@ impl FlowEngine {
             let Some(ex) = self.registry.get(ty) else {
                 return Err(format!("没有注册 {} 的执行器", step.r#type));
             };
-            let nexts = ex.execute(ctx, session_id, role_id, &step).await?;
+            let nexts = ex.execute(ctx, session_id, &step).await?;
 
             let Some(next) = nexts.first().copied() else {
                 // 无下游 = 流走完了。记一条终止标记 —— `flow_state` 靠它区分
@@ -268,7 +288,6 @@ impl FlowEngine {
                 let _ = crate::repositories::flow::FrameRepository::append(
                     &ctx.db,
                     session_id,
-                    role_id,
                     step.id,
                     serde_json::json!({ "finished": true }),
                 )
@@ -285,7 +304,6 @@ impl FlowEngine {
             crate::repositories::flow::FrameRepository::append(
                 &ctx.db,
                 session_id,
-                role_id,
                 next,
                 serde_json::json!({}),
             )
@@ -299,7 +317,6 @@ impl FlowEngine {
                 session_id,
                 serde_json::json!({
                     "running": true,
-                    "role_id": role_id,
                     "current_step_id": next,
                 }),
             ));

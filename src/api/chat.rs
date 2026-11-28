@@ -1,5 +1,5 @@
 use crate::models::agent_types::SseEvent;
-use crate::repositories::session::{MessageRepository, SessionRepository, SessionRoleRepository};
+use crate::repositories::session::{MessageRepository, SessionRepository};
 use crate::tools::{self, ToolRender};
 use crate::AppState;
 use axum::{
@@ -271,12 +271,6 @@ pub(crate) async fn post_message(
         }
     }
 
-    // 角色切换记在这里而不是 stream 里：切换是「用户发了话」这个动作的产物，
-    // 刷新页面重新接流（resume）不算一次切换。
-    if let Some(rid) = role_id {
-        let _ = SessionRoleRepository::record_switch(&state.sea_db, session_id, rid).await;
-    }
-
     let content_blocks = vec![serde_json::json!({ "type": "text", "text": body.message })];
     let saved = MessageRepository::create(
         &state.sea_db,
@@ -345,7 +339,7 @@ pub(crate) async fn chat_stream(
         session_id,
         crate::agent::TurnRequest {
             content: None,
-            role_id: query.role_id.as_deref().and_then(|s| Uuid::parse_str(s).ok()),
+            sop_name: None,
             thinking: query.thinking_enabled,
             model_id: query.model_id.clone(),
             trust_level: query.trust_level,

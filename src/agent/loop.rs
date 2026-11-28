@@ -27,6 +27,7 @@ pub async fn run_agent_loop(
     llm: &LlmClient,
     registry: &ToolRegistry,
     plugins: &PluginManager,
+    sops: &crate::sop::SopRegistry,
     db: &DatabaseConnection,
     session_id: Uuid,
     role_id: Option<Uuid>,
@@ -103,7 +104,7 @@ pub async fn run_agent_loop(
             .map(|m| m.id.to_string())
             .unwrap_or_default();
 
-        let resume_mode = load_mode(db, session_id, &role_config).await;
+        let resume_mode = load_mode(db, sops, session_id, &role_config).await;
         // resume 不在循环内，没有 `effective` —— 这里单独合并一份，否则上次的
         // tool_use 若是「模式工具」会被当成未授权拒掉。
         let mut resume_effective = role_config.clone();
@@ -151,27 +152,14 @@ pub async fn run_agent_loop(
             }
         }
 
-        // ── 每轮刷新角色配置：角色切换 / 策略调整在下一次 LLM call 就生效 ──
-        // 从缓存读（写入口负责更新），不走库。role_id 也现读 live —— 用户可能
-        // 刚在面板里换了角色。
-        let switched = live.role_id.read().ok().and_then(|g| *g);
-        if let Some(new_id) = switched {
-            let cached = role_cache.read().await.get(&new_id).cloned();
-            match cached {
-                Some(cfg) => {
-                    role_config = Some((*cfg).clone());
-                    // 落库的 role_id 一起切 —— 否则会出现「消息记在旧角色名下，
-                    // 却用新角色的 prompt / 白名单跑」的矛盾。
-                    role_id = Some(new_id);
-                }
-                None => eprintln!("⚠️ [loop] 角色 {new_id} 不在缓存里，沿用旧的"),
-            }
-        }
+        // ── 每轮刷新配置 ──
+        // SOP 绑定后不可换（会话创建时就定了），所以这里不再检查「用户是否
+        // 换了角色」。`role_config` 在进来时已按 SOP 解析好，直接沿用。
         // 每轮先把工作模式合并进角色配置（C 方案：模式覆盖角色），得到一个
         // **独立副本** `effective`。工具下发、状态勾选兜底、工具裁决统一用它。
         // 不写回 `role_config` —— 否则每轮累积会残留上一轮模式的工具，
         // 用户切走模式后旧工具还在。
-        let mode_now = load_mode(db, session_id, &role_config).await;
+        let mode_now = load_mode(db, sops, session_id, &role_config).await;
         let mut effective = role_config.clone();
         if let Some(m) = &mode_now {
             if let Some(rc) = effective.as_mut() {
@@ -526,6 +514,7 @@ fn tool_list(registry: &ToolRegistry, role_config: &Option<RoleConfig>) -> Vec<V
 /// 拒绝，这是安全的一侧。
 async fn load_mode(
     db: &DatabaseConnection,
+    sops: &crate::sop::SopRegistry,
     session_id: Uuid,
     role_config: &Option<RoleConfig>,
 ) -> Option<ModeConfig> {
@@ -535,64 +524,51 @@ async fn load_mode(
         .await
         .ok()
         .flatten()
-        .or_else(|| {
-            role_config
-                .as_ref()
-                .and_then(|c| c.mode_id)
-        })?;
+        .or_else(|| role_config.as_ref().and_then(|c| c.mode_id))?;
 
-    let row = crate::repositories::work_mode::find(sea, mode_id)
+    // 模式定义来自会话绑定的那份 SOP，不查 `work_modes` 表。
+    let sop_name = crate::repositories::session::SessionRepository::sop_name(sea, session_id)
         .await
         .ok()
         .flatten()?;
+    let sop = sops.get(&sop_name)?;
+    let mode = sop.spec.modes.get(&mode_id)?;
 
-    let tool_auto_run = row
-        .tool_auto_run
-        .as_object()
-        .map(|o| {
-            o.iter()
-                .filter_map(|(k, v)| v.as_bool().map(|b| (k.clone(), b)))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    // 策略链：按工具名把 id 解析成策略，和角色那套解析方式一模一样，
-    // 只是入口不同。
+    // 策略链：模式里只写策略名，脚本到顶层 `policies` 库里查。
     let mut tool_policies: std::collections::HashMap<String, crate::agent::policy::Chains> =
         Default::default();
-    if let Some(map) = row.tool_policies.as_object() {
-        for (tool, ids) in map {
-            let Some(arr) = ids.as_array() else { continue };
-            let id_list: Vec<Uuid> = arr
-                .iter()
-                .filter_map(|v| v.as_str())
-                .filter_map(|s| Uuid::parse_str(s).ok())
-                .collect();
-            if id_list.is_empty() {
-                continue;
-            }
-            let Ok(all) = crate::repositories::policy::find_many(sea, &id_list).await else {
+    for (tool, names) in &mode.policies {
+        let mut chains = crate::agent::policy::Chains::default();
+        for name in names {
+            let Some(def) = sop.spec.policies.get(name) else {
+                // 名字拼错在校验期已拦；运行期兜底跳过，不让整轮跑挂。
                 continue;
             };
-            let mut chains = crate::agent::policy::Chains::default();
-            for p in all {
-                match p.kind.as_str() {
-                    "blacklist" => chains.blacklist.push(p),
-                    "whitelist" => chains.whitelist.push(p),
-                    _ => {}
-                }
+            let p = crate::agent::policy::Policy {
+                name: if def.name.is_empty() { name.clone() } else { def.name.clone() },
+                tool: def.tool.clone(),
+                kind: def.kind.clone(),
+                script: def.script.clone(),
+            };
+            match def.kind.as_str() {
+                "blacklist" => chains.blacklist.push(p),
+                "whitelist" => chains.whitelist.push(p),
+                _ => {}
             }
-            tool_policies.insert(tool.clone(), chains);
         }
+        tool_policies.insert(tool.clone(), chains);
     }
 
     // danger 是全局的，两条路径共用同一份
     let global_danger = crate::repositories::policy::find_by_kind(sea, "danger")
         .await
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .iter()
+        .map(crate::agent::policy::Policy::from_row)
+        .collect();
 
     Some(ModeConfig {
-        tool_auto_run,
+        tool_auto_run: mode.auto_run.clone(),
         tool_policies,
         global_danger,
     })

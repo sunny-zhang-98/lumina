@@ -26,6 +26,10 @@ pub struct Model {
     pub win_from: i32,
     /// 简写终点：起点之后到这一轮（含）压成简写；再往后保留原文。
     pub win_summarize: i32,
+    /// 会话绑定的 SOP 名字；NULL = 纯对话会话，没绑任何 SOP。
+    pub sop_name: Option<String>,
+    /// 当前所在节点 id；NULL = 还没开始推进（起点由 SOP 的 entry 决定）。
+    pub step_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

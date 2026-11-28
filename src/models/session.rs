@@ -14,6 +14,10 @@ pub struct Session {
     pub win_from: i32,
     /// 简写终点：起点之后到这一轮（含，1-based）压成简写；再往后保留原文。
     pub win_summarize: i32,
+    /// 绑定的 SOP 名；NULL = 纯对话会话。
+    pub sop_name: Option<String>,
+    /// 当前所在节点 id；NULL = 还没进入流程。
+    pub step_id: Option<Uuid>,
 }
 
 /// 列表页用的会话条目：在原 `Session` 之上附带聚合出来的展示信息。
@@ -24,8 +28,6 @@ pub struct Session {
 pub struct SessionListItem {
     #[serde(flatten)]
     pub session: Session,
-    /// 会话当前角色名。NULL = 没记录过角色（早期会话或未绑角色）。
-    pub role_name: Option<String>,
     /// 分支数。**根分支不建行，所以永远是 1 + 真分叉数**，不是 COUNT 原值。
     pub branch_count: i64,
     /// 会话总 token 消耗 = 四条 usage 字段之和。0 表示「没拿到 usage」，不是「没消耗」。

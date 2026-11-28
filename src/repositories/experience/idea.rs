@@ -30,6 +30,8 @@ use sea_orm::{
 pub async fn create(db: &DatabaseConnection, content: &str) -> Result<i32, sea_orm::DbErr> {
     let m = ActiveModel {
         content: Set(content.to_string()),
+        created_at: Set(chrono::Utc::now()),
+        updated_at: Set(chrono::Utc::now()),
         ..Default::default()
     }
     .insert(db)

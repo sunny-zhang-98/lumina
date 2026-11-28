@@ -30,6 +30,8 @@ pub async fn create(db: &DatabaseConnection, title: &str, description: &str) -> 
     let m = ActiveModel {
         title: Set(title.to_string()),
         description: Set(description.to_string()),
+        created_at: Set(chrono::Utc::now()),
+        updated_at: Set(chrono::Utc::now()),
         ..Default::default()
     }
     .insert(db)

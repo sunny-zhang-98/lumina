@@ -125,6 +125,8 @@ pub async fn add(
         title: Set(title.to_string()),
         description: Set(description.to_string()),
         goal_id: Set(goal_id),
+        created_at: Set(chrono::Utc::now()),
+        updated_at: Set(chrono::Utc::now()),
         ..Default::default()
     };
     let m = am.insert(db).await?;

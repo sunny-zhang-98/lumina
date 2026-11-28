@@ -1,6 +1,6 @@
 use crate::agent::{self, turn_summaries};
 use crate::models;
-use crate::repositories::session::{MessageRepository, SessionRepository, SessionRoleRepository};
+use crate::repositories::session::{MessageRepository, SessionRepository};
 use crate::AppState;
 use axum::{
     extract::{Path, State},
@@ -13,7 +13,8 @@ use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct CreateSessionBody {
-    role_id: Option<String>,
+    /// 绑定的 SOP 名字。缺省 = 纯对话会话，不挂流程。
+    sop_name: Option<String>,
     /// 用户自填的会话标题。缺省 = 留空，等第一条消息自动补。
     title: Option<String>,
 }
@@ -51,10 +52,6 @@ pub(crate) async fn get_session(
         session.win_summarize,
     );
 
-    let current_role = SessionRoleRepository::current_role(&state.sea_db, id)
-        .await
-        .map_err(|e| format!("db: {e}"))?;
-
     // 实时开关：内存态，会话没有 run 时也会被创建，所以这里总能拿到
     let live = state.runs.live(&id);
 
@@ -72,14 +69,13 @@ pub(crate) async fn get_session(
         "session": session,
         "messages": messages,
         "context_messages": context_messages,
-        "current_role_id": current_role,
         "state_selection": state_selection,
         "trust_level": trust_level,
         // 实时开关只活在内存里，刷新页面要靠它恢复
         "live": {
             "thinking": live.thinking(),
             "model_id": *live.model_id.read().unwrap(),
-            "role_id": *live.role_id.read().unwrap(),
+            "sop_name": *live.sop_name.read().unwrap(),
             "mode_id": *live.mode_id.read().unwrap(),
         },
         // 实例绑定只活在内存里，所以这里读的是当前的运行时事实
@@ -157,7 +153,7 @@ pub(crate) async fn set_live(
         "ok": true,
         "thinking": live.thinking(),
         "model_id": *live.model_id.read().unwrap(),
-        "role_id": *live.role_id.read().unwrap(),
+        "sop_name": *live.sop_name.read().unwrap(),
         "mode_id": *live.mode_id.read().unwrap(),
     })))
 }
@@ -299,57 +295,58 @@ pub(crate) async fn set_plugin_binding(
 }
 
 /// POST /api/sessions
+///
+/// 传 `sop_name` 就绑定一份 SOP，会话起点由该 SOP 的 `entry` 决定；
+/// 不传就是纯对话会话，没有流程。
 pub(crate) async fn create_session(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CreateSessionBody>,
 ) -> Result<Json<models::session::Session>, String> {
-    // 标题：用户自己填的优先，没填就留空（第一条消息落库时会自动补上）
     let title = body.title.as_deref().unwrap_or("").trim();
-    let session = SessionRepository::create(&state.sea_db, title)
-        .await
-        .map_err(|e| format!("db: {e}"))?;
 
-    // 实时开关是内存态，新会话必须**显式初始化** —— 否则第一次读到的是
-    // `Default`（thinking=false 且 role/model 全空），跟用户看到的界面脱节。
-    let live = state.runs.live(&session.id);
-    {
-        let mut role = live.role_id.write().unwrap();
-        *role = body
-            .role_id
-            .as_deref()
-            .and_then(|s| Uuid::parse_str(s).ok());
-    }
-    if let Some(role_id_str) = &body.role_id {
-        // 模型跟着角色的默认值，没有就用全局默认
-        let configured = match crate::role_config_cached(&state, role_id_str).await {
-            Ok(Some(cfg)) => cfg.default_model_id.clone(),
-            _ => None,
-        };
-        let model = match configured {
-            Some(m) => m,
-            None => state.model_resolver.read().await.default_model_id.clone(),
-        };
-        *live.model_id.write().unwrap() = Some(model);
-    }
+    // 绑 SOP 时先确认它真的存在且能加载，再取起点。
+    // 名字不存在就该当场报错，别建出一个指向空气的会话。
+    let (sop_name, step_id, default_mode, default_model) = match body.sop_name.as_deref() {
+        None => (None, None, None, None),
+        Some(name) => {
+            let sop = state
+                .sops
+                .get(name)
+                .ok_or_else(|| format!("SOP 不存在或加载失败: {name}"))?;
+            (
+                Some(name),
+                Some(sop.spec.entry),
+                sop.spec.default_mode,
+                sop.spec.default_model.clone(),
+            )
+        }
+    };
 
-    // Record initial role if provided
-    if let Some(role_id_str) = &body.role_id {
-        let role_id = Uuid::parse_str(role_id_str).map_err(|_| "invalid role_id".to_string())?;
-        SessionRoleRepository::record_switch(&state.sea_db, session.id, role_id)
+    let session =
+        SessionRepository::create_with_sop(&state.sea_db, title, sop_name, step_id)
+            .await
+            .map_err(|e| format!("db: {e}"))?;
+
+    // 内存态跟着写一份：agent loop 每轮从 `live` 现读 SOP 名，
+    // 不写的话这一轮拿不到 prompt / tools。
+    *state.runs.live(&session.id).sop_name.write().unwrap() = sop_name.map(str::to_string);
+
+    // 默认工作模式：内存态必须显式初始化，否则第一次读到的是 `None`，
+    // 路径 B（元工具间接调用）会一律拒绝，而界面上却显示着 SOP 配了模式。
+    if let Some(mid) = default_mode {
+        *state.runs.live(&session.id).mode_id.write().unwrap() = Some(mid);
+        SessionRepository::set_mode(&state.sea_db, session.id, Some(mid))
             .await
             .map_err(|e| format!("db: {e}"))?;
     }
 
-    // 工作模式跟着角色默认走。不显式初始化的话第一次读到的是 `None`，
-    // 路径 B（元工具间接调用）会一律拒绝，而界面上却显示着角色配了模式。
-    if let Some(role_id_str) = &body.role_id {
-        if let Ok(Some(cfg)) = crate::role_config_cached(&state, role_id_str).await {
-            if let Some(mid) = cfg.mode_id {
-                *live.mode_id.write().unwrap() = Some(mid);
-                let _ = SessionRepository::set_mode(&state.sea_db, session.id, Some(mid)).await;
-            }
-        }
-    }
+    // 默认模型：SOP 没指定就用全局默认。同样必须显式初始化，
+    // 否则首轮对话读到的 `model_id` 是空值。
+    let model = match default_model {
+        Some(m) => m,
+        None => state.model_resolver.read().await.default_model_id.clone(),
+    };
+    *state.runs.live(&session.id).model_id.write().unwrap() = Some(model);
 
     Ok(Json(session))
 }

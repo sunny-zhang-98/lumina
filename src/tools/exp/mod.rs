@@ -24,18 +24,7 @@ fn str_arg(input: &Value, key: &str) -> String {
         .to_string()
 }
 
-fn int_arg(input: &Value, key: &str) -> Option<i32> {
-    input.get(key).and_then(|v| {
-        v.as_i64()
-            .map(|n| n as i32)
-            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-    })
-}
 
-/// 读取 1-5 等级参数，缺省 3，超出范围夹取。
-fn level_arg(input: &Value, key: &str) -> i16 {
-    int_arg(input, key).unwrap_or(3).clamp(1, 5) as i16
-}
 
 /// 读取字符串数组参数（如标签）。
 fn str_array_arg(input: &Value, key: &str) -> Vec<String> {

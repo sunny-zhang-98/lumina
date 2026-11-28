@@ -6,11 +6,10 @@
 
 - Rust（edition 2024）
 - Node.js 20+ 与 pnpm
-- PostgreSQL
+
+数据库固定为 SQLite，不需要单独安装，首次启动自动建库。
 
 ```bash
-cp .env.example .env   # 填入 LLM_API_KEY、DATABASE_URL 等
-createdb agent_db
 cargo run                                # 后端，自动 migration + seed
 cd frontend && pnpm install && pnpm dev  # 前端 dev server
 ```

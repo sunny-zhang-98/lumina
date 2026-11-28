@@ -62,7 +62,6 @@ pub mod frame {
         #[sea_orm(primary_key)]
         pub id: i64,
         pub session_id: Uuid,
-        pub role_id: Uuid,
         pub step_id: Uuid,
         pub payload: Json,
         pub created_at: DateTimeUtc,
@@ -79,7 +78,6 @@ pub mod frame {
             Self {
                 id: 0,
                 session_id,
-                role_id: Uuid::nil(),
                 step_id,
                 payload: serde_json::Value::Null,
                 created_at: chrono::Utc::now(),

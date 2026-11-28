@@ -3,12 +3,8 @@
 # 本文件是「首次启动时展开到数据目录」的骨架。
 # 优先级：config.yaml 为唯一配置源，不使用环境变量（除 AGENT_DATA_DIR 用于定位数据目录）。
 # 仅启动时读取一次，改动后需重启生效。
-
-# 数据库连接串。留空 = 默认 SQLite（数据目录下的 agent.db）。
-#   postgres://user:pass@host:5432/db  → PostgreSQL
-#   sqlite:///path/to.db               → SQLite
-#   留空                               → SQLite，落在数据目录 agent.db
-database_url: ""
+#
+# 数据库固定为 SQLite，文件就是数据目录下的 lumina.db，不提供连接串配置。
 
 # 监听地址。默认 127.0.0.1（仅本机）；设为 0.0.0.0 可让其他机器访问。
 host: "127.0.0.1"

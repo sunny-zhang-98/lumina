@@ -138,6 +138,30 @@ export interface Role {
   created_at: string
 }
 
+// ── SOP types ────────────────────────────────────────────────────────────────
+
+/**
+ * 列表里的一项 SOP。成功和失败用同一个形状，用 `ok` 区分 ——
+ * 加载失败的也会出现在列表里（`errors` 非空），前端要滤掉，别让用户选中。
+ *
+ * SOP 是纯文件（`~/.lumina/sops/<name>/sop.yaml`），没有 id，
+ * 「名字」就是它的身份：建会话时提交的 `sop_name` 就是这里的 `name`。
+ */
+export interface SopItem {
+  name: string
+  ok: boolean
+  path: string
+  title: string | null
+  description: string | null
+  version: string | null
+  /** 节点数。加载失败时为 null。 */
+  node_count: number | null
+  /** 起点节点标题，拿来当副标题。 */
+  entry_title: string | null
+  /** 加载失败的原因，可能多条。成功时是空数组。 */
+  errors: string[]
+}
+
 // ── Provider / Model types ───────────────────────────────────────────────────
 
 export interface Provider {
@@ -171,6 +195,8 @@ export interface SessionInfo {
   title: string
   created_at: string
   updated_at: string
+  /** 绑定的 SOP 名。`null` = 纯对话会话，没有流程。 */
+  sop_name?: string | null
   /** 当前看哪条分支；null = 根分支。 */
   active_branch_id: string | null
   /** 窗口起点：这一轮（1-based）及更早的整轮排除；0 = 不排除。 */
@@ -528,6 +554,23 @@ export async function fetchPlugins(
   if (!resp.ok) throw new Error(`Failed to fetch plugins: ${resp.status}`)
   const data = await resp.json()
   return { plugins: data.plugins ?? [], bindings: data.bindings ?? {} }
+}
+
+/**
+ * 全部 SOP，失败的也在里面（用 `ok` 区分）。
+ *
+ * 选 SOP 建会话的地方应该用 `fetchUsableSops()`，别直接用它。
+ */
+export async function fetchSops(): Promise<SopItem[]> {
+  const resp = await fetch('/api/sops')
+  if (!resp.ok) throw new Error(`Failed to fetch SOPs: ${resp.status}`)
+  return resp.json()
+}
+
+/** 只留能加载的 SOP。加载失败的不该出现在「选一个开始对话」里。 */
+export async function fetchUsableSops(): Promise<SopItem[]> {
+  const all = await fetchSops()
+  return all.filter(s => s.ok)
 }
 
 export async function fetchRoles(): Promise<Role[]> {
@@ -931,7 +974,6 @@ export interface ChatCallbacks {
 export async function postMessage(
   sessionId: string | null,
   message: string,
-  roleId?: string,
   bindings?: Record<string, string>,
 ): Promise<{ session_id: string; message_id: string }> {
   const resp = await fetch('/api/chat/message', {
@@ -939,7 +981,6 @@ export async function postMessage(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       session_id: sessionId,
-      role_id: roleId ?? null,
       message,
       // 只在新建会话（sessionId 为空）时带绑定，后端对已有会话会忽略
       bindings: sessionId ? undefined : bindings,
@@ -952,7 +993,6 @@ export async function postMessage(
 // ── 启动一轮（不订阅） ──────────────────────────────────────────────────────
 
 export interface StartRunOptions {
-  roleId?: string
   thinkingEnabled?: boolean
   modelId?: string
   trustLevel?: number
@@ -971,7 +1011,6 @@ export interface StartRunOptions {
  */
 export function startRun(sessionId: string, opts: StartRunOptions = {}): Promise<void> {
   const params = new URLSearchParams({ session_id: sessionId })
-  if (opts.roleId) params.set('role_id', opts.roleId)
   if (opts.thinkingEnabled !== undefined) params.set('thinking_enabled', String(opts.thinkingEnabled))
   if (opts.modelId) params.set('model_id', opts.modelId)
   if (opts.trustLevel !== undefined) params.set('trust_level', String(opts.trustLevel))

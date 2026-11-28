@@ -4,11 +4,11 @@
 #   1. 手动：GitHub 仓库页 → Actions → "Build (3 platforms)" → Run workflow
 #   2. 发版：给仓库打 tag（形如 v0.1.0）并 push，会自动构建并上传到 GitHub Release
 #
-# 产物：每个平台一个 agent 可执行文件（前端已 embed 进二进制），作为 artifact 下载。
-#   - Linux   : agent-linux-x86_64-gnu.tar.gz  (glibc 动态链接)
-#               agent-linux-x86_64-musl.tar.gz (musl 静态链接，任意 Linux 可跑)
-#   - macOS   : agent-macos-x86_64 / agent-macos-arm64
-#   - Windows : agent-windows-x86_64.exe
+# 产物：每个平台一个 lumina 可执行文件（前端已 embed 进二进制），作为 artifact 下载。
+#   - Linux   : lumina-linux-x86_64-gnu.tar.gz  (glibc 动态链接)
+#               lumina-linux-x86_64-musl.tar.gz (musl 静态链接，任意 Linux 可跑)
+#   - macOS   : lumina-macos-x86_64 / lumina-macos-arm64
+#   - Windows : lumina-windows-x86_64.exe
 #
 # 注意：前端必须先 pnpm build，因为 src/main.rs 用 #[folder = "frontend/dist"]
 # 在编译期嵌入静态资源，dist 不存在会直接编译失败。
@@ -40,14 +40,14 @@ jobs:
           - name: Linux x86_64 (glibc, dynamic)
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact: agent-linux-x86_64-gnu
-            bin: agent
+            artifact: lumina-linux-x86_64-gnu
+            bin: lumina
             package: tar
           - name: Linux x86_64 (musl, static)
             os: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            artifact: agent-linux-x86_64-musl
-            bin: agent
+            artifact: lumina-linux-x86_64-musl
+            bin: lumina
             package: tar
             musl: true
           # macos-13 是 Intel 机器，编 x86_64 原生；macos-14 是 arm64，编 arm64 原生。
@@ -55,18 +55,18 @@ jobs:
           - name: macOS x86_64 (Intel)
             os: macos-13
             target: x86_64-apple-darwin
-            artifact: agent-macos-x86_64
-            bin: agent
+            artifact: lumina-macos-x86_64
+            bin: lumina
           - name: macOS arm64 (Apple Silicon)
             os: macos-14
             target: aarch64-apple-darwin
-            artifact: agent-macos-arm64
-            bin: agent
+            artifact: lumina-macos-arm64
+            bin: lumina
           - name: Windows x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: agent-windows-x86_64
-            bin: agent.exe
+            artifact: lumina-windows-x86_64
+            bin: lumina.exe
 
     steps:
       - uses: actions/checkout@v4

@@ -8,16 +8,28 @@ use std::path::{Path, PathBuf};
 // 绝不能是当前工作目录：macOS 的 `.app` 和 Windows 的 `Program Files`
 // 对普通用户是只读的，写进去就是一个启动即崩的 bug。
 
+/// 应用名。平台数据目录名（`~/.local/share/<APP_NAME>`）、SQLite 文件名
+/// （`<APP_NAME>.db`）、容器用户 / 镜像名都从这里派生 —— 改名只需动这一处。
+pub const APP_NAME: &str = "lumina";
+
+/// 数据目录下 SQLite 库的文件名，由 [`APP_NAME`] 拼出。
+pub fn db_file() -> String {
+    format!("{APP_NAME}.db")
+}
+
+/// 定位数据目录的环境变量名（容器 / 便携部署 / 测试用）。
+pub const DATA_DIR_ENV: &str = "LUMINA_DATA_DIR";
+
 /// 解析顺序：
 ///
-/// 1. `AGENT_DATA_DIR` 环境变量（便携部署 / 测试用）
-/// 2. 系统约定目录（Linux `~/.local/share/agent`、macOS `~/Library/Application Support/agent`、
-///    Windows `%APPDATA%\agent`）
+/// 1. `LUMINA_DATA_DIR` 环境变量（便携部署 / 测试用）
+/// 2. 系统约定目录（Linux `~/.local/share/lumina`、macOS `~/Library/Application Support/lumina`、
+///    Windows `%APPDATA%\lumina`）
 /// 3. 都没有 → 退回当前目录，并打一条警告
 ///
 /// 目录不存在时会建出来。
 pub fn data_dir() -> PathBuf {
-    let dir = match std::env::var("AGENT_DATA_DIR") {
+    let dir = match std::env::var(DATA_DIR_ENV) {
         Ok(p) if !p.trim().is_empty() => PathBuf::from(p),
         _ => system_data_dir(),
     };
@@ -46,15 +58,15 @@ fn system_data_dir() -> PathBuf {
     if cfg!(target_os = "windows") {
         // %APPDATA% 优先；没有就用 ~\AppData\Roaming
         std::env::var_os("APPDATA")
-            .map(|p| PathBuf::from(p).join("agent"))
-            .unwrap_or_else(|| home.join("AppData").join("Roaming").join("agent"))
+            .map(|p| PathBuf::from(p).join(APP_NAME))
+            .unwrap_or_else(|| home.join("AppData").join("Roaming").join(APP_NAME))
     } else if cfg!(target_os = "macos") {
-        home.join("Library").join("Application Support").join("agent")
+        home.join("Library").join("Application Support").join(APP_NAME)
     } else {
         // Linux：遵守 XDG 约定
         std::env::var_os("XDG_DATA_HOME")
-            .map(|p| PathBuf::from(p).join("agent"))
-            .unwrap_or_else(|| home.join(".local").join("share").join("agent"))
+            .map(|p| PathBuf::from(p).join(APP_NAME))
+            .unwrap_or_else(|| home.join(".local").join("share").join(APP_NAME))
     }
 }
 
@@ -355,14 +367,12 @@ pub fn validate(cfg: &ProvidersConfig) -> Result<(), String> {
 // 与 providers.yaml 同一套路：不存在就用内置模板展开，启动时读一次。
 //
 // 优先级设计（本项目的约定）：config.yaml 是**唯一**配置源，
-// 不使用环境变量（除 AGENT_DATA_DIR 用于定位数据目录本身）。
+// 不使用环境变量（除 `DATA_DIR_ENV` 用于定位数据目录本身）。
 // 这层必须存在：config.yaml 也得知道放在哪个目录，而数据目录只能靠它定位。
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RuntimeConfig {
-    /// 数据库连接串。空 = 默认 SQLite（数据目录 agent.db）。
-    pub database_url: String,
     /// 监听地址。默认 127.0.0.1。
     pub host: String,
     /// 监听端口。默认 3000。
@@ -374,7 +384,6 @@ pub struct RuntimeConfig {
 impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
-            database_url: String::new(),
             host: "127.0.0.1".to_string(),
             port: 3000,
             plugin_register_token: String::new(),

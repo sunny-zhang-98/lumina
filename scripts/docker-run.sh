@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把构建好的 agent 打进一个小镜像并跑起来。
+# 把构建好的 lumina 打进一个小镜像并跑起来。
 #
 # 设计要点：
 #   - 配置与数据库落在**命名卷**里，容器重建不丢；
@@ -16,12 +16,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-IMAGE="agent:local"
-CONTAINER="agent-local"
-VOLUME="agent-data"
+IMAGE="lumina:local"
+CONTAINER="lumina-local"
+VOLUME="lumina-data"
 PORT="${PORT:-3000}"
 ARCH="${ARCH:-x86_64-unknown-linux-musl}"
-TARBALL="$ROOT/dist/agent-${ARCH}.tar.gz"
+TARBALL="$ROOT/dist/lumina-${ARCH}.tar.gz"
 
 case "${1:-up}" in
   stop)
@@ -63,24 +63,24 @@ cat > "$BUILD_CTX/Dockerfile" <<'DOCKERFILE'
 # musl 静态二进制，不需要任何运行库；用 alpine 只为要一个极小的 base。
 FROM alpine:3.20
 
-# 程序内部的“系统数据目录”走 $HOME/.local/share/agent。
+# 程序内部的“系统数据目录”走 $HOME/.local/share/lumina。
 # 在容器里 HOME 必然存在且可写，不去写相对路径。
 ENV HOME=/data
-ENV AGENT_DATA_DIR=/data
+ENV LUMINA_DATA_DIR=/data
 ENV PORT=3000
 
-RUN adduser -D -u 10001 agent \
+RUN adduser -D -u 10001 lumina \
     && mkdir -p /data \
-    && chown -R agent:agent /data
+    && chown -R lumina:lumina /data
 
-COPY agent /usr/local/bin/agent
+COPY lumina /usr/local/bin/lumina
 WORKDIR /data
-USER agent
+USER lumina
 
 EXPOSE 3000
 VOLUME ["/data"]
 
-ENTRYPOINT ["/usr/local/bin/agent"]
+ENTRYPOINT ["/usr/local/bin/lumina"]
 DOCKERFILE
 
 echo "==> 构建镜像 $IMAGE"
@@ -98,7 +98,7 @@ docker run -d \
 echo
 echo "✅ 已启动"
 echo "   地址：http://127.0.0.1:${PORT}"
-echo "   数据：docker volume ${VOLUME} ← providers.yaml / agent.db"
+echo "   数据：docker volume ${VOLUME} ← providers.yaml / lumina.db"
 echo "   日志：$0 logs"
 echo
 echo "首次启动可以看日志确认配置文件路径与默认模型："

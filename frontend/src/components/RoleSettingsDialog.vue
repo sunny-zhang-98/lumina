@@ -9,22 +9,25 @@
  * 新建角色也不在这里：会话里的角色已经存在了。
  */
 import { computed, ref, watch } from 'vue'
-import { createRole, updateRole, type Provider, type Role, type ToolDef, type ToolSetting } from '@/api/chat'
+import { type Provider, type ToolDef } from '@/api/chat'
+import { getSop, saveSop, patchSopMeta, type SopSpec } from '@/api/flow'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
 import { ElMessage } from 'element-plus'
 
 const props = defineProps<{
   modelValue: boolean
-  role: Role | null
+  /** 要编辑哪份 SOP。`null` = 新建（此时 `mode` 是 'create'）。 */
+  sopName: string | null
   allTools: ToolDef[]
   providers: Provider[]
-  /** 'edit' = 编辑现有角色；'create' = 新建角色（role 为 null） */
+  /** 'edit' = 编辑现有 SOP；'create' = 新建（`sopName` 是用户填的新名字）。 */
   mode?: 'edit' | 'create'
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [v: boolean]
-  saved: [role: Role]
+  /** 保存成功：带上 SOP 名。 */
+  saved: [sopName: string]
   refreshTools: []
 }>()
 
@@ -34,51 +37,75 @@ const visible = computed({
 })
 
 const name = ref('')
+/** SOP 的显示标题。`name` 是目录名，改不了；标题随便改。 */
+const title = ref('')
 const prompt = ref('')
-const tools = ref<ToolSetting[]>([])
+const tools = ref<{ name: string; auto_run: boolean }[]>([])
 const modelId = ref<string | null>(null)
 const modeId = ref<string | null>(null)
 const saving = ref(false)
 
-const workModes = ref<{ id: string; name: string }[]>([])
+/** 本 SOP 已有的模式（`spec.modes`），下拉用。 */
+const modes = ref<{ id: string; name: string }[]>([])
 
 const isCreate = computed(() => props.mode === 'create')
 
-/** 打开时才回填 —— 弹窗关着的时候外部改角色，不该把手里的编辑冲掉。 */
+/** 打开时手里的原始 spec —— 保存时以它为底，只覆盖本弹窗管的字段。 */
+const baseSpec = ref<SopSpec | null>(null)
+const baseHash = ref<string | null>(null)
+const loading = ref(false)
+
+/** 打开时才回填 —— 弹窗关着的时候外部改 SOP，不该把手里的编辑冲掉。 */
 watch(
   () => props.modelValue,
-  open => {
+  async open => {
     if (!open) return
     if (isCreate.value) {
       name.value = ''
+      title.value = ''
       prompt.value = ''
       tools.value = []
       modelId.value = null
       modeId.value = null
       metaTools.value = false
-      void loadModes()
+      modes.value = []
+      baseSpec.value = null
+      baseHash.value = null
       return
     }
-    if (!props.role) return
-    name.value = props.role.name
-    prompt.value = props.role.system_prompt
-    tools.value = props.role.tools.map(t => ({ ...t }))
-    modelId.value = props.role.default_model_id ?? null
-    modeId.value = props.role.default_mode_id ?? null
-    metaTools.value = props.role.meta_tools ?? false
-    void loadModes()
+    if (!props.sopName) return
+    loading.value = true
+    try {
+      const d = await getSop(props.sopName)
+      if (!d.ok || !d.spec) {
+        // 加载失败：把后端给的逐条原因摆出来，别糊成一句。
+        ElMessage.error(d.errors.length ? d.errors.join('；') : 'SOP 加载失败')
+        visible.value = false
+        return
+      }
+      const spec = d.spec
+      baseSpec.value = spec
+      baseHash.value = d.fingerprint
+      name.value = spec.name
+      title.value = spec.title ?? ''
+      prompt.value = spec.prompt?.layout ?? ''
+      tools.value = Object.entries(spec.tools ?? {}).map(([n, p]) => ({
+        name: n,
+        auto_run: p.auto_run,
+      }))
+      modelId.value = spec.default_model ?? null
+      modeId.value = spec.default_mode ?? null
+      metaTools.value = spec.meta_tools ?? false
+      modes.value = Object.entries(spec.modes ?? {}).map(([id, m]) => ({ id, name: m.name }))
+    } catch (e) {
+      ElMessage.error(`加载失败：${e instanceof Error ? e.message : String(e)}`)
+      visible.value = false
+    } finally {
+      loading.value = false
+    }
   },
   { immediate: true },
 )
-
-async function loadModes(): Promise<void> {
-  try {
-    const res = await fetch('/api/work-modes')
-    if (res.ok) workModes.value = await res.json()
-  } catch (e) {
-    console.warn('加载工作模式失败:', e)
-  }
-}
 
 const showToolPicker = ref(false)
 
@@ -105,38 +132,73 @@ function removeTool(name: string): void {
 }
 
 const canSave = computed(() => {
-  if (isCreate.value) return name.value.trim().length > 0 && !saving.value
-  return !!props.role && !saving.value
+  if (saving.value || loading.value) return false
+  if (isCreate.value) return name.value.trim().length > 0
+  return !!baseSpec.value
 })
 
 async function save(): Promise<void> {
+  if (!props.sopName && !isCreate.value) return
   saving.value = true
   try {
-    let saved: Role
+    const toolsMap = Object.fromEntries(
+      tools.value.map(t => [t.name, { auto_run: t.auto_run }]),
+    )
+
     if (isCreate.value) {
-      saved = await createRole({
-        name: name.value.trim(),
-        system_prompt: prompt.value,
-        tools: tools.value,
-        default_model_id: modelId.value ?? undefined,
-        default_mode_id: modeId.value,
-        meta_tools: metaTools.value,
-      })
+      // 新建：整份 spec 一次写完，表单内容直接带上。只调一次接口。
+      // 必须有一个起点节点，否则校验不通过（`entry` 得指向真实节点）。
+      const entry = crypto.randomUUID()
+      const newName = name.value.trim()
+      await saveSop(
+        newName,
+        {
+          apiVersion: 1,
+          name: newName,
+          title: title.value.trim() || null,
+          description: null,
+          version: null,
+          prompt: { layout: prompt.value },
+          tools: toolsMap,
+          default_model: modelId.value || null,
+          default_mode: modeId.value || null,
+          meta_tools: metaTools.value,
+          modes: {},
+          policies: {},
+          scripts: {},
+          entry,
+          nodes: [{ id: entry, type: 'user_talk', title: '开始', config: {}, next: [] }],
+        },
+        null,
+      )
+      ElMessage.success('已创建')
+      emit('saved', newName)
     } else {
-      if (!props.role) return
-      saved = await updateRole(props.role.id, {
-        system_prompt: prompt.value,
-        tools: tools.value,
-        default_model_id: modelId.value,
-        default_mode_id: modeId.value,
-        meta_tools: metaTools.value,
-      })
+      if (!props.sopName) return
+      // 编辑：只发改动的那几项，节点 / 模式 / 策略原样不动 —— 后端保证不碰它们。
+      await patchSopMeta(
+        props.sopName,
+        {
+          title: title.value,
+          prompt: prompt.value,
+          tools: toolsMap,
+          meta_tools: metaTools.value,
+          default_model: modelId.value ?? '',
+          default_mode: modeId.value ?? '',
+        },
+        baseHash.value,
+      )
+      ElMessage.success('已保存')
+      emit('saved', props.sopName)
     }
-    ElMessage.success(isCreate.value ? '已创建' : '已保存')
-    emit('saved', saved)
     visible.value = false
   } catch (e) {
-    ElMessage.error(`保存失败：${e instanceof Error ? e.message : String(e)}`)
+    const status = (e as { status?: number }).status
+    ElMessage.error(
+      status === 409
+        ? '磁盘上的 SOP 被外部改动过，请关掉重开再改'
+        : `保存失败：${e instanceof Error ? e.message : String(e)}`,
+    )
   } finally {
     saving.value = false
   }
@@ -148,7 +210,7 @@ async function save(): Promise<void> {
     <div v-if="visible" class="rs-overlay" @click.self="visible = false">
       <div class="rs-card">
         <header class="rs-head">
-          <h2>{{ isCreate ? '新建角色' : (role?.name ?? '角色设置') }}</h2>
+          <h2>{{ isCreate ? '新建 SOP' : (title || name || 'SOP 设置') }}</h2>
           <button class="rs-close" @click="visible = false">✕</button>
         </header>
 
@@ -156,7 +218,10 @@ async function save(): Promise<void> {
           <div class="rs-cols">
             <div class="rs-col">
               <label class="rs-label">名称</label>
-              <input v-model="name" class="rs-name" :disabled="!isCreate" placeholder="角色名称" />
+              <input v-model="name" class="rs-name" :disabled="!isCreate" placeholder="SOP 名字（等于目录名，建好后不能改）" />
+
+              <label class="rs-label">标题</label>
+              <input v-model="title" class="rs-name" placeholder="界面上显示的名字，留空则用名字" />
 
               <label class="rs-label">系统提示词</label>
               <textarea v-model="prompt" class="rs-prompt" rows="18" />
@@ -207,7 +272,7 @@ async function save(): Promise<void> {
               >默认工作模式</label>
               <select v-model="modeId">
                 <option :value="null">不指定（间接调用一律拒绝）</option>
-                <option v-for="m in workModes" :key="m.id" :value="m.id">{{ m.name }}</option>
+                <option v-for="m in modes" :key="m.id" :value="m.id">{{ m.name }}</option>
               </select>
             </div>
           </div>

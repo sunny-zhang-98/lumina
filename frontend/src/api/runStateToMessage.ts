@@ -15,14 +15,13 @@ import type { RunState } from './sessionReducer'
  * 还没收到 `message_start`（`messageId` 为 null）时只返回 `finished` —— 那时候
  * 连当前气泡都不该出现，没东西可画。
  */
-export function runStateToMessages(run: RunState, roleId: string | null): Message[] {
+export function runStateToMessages(run: RunState): Message[] {
   const out: Message[] = run.finished.map((f) => ({
     id: f.id,
     role: 'assistant',
     // 直接引用 `blocks`：reducer 每个事件都换了新数组，不会和它自己的值打架。
     content: f.blocks,
     timestamp: 0,
-    role_id: roleId,
   }))
   if (run.messageId) {
     out.push({
@@ -30,7 +29,6 @@ export function runStateToMessages(run: RunState, roleId: string | null): Messag
       role: 'assistant',
       content: run.blocks,
       timestamp: 0,
-      role_id: roleId,
     })
   }
   return out

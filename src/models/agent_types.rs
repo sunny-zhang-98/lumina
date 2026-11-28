@@ -323,7 +323,7 @@ pub struct RoleConfig {
     /// 每个工具挂的策略链：工具名 → (blacklist 链, whitelist 链)。不在表里的工具 = 链为空。
     pub tool_policies: std::collections::HashMap<String, crate::agent::policy::Chains>,
     /// 全局危险策略：与工具绑定无关，所有工具调用都先跑一遍。
-    pub global_danger: Vec<crate::repositories::policy::Model>,
+    pub global_danger: Vec<crate::agent::policy::Policy>,
     /// 角色绑定的默认模型 ID（可选）
     pub default_model_id: Option<String>,
     /// 角色默认的工作模式。会话可以在 `sessions.mode_id` 里覆盖它。
@@ -354,7 +354,7 @@ pub struct ModeConfig {
     pub tool_policies: std::collections::HashMap<String, crate::agent::policy::Chains>,
     /// 全局危险策略。**是全局的，不属于某个模式** —— 两条路径都跑同一份。
     /// 放在这里只是因为路径 B 的裁决需要它，不是因为它归这个模式。
-    pub global_danger: Vec<crate::repositories::policy::Model>,
+    pub global_danger: Vec<crate::agent::policy::Policy>,
 }
 
 impl ModeConfig {

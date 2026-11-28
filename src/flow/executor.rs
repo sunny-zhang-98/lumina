@@ -4,7 +4,6 @@
 //! 外部能力（DB、跑一轮消息循环、切角色）都通过 `FlowCtx` 传入，执行器本身不持有全局状态。
 
 use crate::flow::StepExecutor;
-use crate::repositories::flow::FlowStep;
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -12,11 +11,12 @@ use uuid::Uuid;
 /// 跑一轮消息循环并等它结束。由 `main` 侧注入（拿到 AppState 才能起 run）。
 #[async_trait::async_trait]
 pub trait RunRunner: Send + Sync {
-    /// 以 `role_id` 身份、在会话 `session_id` 里发一条 `content` 并跑完本轮。
+    /// 在会话 `session_id` 里发一条 `content` 并跑完本轮。
+    ///
+    /// 以谁的身份跑由会话绑定的 SOP 决定，不用调用方指定。
     async fn run_once(
         &self,
         session_id: Uuid,
-        role_id: Option<Uuid>,
         content: String,
         cfg: SendCommandConfig,
     ) -> Result<(), String>;
@@ -50,19 +50,30 @@ pub struct SendCommandConfig {
 pub struct FlowCtx {
     pub db: DatabaseConnection,
     pub runner: Arc<dyn RunRunner>,
+    /// SOP 注册表：节点的定义（类型、配置、下游）都从这里读，不再查 DB。
+    pub sops: Arc<crate::sop::SopRegistry>,
     /// 流程状态广播：节点切换/结束时推整份状态给前端。
     pub flow_state_tx: tokio::sync::broadcast::Sender<(Uuid, serde_json::Value)>,
 }
 
 impl FlowCtx {
     /// 某节点的下游端点列表（空 = 无下游）。
-    async fn downstream(&self, step_id: Uuid) -> Result<Vec<Uuid>, String> {
-        Ok(crate::repositories::flow::ConnectRepository::downstream(&self.db, step_id)
-            .await
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .map(|c| c.target_step_id)
-            .collect())
+    ///
+    /// 下游定义在节点自己身上（`sop.yaml` 的 `next`），不再查连线表。
+    /// `jump_to` 是节点配置里的直达出口，一并算作下游去重。
+    fn downstream(&self, node: &crate::sop::StepNode) -> Vec<Uuid> {
+        let mut out: Vec<Uuid> = node.next.iter().map(|e| e.target()).collect();
+        if let Some(j) = node
+            .config
+            .get("jump_to")
+            .and_then(|v| v.as_str())
+            .and_then(|s| Uuid::parse_str(s).ok())
+        {
+            if !out.contains(&j) {
+                out.push(j);
+            }
+        }
+        out
     }
 }
 
@@ -75,8 +86,7 @@ impl StepExecutor for SwitchModeExecutor {
         &self,
         ctx: &FlowCtx,
         session_id: Uuid,
-        _role_id: Uuid,
-        step: &FlowStep,
+        step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String> {
         let mode_id = step
             .config
@@ -87,7 +97,7 @@ impl StepExecutor for SwitchModeExecutor {
 
         ctx.runner.switch_mode(session_id, mode_id).await?;
 
-        ctx.downstream(step.id).await
+        Ok(ctx.downstream(step))
     }
 }
 
@@ -100,31 +110,16 @@ impl StepExecutor for SendCommandExecutor {
         &self,
         ctx: &FlowCtx,
         session_id: Uuid,
-        _role_id: Uuid,
-        step: &FlowStep,
+        step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String> {
         let cfg: SendCommandConfig =
             serde_json::from_value(step.config.clone()).map_err(|e| e.to_string())?;
 
-        // 当前角色：优先节点配置里指定，否则用会话最近切到的角色。
-        let role_id = step
-            .config
-            .get("role_id")
-            .and_then(|v| v.as_str())
-            .and_then(|s| Uuid::parse_str(s).ok())
-            .or(
-                crate::repositories::session::SessionRoleRepository::current_role(
-                    &ctx.db, session_id,
-                )
-                .await
-                .map_err(|e| e.to_string())?,
-            );
-
         ctx.runner
-            .run_once(session_id, role_id, cfg.content.clone(), cfg)
+            .run_once(session_id, cfg.content.clone(), cfg)
             .await?;
 
-        ctx.downstream(step.id).await
+        Ok(ctx.downstream(step))
     }
 }
 
@@ -140,25 +135,9 @@ impl StepExecutor for UserTalkExecutor {
         &self,
         ctx: &FlowCtx,
         _session_id: Uuid,
-        _role_id: Uuid,
-        step: &FlowStep,
+        step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String> {
-        // 下游 = 连线出口 + 可选的 jump_to 直达
-        let mut out: Vec<Uuid> = ctx
-            .downstream(step.id)
-            .await?
-            .into_iter()
-            .collect();
-        let jump = step
-            .config
-            .get("jump_to")
-            .and_then(|v| v.as_str())
-            .and_then(|s| Uuid::parse_str(s).ok());
-        if let Some(j) = jump {
-            if !out.contains(&j) {
-                out.push(j);
-            }
-        }
-        Ok(out)
+        // 下游 = 连线出口 + 可选的 jump_to 直达（已在 downstream 内去重合并）
+        Ok(ctx.downstream(step))
     }
 }

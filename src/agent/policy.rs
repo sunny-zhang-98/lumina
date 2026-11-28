@@ -7,8 +7,35 @@
 //!
 //! 黑/白名单皆空 → 回退老的 `auto_run` 开关。
 
-use crate::repositories::policy::Model as Policy;
 use serde_json::Value;
+
+/// 一条待裁决的策略。
+///
+/// 刻意不带 `id` / `created_at`：裁决只用得到「管哪个工具、什么类型、脚本内容」。
+/// 这样 SOP 文件里的策略能直接变成它，不必先落库拿个 UUID。
+#[derive(Debug, Clone)]
+pub struct Policy {
+    /// 策略名，出错时给用户看的。
+    pub name: String,
+    /// 策略归属的工具名（如 `fs.run_command`）。
+    pub tool: String,
+    /// `blacklist` / `whitelist` / `danger`。
+    pub kind: String,
+    /// Lua 脚本，`function check(params)`。
+    pub script: String,
+}
+
+impl Policy {
+    /// 从库里的行转过来。
+    pub fn from_row(m: &crate::repositories::policy::Model) -> Self {
+        Self {
+            name: m.name.clone(),
+            tool: m.tool.clone(),
+            kind: m.kind.clone(),
+            script: m.script.clone(),
+        }
+    }
+}
 
 /// 一个工具挂的三条链，元素是策略脚本。
 #[derive(Debug, Clone, Default)]

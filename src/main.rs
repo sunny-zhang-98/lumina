@@ -9,13 +9,14 @@ mod migration;
 mod models;
 mod plugins;
 mod repositories;
+mod sop;
 mod tools;
 
 use models::agent_types::{LlmClient, RoleConfig};
 use axum::{
     extract::Request,
     response::Response,
-    routing::{get, patch, put},
+    routing::{get, patch, post, put},
     Router,
 };
 use rust_embed::RustEmbed;
@@ -112,6 +113,11 @@ pub(crate) struct AppState {
     pub(crate) registry: tools::ToolRegistry,
     /// 唯一的数据库句柄（SeaORM）。
     pub(crate) sea_db: sea_orm::DatabaseConnection,
+    /// 已加载的 SOP。启动时扫一次 `~/.lumina/sops/`，之后只读内存。
+    pub(crate) sops: Arc<sop::SopRegistry>,
+    /// SOP 目录的独占锁。`None` = 没抢到（另一个实例在跑），写接口会拒绝。
+    /// 只在进程存活期间有效，drop 时自动删锁文件。
+    pub(crate) sop_lock: Option<sop::DirLock>,
     /// key=tool_use_id, 审批完成后 approve_tool 通过它唤醒 agent loop
     pub(crate) pending_notifies: Arc<std::sync::Mutex<HashMap<String, Arc<Notify>>>>,
     /// **审批决定表**：key = tool_use_id → 用户决定。
@@ -203,6 +209,7 @@ impl AppState {
         flow::executor::FlowCtx {
             db: self.sea_db.clone(),
             runner: Arc::new(flow::runner::AppRunRunner { state: Arc::clone(self) }),
+            sops: Arc::clone(&self.sops),
             flow_state_tx: self.flow_state_tx.clone(),
         }
     }
@@ -210,100 +217,34 @@ impl AppState {
 
 // ── 辅助函数 ──────────────────────────────────────────────────────────────
 
-/// 缓存优先的角色配置解析。命中就返回，不查库 —— loop 每轮都调它，
-/// 所以热路径必须走缓存。缓存由写入口维护（见 `api::roles` / `api::policies`）。
-pub(crate) async fn role_config_cached(
-    state: &AppState,
-    role_id: &str,
-) -> Result<Option<Arc<RoleConfig>>, String> {
-    let uuid = Uuid::parse_str(role_id).map_err(|_| format!("Invalid role_id: {role_id}"))?;
-    if let Some(hit) = state.role_cache.read().await.get(&uuid).cloned() {
-        return Ok(Some(hit));
-    }
-    let fresh = resolve_role_config(&state.sea_db, Some(role_id)).await?;
-    Ok(fresh.map(Arc::new))
-}
-
-/// 重新加载某个角色并覆盖缓存。角色 / 策略的任何写操作之后都要调它。
+/// 从 SOP 构造运行时配置（prompt / 工具放行 / 默认模式 / 模型）。
 ///
-/// 重新从库里算一遍而不是就地打补丁：策略链的组装逻辑（分组、排序）只该有
-/// 一份，写入口再实现一遍迟早跟 `resolve_role_config` 分叉。
-pub(crate) async fn refresh_role_cache(state: &AppState, role_id: Uuid) {
-    match resolve_role_config(&state.sea_db, Some(&role_id.to_string())).await {
-        Ok(Some(c)) => {
-            state.role_cache.write().await.insert(role_id, Arc::new(c));
-        }
-        // 角色被删了（或查不到）：从缓存里摘掉
-        Ok(None) => {
-            state.role_cache.write().await.remove(&role_id);
-        }
-        Err(e) => eprintln!("⚠️ 刷新角色缓存失败（继续用旧的）: {e}"),
-    }
-}
+/// 每次现建，不做缓存 —— SOP 在内存里，读取就是几次 HashMap 查找，
+/// 比维护一份带失效逻辑的缓存更省心。
+pub(crate) fn sop_config(state: &AppState, name: &str) -> Option<RoleConfig> {
+    let sop = state.sops.get(name)?;
 
-/// 清空角色缓存。策略改动之后用它 —— 策略被哪些角色引用要遍历才能知道，
-/// 与其算那笔账，不如让所有人下次读时都重新组装一遍。代价只是几次查库。
-pub(crate) async fn clear_role_cache(state: &AppState) {
-    state.role_cache.write().await.clear();
-}
+    // 工具放行开关：`fs.read_file: { auto_run: true }` → name → bool
+    let tool_auto_run: std::collections::HashMap<String, bool> = sop
+        .spec
+        .tools
+        .iter()
+        .map(|(k, v)| (k.clone(), v.auto_run))
+        .collect();
 
-/// 根据 role_id 从数据库加载角色配置，并转换为 RoleConfig 运行时结构
-pub(crate) async fn resolve_role_config(
-    sea: &sea_orm::DatabaseConnection,
-    role_id: Option<&str>,
-) -> Result<Option<RoleConfig>, String> {
-    match role_id {
-        None => Ok(None),
-        Some(id) => {
-            let uuid = Uuid::parse_str(id).map_err(|_| format!("Invalid role_id: {id}"))?;
-            let role = repositories::role::RoleRepository::find_by_id(sea, uuid)
-                .await
-                .map_err(|e| format!("Database error: {e}"))?
-                .ok_or_else(|| format!("Role not found: {id}"))?;
-            let tool_auto_run: std::collections::HashMap<String, bool> = role
-                .tools
-                .iter()
-                .map(|t| (t.name.clone(), t.auto_run))
-                .collect();
-            let mut tool_policies: std::collections::HashMap<
-                String,
-                agent::policy::Chains,
-            > = Default::default();
-            // 全局危险策略：所有角色、所有工具调用都跑，不按工具绑定
-            let all_danger = repositories::policy::find_by_kind(sea, "danger")
-                .await
-                .map_err(|e| format!("load danger policies: {e}"))?;
-            for t in &role.tools {
-                if t.policy_ids.is_empty() {
-                    continue;
-                }
-                let all = repositories::policy::find_many(sea, &t.policy_ids)
-                    .await
-                    .map_err(|e| format!("load policies: {e}"))?;
-                let mut chains = agent::policy::Chains::default();
-                for p in all {
-                    match p.kind.as_str() {
-                        "blacklist" => chains.blacklist.push(p),
-                        "whitelist" => chains.whitelist.push(p),
-                        _ => {}
-                    }
-                }
-                tool_policies.insert(t.name.clone(), chains);
-            }
-            Ok(Some(RoleConfig {
-                system_prompt: role.system_prompt,
-                tool_auto_run,
-                tool_policies,
-                global_danger: all_danger,
-                default_model_id: role.default_model_id,
-                mode_id: repositories::role_flow::mode_id(sea, role.id)
-                    .await
-                    .map_err(|e| format!("load role mode: {e}"))?,
-                state_selection: role.state_selection,
-                meta_tools: role.meta_tools,
-            }))
-        }
-    }
+    Some(RoleConfig {
+        system_prompt: sop.spec.prompt.layout.clone(),
+        tool_auto_run,
+        // 策略链按模式走（见 `agent::load_mode`），顶层这里留空。
+        tool_policies: Default::default(),
+        // 全局危险策略在 `load_mode` 里统一取（那是安全底线，不属于某份 SOP）。
+        global_danger: Vec::new(),
+        default_model_id: sop.spec.default_model.clone(),
+        mode_id: sop.spec.default_mode,
+        // SOP 没有这两项，给「什么都没勾」的默认值。
+        state_selection: Vec::new(),
+        meta_tools: sop.spec.meta_tools,
+    })
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────
@@ -313,7 +254,7 @@ async fn main() {
     dotenvy::dotenv().ok();
 
     // 运行时配置：从数据目录的 config.yaml 读，仅启动时读一次。
-    // config.yaml 是唯一配置源，不走环境变量（除 AGENT_DATA_DIR 定位数据目录）。
+    // config.yaml 是唯一配置源，不走环境变量（除 DATA_DIR_ENV 定位数据目录）。
     let config_path = config::config_path();
     let (runtime_config, config_warning) = config::load_or_init_runtime(&config_path);
     if let Some(w) = &config_warning {
@@ -325,16 +266,54 @@ async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("sqlx=debug"))
         .init();
 
-    // Database
-    let database_url = runtime_config.database_url.clone();
-    let sea_db = db::connect(&database_url).await;
+    // Database：只有 SQLite，位置固定在数据目录的 lumina.db。
+    let sea_db = db::connect().await;
     // 留一份给退出时关连接池用（`DatabaseConnection` 是 Arc，clone 很轻）。
     let shutdown_db = sea_db.clone();
     db::run_migrations(&sea_db).await;
-    repositories::role::seed_default_roles(&sea_db)
-        .await
-        .expect("Failed to seed default roles");
-    println!("✅ 数据库已连接，migration & seed 完成");
+    println!("✅ 数据库已连接，migration 完成");
+
+    // 内置 SOP：首次启动铺样例到 ~/.lumina/sops/。只补缺，不覆盖用户改动。
+    let (sops, sop_lock) = {
+        let root = sop::load::default_root();
+        let installed = sop::builtin::ensure_seeded(&root);
+        if installed.is_empty() {
+            println!("✅ SOP 目录就绪: {}", root.display());
+        } else {
+            println!(
+                "✅ 已安装内置 SOP {} 份到 {}: {}",
+                installed.len(),
+                root.display(),
+                installed.join(", ")
+            );
+        }
+
+        // 先抢 SOP 目录的独占锁：同一时刻只允许一个实例管理这些文件，
+        // 否则两个进程各写各的，指纹比对也拦不住互相覆盖。
+        // 锁存进 AppState，活到进程结束才释放。
+        let sop_lock = match sop::DirLock::acquire(&sop::load::default_root()) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                eprintln!("⚠️ SOP 目录未加锁，本次不提供写入能力: {e}");
+                None
+            }
+        };
+
+        // 扫一遍装进内存，之后读路径不再碰磁盘。
+        let (reg, report) = sop::SopRegistry::load_default();
+        let mut ok = 0;
+        for entry in &report {
+            match entry.loaded() {
+                Some(s) => {
+                    ok += 1;
+                    println!("   · SOP `{}`：{} 个节点", s.spec.name, s.order.len());
+                }
+                None => eprintln!("⚠️ SOP 加载失败：{}", entry.failure().unwrap()),
+            }
+        }
+        println!("✅ 已加载 {ok} 份 SOP");
+        (Arc::new(reg), sop_lock)
+    };
 
     // 加载模型提供商配置：从数据目录的 providers.yaml 读，不存在则用内置模板展开。
     let config_path = config::providers_path();
@@ -427,6 +406,8 @@ async fn main() {
         llm: LlmClient::new(api_key, base_url, model),
         registry,
         sea_db,
+        sops,
+        sop_lock,
         pending_notifies: Arc::new(std::sync::Mutex::new(HashMap::new())),
         approvals: Arc::new(std::sync::Mutex::new(HashMap::new())),
         runs: agent::hub::RunManager::with_sessions(sessions.clone()),
@@ -460,37 +441,10 @@ async fn main() {
         .route("/api/chat/stream", get(api::chat::chat_stream))
         .route("/api/chat/approve", axum::routing::post(api::chat::approve_tool))
         .route("/api/chat/abort", axum::routing::post(api::chat::abort_run))
-        // 角色即流：没有 /api/flows 的列表与增删了，流挂在角色底下。
-        .route(
-            "/api/roles/{id}/flow",
-            get(api::flows::get_flow).put(api::flows::update_flow),
-        )
-        .route(
-            "/api/flows/steps/{step_id}",
-            axum::routing::put(api::flows::update_step).delete(api::flows::delete_step),
-        )
-        .route(
-            "/api/flows/connects/{connect_id}",
-            axum::routing::put(api::flows::update_connect).delete(api::flows::delete_connect),
-        )
-        .route("/api/roles/{id}/steps", axum::routing::post(api::flows::create_step))
-        .route(
-            "/api/roles/{id}/connects",
-            axum::routing::post(api::flows::create_connect),
-        )
+        // 流程存 SOP 文件里：整张图的读写走 /api/sops/{name}，这里只留运行时。
         .route("/api/roles/{id}/start", axum::routing::post(api::flows::start_flow))
         .route("/api/flows/next", axum::routing::post(api::flows::next))
         .route("/api/flows/state/{session_id}", get(api::flows::flow_state))
-        .route(
-            "/api/work-modes",
-            get(api::work_modes::list).post(api::work_modes::create),
-        )
-        .route(
-            "/api/work-modes/{id}",
-            axum::routing::put(api::work_modes::update)
-                .get(api::work_modes::get)
-                .delete(api::work_modes::delete),
-        )
         .route("/api/ws", get(api::ws::agent_ws))
         .route("/api/preview", get(api::chat::tool_preview))
         .route("/api/tools", get(api::tools::list_tools))
@@ -520,7 +474,16 @@ async fn main() {
             patch(api::instructions::update).delete(api::instructions::remove),
         )
         .route("/api/instructions/{id}/use", axum::routing::post(api::instructions::touch))
-        .route("/api/roles", get(api::roles::list_roles).post(api::roles::create_role))
+        .route("/api/sops", get(api::sops::list_sops))
+        .route("/api/sops/reload", post(api::sops::reload_sops))
+        .route(
+            "/api/sops/{name}",
+            get(api::sops::get_sop)
+                .put(api::sops::save_sop)
+                .delete(api::sops::delete_sop),
+        )
+        // 专用写接口：每个编辑面只改自己那段，避免「保存 A 把 B 抹了」。
+        .route("/api/sops/{name}/meta", axum::routing::patch(api::sops::patch_meta))
         .route(
             "/api/lua-tools",
             get(api::lua_tools::list).post(api::lua_tools::create),
@@ -529,7 +492,6 @@ async fn main() {
             "/api/lua-tools/{id}",
             put(api::lua_tools::update).delete(api::lua_tools::delete),
         )
-        .route("/api/roles/{id}", put(api::roles::update_role).delete(api::roles::delete_role))
         .route("/api/sessions", get(api::sessions::list_sessions).post(api::sessions::create_session))
         .route("/api/sessions/{id}", get(api::sessions::get_session).delete(api::sessions::delete_session))
         .route("/api/sessions/{id}/state-selection", put(api::sessions::set_state_selection))

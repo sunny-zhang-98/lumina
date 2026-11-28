@@ -26,3 +26,5 @@ doc/构思.md
 # VSCode 插件编译/打包产物
 plugin/vscode/out/
 plugin/vscode/*.vsix
+
+/data/

@@ -1,16 +1,14 @@
-//! `sessions` / `session_roles` 的数据访问层（SeaORM），以及消息仓储的转发。
+//! `sessions` 的数据访问层（SeaORM），以及消息仓储的转发。
 //!
-//! 对外路径保持 `repositories::session::{SessionRepository, MessageRepository,
-//! SessionRoleRepository}` 不变，避免上层 agent / api 改动 —— `MessageRepository`
-//! 实际实现在 `repositories::message`，这里只做转发。
+//! 对外路径保持 `repositories::session::{SessionRepository, MessageRepository}`
+//! 不变 —— `MessageRepository` 实际实现在 `repositories::message`，这里只做转发。
 
 pub mod entity;
-pub mod role_entity;
 
 use crate::repositories::message;
 
 
-use crate::models::session::{Session, SessionListItem, SessionRole};
+use crate::models::session::{Session, SessionListItem};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, FromQueryResult,
     QueryFilter, QueryOrder, Set, Statement,
@@ -28,6 +26,8 @@ fn to_dto(m: entity::Model) -> Session {
         active_branch_id: m.active_branch_id,
         win_from: m.win_from,
         win_summarize: m.win_summarize,
+        sop_name: m.sop_name,
+        step_id: m.step_id,
     }
 }
 
@@ -41,7 +41,8 @@ struct SessionStatsRow {
     active_branch_id: Option<Uuid>,
     win_from: i32,
     win_summarize: i32,
-    role_name: Option<String>,
+    sop_name: Option<String>,
+    step_id: Option<Uuid>,
     branch_count: i64,
     total_tokens: i64,
 }
@@ -57,23 +58,23 @@ impl SessionRepository {
         Ok(rows.into_iter().map(to_dto).collect())
     }
 
-    /// 列出所有会话，并附带列表页需要的聚合信息（角色名 / 分支数 / token）。
+    /// 列出所有会话，并附带列表页需要的聚合信息（分支数 / token）。
     ///
     /// 用一条 SQL 完成，而不是「先 list 再逐条查」—— 后者是 3N 次查询。
     /// 子查询各自独立、命中 session_id 上的索引：
-    ///   - `role_name`：`session_roles` 按 `switched_at` 取最新一条再 join `roles`
     ///   - `branch_count`：`1 + COUNT(branches)`（根分支不建行）
     ///   - `total_tokens`：`messages` 四条 usage 字段求和（总消耗口径）
     ///
-    /// 三个聚合都以**标量子查询**的形式挂在主查询的列上，一条 SQL 完成，
-    /// 不是「先 list 再逐条查」（后者是 3N 次查询）。
-    /// 用 `SelectStatement` 而非 SQL 字符串拼，PG / SQLite 共用同一份代码。
+    /// 用 `SelectStatement` 而非 SQL 字符串拼，PG / SQLite 共用同一份文件。
+    ///
+    /// **没有 `role_name` 了**：角色被 SOP 取代，会话直接带 `sop_name`，
+    /// 不必再 JOIN 一张已经删掉的表。
     pub async fn list_with_stats(
         db: &DatabaseConnection,
     ) -> Result<Vec<SessionListItem>, sea_orm::DbErr> {
         use sea_orm::sea_query::{Alias, Expr, Order, Query, SimpleExpr};
 
-        use crate::repositories::{branch, role};
+        use crate::repositories::branch;
 
         // 外层表别名：子查询里要用 `sessions.id` 引用它。
         let s = Alias::new("s");
@@ -83,26 +84,6 @@ impl SessionRepository {
         fn scalar(sel: sea_orm::sea_query::SelectStatement) -> SimpleExpr {
             SimpleExpr::SubQuery(None, Box::new(sel.into_sub_query_statement()))
         }
-
-        // 当前角色名：本会话最新一条 session_roles 对应的角色名，没有则为 NULL。
-        let role_name = scalar(
-            Query::select()
-                .column((role::Entity, role::Column::Name))
-                .from(role_entity::Entity)
-                .join(
-                    sea_orm::sea_query::JoinType::InnerJoin,
-                    role::Entity,
-                    Expr::col((role::Entity, role::Column::Id))
-                        .equals((role_entity::Entity, role_entity::Column::RoleId)),
-                )
-                .and_where(
-                    Expr::col((role_entity::Entity, role_entity::Column::SessionId))
-                        .eq(session_id.clone()),
-                )
-                .order_by((role_entity::Entity, role_entity::Column::SwitchedAt), Order::Desc)
-                .limit(1)
-                .to_owned(),
-        );
 
         // 分支数：根分支不建行，所以 1 + COUNT。
         let branch_count = scalar(
@@ -160,7 +141,8 @@ impl SessionRepository {
             .column(scol(entity::Column::ActiveBranchId))
             .column(scol(entity::Column::WinFrom))
             .column(scol(entity::Column::WinSummarize))
-            .expr_as(role_name, Alias::new("role_name"))
+            .column(scol(entity::Column::SopName))
+            .column(scol(entity::Column::StepId))
             .expr_as(branch_count, Alias::new("branch_count"))
             .expr_as(token_sum, Alias::new("total_tokens"))
             .from_as(entity::Entity, s.clone())
@@ -183,8 +165,9 @@ impl SessionRepository {
                     active_branch_id: r.active_branch_id,
                     win_from: r.win_from,
                     win_summarize: r.win_summarize,
+                    sop_name: r.sop_name,
+                    step_id: r.step_id,
                 },
-                role_name: r.role_name,
                 branch_count: r.branch_count,
                 total_tokens: r.total_tokens,
             })
@@ -200,6 +183,19 @@ impl SessionRepository {
 
     /// 创建新会话。
     pub async fn create(db: &DatabaseConnection, title: &str) -> Result<Session, sea_orm::DbErr> {
+        Self::create_with_sop(db, title, None, None).await
+    }
+
+    /// 创建会话并绑定 SOP。
+    ///
+    /// `sop_name` 为空 = 纯对话会话（不挂流程）。`step_id` 是起始节点，
+    /// 由调用方从 SOP 的 `entry` 取；传 `None` 表示「还没推进，起点现算」。
+    pub async fn create_with_sop(
+        db: &DatabaseConnection,
+        title: &str,
+        sop_name: Option<&str>,
+        step_id: Option<Uuid>,
+    ) -> Result<Session, sea_orm::DbErr> {
         let now = chrono::Utc::now();
         let am = entity::ActiveModel {
             // 主键与时间戳必须应用层生成：SQLite 没有 gen_random_uuid() / NOW() 的列默认值，
@@ -212,9 +208,51 @@ impl SessionRepository {
             // DEFAULT 没跟着改，还是旧的 10/30，新会话会一上来就把前 10 轮排除。
             win_from: Set(0),
             win_summarize: Set(0),
+            sop_name: Set(sop_name.map(str::to_string)),
+            step_id: Set(step_id),
             ..Default::default()
         };
         Ok(to_dto(am.insert(db).await?))
+    }
+
+    /// 会话当前绑定的 SOP 名。
+    pub async fn sop_name(
+        db: &DatabaseConnection,
+        id: Uuid,
+    ) -> Result<Option<String>, sea_orm::DbErr> {
+        Ok(entity::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .and_then(|s| s.sop_name))
+    }
+
+    /// 会话当前所在节点。
+    pub async fn step_id(db: &DatabaseConnection, id: Uuid) -> Result<Option<Uuid>, sea_orm::DbErr> {
+        Ok(entity::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .and_then(|s| s.step_id))
+    }
+
+    /// 把会话推进到某个节点。
+    pub async fn set_step(
+        db: &DatabaseConnection,
+        id: Uuid,
+        step_id: Option<Uuid>,
+    ) -> Result<(), sea_orm::DbErr> {
+        entity::Entity::update_many()
+            .col_expr(
+                entity::Column::StepId,
+                sea_orm::sea_query::Expr::value(step_id),
+            )
+            .col_expr(
+                entity::Column::UpdatedAt,
+                sea_orm::sea_query::Expr::value(chrono::Utc::now()),
+            )
+            .filter(entity::Column::Id.eq(id))
+            .exec(db)
+            .await?;
+        Ok(())
     }
 
     pub async fn update_title(
@@ -226,7 +264,7 @@ impl SessionRepository {
             .col_expr(entity::Column::Title, sea_orm::sea_query::Expr::value(title).into())
             .col_expr(
                 entity::Column::UpdatedAt,
-                sea_orm::sea_query::Expr::current_timestamp().into(),
+                sea_orm::sea_query::Expr::value(chrono::Utc::now()),
             )
             .filter(entity::Column::Id.eq(id))
             .exec(db)
@@ -239,7 +277,7 @@ impl SessionRepository {
         entity::Entity::update_many()
             .col_expr(
                 entity::Column::UpdatedAt,
-                sea_orm::sea_query::Expr::current_timestamp().into(),
+                sea_orm::sea_query::Expr::value(chrono::Utc::now()),
             )
             .filter(entity::Column::Id.eq(id))
             .exec(db)
@@ -282,7 +320,7 @@ impl SessionRepository {
             )
             .col_expr(
                 entity::Column::UpdatedAt,
-                sea_orm::sea_query::Expr::current_timestamp().into(),
+                sea_orm::sea_query::Expr::value(chrono::Utc::now()),
             )
             .filter(entity::Column::Id.eq(id))
             .exec(db)
@@ -303,7 +341,7 @@ impl SessionRepository {
             )
             .col_expr(
                 entity::Column::UpdatedAt,
-                sea_orm::sea_query::Expr::current_timestamp().into(),
+                sea_orm::sea_query::Expr::value(chrono::Utc::now()),
             )
             .filter(entity::Column::Id.eq(id))
             .exec(db)
@@ -345,7 +383,7 @@ impl SessionRepository {
             .col_expr(entity::Column::TrustLevel, sea_orm::sea_query::Expr::value(level).into())
             .col_expr(
                 entity::Column::UpdatedAt,
-                sea_orm::sea_query::Expr::current_timestamp().into(),
+                sea_orm::sea_query::Expr::value(chrono::Utc::now()),
             )
             .filter(entity::Column::Id.eq(id))
             .exec(db)
@@ -377,7 +415,7 @@ impl SessionRepository {
             )
             .col_expr(
                 entity::Column::UpdatedAt,
-                sea_orm::sea_query::Expr::current_timestamp().into(),
+                sea_orm::sea_query::Expr::value(chrono::Utc::now()),
             )
             .filter(entity::Column::Id.eq(id))
             .exec(db)
@@ -400,7 +438,7 @@ impl SessionRepository {
             )
             .col_expr(
                 entity::Column::UpdatedAt,
-                sea_orm::sea_query::Expr::current_timestamp().into(),
+                sea_orm::sea_query::Expr::value(chrono::Utc::now()),
             )
             .filter(entity::Column::Id.eq(id))
             .exec(db)
@@ -469,44 +507,5 @@ impl MessageRepository {
         content: &[serde_json::Value],
     ) -> Result<(), sea_orm::DbErr> {
         message::update_content(db, id, content).await
-    }
-}
-
-pub struct SessionRoleRepository;
-
-impl SessionRoleRepository {
-    /// 记录会话中的角色切换事件。
-    pub async fn record_switch(
-        db: &DatabaseConnection,
-        session_id: Uuid,
-        role_id: Uuid,
-    ) -> Result<SessionRole, sea_orm::DbErr> {
-        let am = role_entity::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            session_id: Set(session_id),
-            role_id: Set(role_id),
-            switched_at: Set(chrono::Utc::now()),
-            ..Default::default()
-        };
-        let m = am.insert(db).await?;
-        Ok(SessionRole {
-            id: m.id,
-            session_id: m.session_id,
-            role_id: m.role_id,
-            switched_at: m.switched_at,
-        })
-    }
-
-    /// 查询会话当前使用的角色（最近一次切换记录的 role_id）。
-    pub async fn current_role(
-        db: &DatabaseConnection,
-        session_id: Uuid,
-    ) -> Result<Option<Uuid>, sea_orm::DbErr> {
-        Ok(role_entity::Entity::find()
-            .filter(role_entity::Column::SessionId.eq(session_id))
-            .order_by_desc(role_entity::Column::SwitchedAt)
-            .one(db)
-            .await?
-            .map(|m| m.role_id))
     }
 }

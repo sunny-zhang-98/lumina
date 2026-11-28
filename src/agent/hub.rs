@@ -217,7 +217,8 @@ use std::sync::atomic::Ordering;
 pub struct SessionLive {
     pub thinking: std::sync::atomic::AtomicBool,
     pub model_id: std::sync::RwLock<Option<String>>,
-    pub role_id: std::sync::RwLock<Option<Uuid>>,
+    /// 会话绑定的 SOP 名。角色这套已经被 SOP 取代。
+    pub sop_name: std::sync::RwLock<Option<String>>,
     /// 当前工作模式。`None` = 没配，路径 B（`tool.invoke`）一律不放行。
     pub mode_id: std::sync::RwLock<Option<Uuid>>,
 }

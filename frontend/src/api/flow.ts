@@ -1,8 +1,13 @@
-// 流程（flow）的 API 封装：整图 + 节点 + 连线 + 运行态。
+// SOP 流程图的 API 封装。
 //
-// **角色即流**：没有「流程列表」了。一张流挂在角色底下，路径是
-// `/api/roles/{roleId}/flow`。旧版那些 `/api/flows` 的列表 / 新建 / 删除
-// 全部消失 —— 新建流程 = 新建角色，删流程 = 删角色。
+// **SOP 即流**：没有「流程表」了，一张图就是一份 `sop.yaml`。
+// 编辑模型也跟着变了 —— 以前节点/连线各有一个接口、点一下发一次请求；
+// 现在只有一个 `PUT /api/sops/{name}`，要求提交**完整的** `SopSpec`。
+// 所以画布不能再「改一处发一次」，必须先攒草稿，最后一次性保存。
+//
+// 两个函数就够了：
+// - `getSop(name)` 拿原始 spec + 指纹
+// - `saveSop(name, spec, expectHash)` 原样送回
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -11,110 +16,174 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   })
   if (!res.ok) {
     const text = await res.text().catch(() => res.statusText)
-    throw new Error(text || `HTTP ${res.status}`)
+    // 409 = 磁盘被别人改过。调用方（useSopDraft）据此提示「先刷新再改」。
+    throw Object.assign(new Error(text || `HTTP ${res.status}`), { status: res.status })
   }
   return res.json() as Promise<T>
 }
 
+// ── 与后端 `SopSpec` 一对一的类型 ─────────────────────────────────────────
+//
+// 字段名、大小写、可选性必须与 `src/sop/spec.rs` 完全一致，否则
+// `PUT` 会被后端拒掉（`deny_unknown_fields` 没开，但缺必填字段会失败）。
+
 export type StepType = 'switch_mode' | 'send_command' | 'user_talk'
 
-export interface FlowStep {
+/** 一条下游出口。后端允许两种写法，前端统一写 `Detailed` 形式。 */
+export type NextEdge = { target: string; label?: string | null }
+
+export interface StepNode {
   id: string
-  role_id: string
   type: StepType
   title: string
-  /** 异构配置：switch_mode 是 { mode_id }，send_command 是一整套发送参数 */
+  /** 不透明配置。switch_mode 是 `{ mode_id }`，send_command 是一整套发送参数。 */
   config: Record<string, unknown>
-  created_at: string
+  next: NextEdge[]
 }
 
-export interface FlowConnect {
-  id: string
-  role_id: string
-  source_step_id: string
-  target_step_id: string
-  label: string | null
+export interface PromptSpec {
+  layout: string
 }
 
-/** 整张图：角色 + 节点 + 连线 + 起点。 */
-export interface FlowGraph {
-  role_id: string
-  /** 起点节点。`null` = 这张流没配起点（纯对话角色）。 */
-  start_step_id: string | null
-  steps: FlowStep[]
-  connects: FlowConnect[]
+export interface ToolPerm {
+  auto_run: boolean
 }
 
-// ── 整图 ──
-
-export function getFlow(roleId: string): Promise<FlowGraph> {
-  return req<FlowGraph>(`/api/roles/${roleId}/flow`)
+export interface ModeDef {
+  name: string
+  trust_level?: number
+  allow?: string[]
+  deny?: string[]
+  /** 工具名 → 是否免确认。 */
+  auto_run?: Record<string, boolean>
+  /** 工具名 → 策略名列表（引用顶层 `policies`）。 */
+  policies?: Record<string, string[]>
 }
 
-/** 目前只支持改 start 节点。`null` = 清空。 */
-export function setStartStep(
-  roleId: string,
-  startStepId: string | null,
+export interface PolicyDef {
+  /** `blacklist` / `whitelist` / `danger`。 */
+  kind: string
+  /** 绑定的工具名。 */
+  tool: string
+  name?: string
+  /** Lua 脚本，必须定义 `function check(params)`。 */
+  script: string
+}
+
+/**
+ * 一份完整的 `sop.yaml`。
+ *
+ * 这个结构会被原样 `PUT` 回去，所以**不要**在这里做任何字段增删 ——
+ * 后端序列化时用的就是同一份结构。
+ */
+export interface SopSpec {
+  apiVersion: number
+  name: string
+  title?: string | null
+  description?: string | null
+  version?: string | null
+  prompt: PromptSpec
+  tools: Record<string, ToolPerm>
+  /** 是否下发四个元工具。开了模型才能经 `tool.invoke` 间接调工具。 */
+  meta_tools?: boolean
+  default_model?: string | null
+  /** 模式 id（UUID）→ 模式定义。 */
+  modes: Record<string, ModeDef>
+  /** 策略名 → 策略定义。定义一次，全局复用。 */
+  policies: Record<string, PolicyDef>
+  /** 会话开局的默认工作模式，必须是 `modes` 的某个 key。 */
+  default_mode?: string | null
+  /** 脚本原文，本步不解析。 */
+  scripts: Record<string, unknown>
+  /** 起点节点 id。 */
+  entry: string
+  nodes: StepNode[]
+}
+
+/** `GET /api/sops/{name}` 的响应（只取本文件用得到的字段）。 */
+export interface SopDetail {
+  name: string
+  ok: boolean
+  path: string
+  title: string | null
+  description: string | null
+  version: string | null
+  prompt: string | null
+  entry: string | null
+  tools: unknown
+  modes: unknown
+  nodes: unknown[]
+  connects: unknown[]
+  /** 原始 spec，直接改这个。 */
+  spec: SopSpec | null
+  /** 回写时带上，防覆盖别人的改动。 */
+  fingerprint: string | null
+  errors: string[]
+}
+
+// ── 读写 ──
+
+/** 读一份 SOP。失败（含加载失败）都从 `ok` / `errors` 里看。 */
+export function getSop(name: string): Promise<SopDetail> {
+  return req<SopDetail>(`/api/sops/${encodeURIComponent(name)}`)
+}
+
+/**
+ * 保存一份 SOP。
+ *
+ * `expectHash` 传打开时拿到的 `fingerprint`：磁盘被别人改过会抛 409。
+ * 新建传 `null`。
+ */
+export function saveSop(
+  name: string,
+  spec: SopSpec,
+  expectHash: string | null,
 ): Promise<{ ok: boolean }> {
-  return req<{ ok: boolean }>(`/api/roles/${roleId}/flow`, {
+  return req<{ ok: boolean }>(`/api/sops/${encodeURIComponent(name)}`, {
     method: 'PUT',
-    body: JSON.stringify({ start_step_id: startStepId }),
+    body: JSON.stringify({ spec, expect_hash: expectHash }),
   })
 }
 
-// ── 节点 ──
+// ── 分段写 ──────────────────────────────────────────────────────────────
+//
+// 两个弹窗（角色设置 / 画布）都在改同一份 `sop.yaml`。如果各自都整份 `PUT`，
+// 就会互相覆盖对方没在看的字段。所以按「谁管哪段」拆成两个接口，
+// 后端保证每次只动指定的那几个字段，其余原样保留。
 
-export function createStep(
-  roleId: string,
-  body: { type: StepType; title?: string; config?: Record<string, unknown> },
-): Promise<FlowStep> {
-  return req<FlowStep>(`/api/roles/${roleId}/steps`, {
-    method: 'POST',
-    body: JSON.stringify(body),
+/**
+ * 只改「角色那一段」：标题 / 提示词 / 工具 / 元工具 / 默认模型 / 默认模式。
+ *
+ * **全部必填**：传什么就设什么。空字符串就是空值 —— 标题空 = 退回用 `name`
+ * 显示，模型空 = 用系统默认，默认模式空 = 不指定。没有「不传 = 不动」。
+ *
+ * `nodes` / `next` / `modes` / `policies` / `scripts` 永远不碰。
+ */
+export interface SopMetaPatch {
+  title: string
+  /** 系统提示词（对应 `prompt.layout`）。 */
+  prompt: string
+  /** 工具名 → 放行配置。整表替换。 */
+  tools: Record<string, ToolPerm>
+  meta_tools: boolean
+  /** 默认模型。空字符串 = 用系统默认。 */
+  default_model: string
+  /** 默认工作模式（UUID 字符串）。空字符串 = 不指定。 */
+  default_mode: string
+}
+
+export function patchSopMeta(
+  name: string,
+  patch: SopMetaPatch,
+  expectHash: string | null,
+): Promise<{ ok: boolean }> {
+  return req<{ ok: boolean }>(`/api/sops/${encodeURIComponent(name)}/meta`, {
+    method: 'PATCH',
+    body: JSON.stringify({ ...patch, expect_hash: expectHash }),
   })
 }
 
-export function updateStep(
-  stepId: string,
-  body: { type?: StepType; title?: string; config?: Record<string, unknown> },
-): Promise<FlowStep> {
-  return req<FlowStep>(`/api/flows/steps/${stepId}`, {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  })
-}
-
-export function deleteStep(stepId: string): Promise<{ deleted: boolean }> {
-  return req<{ deleted: boolean }>(`/api/flows/steps/${stepId}`, { method: 'DELETE' })
-}
-
-// ── 连线 ──
-
-export function createConnect(
-  roleId: string,
-  body: { source_step_id: string; target_step_id: string; label?: string },
-): Promise<FlowConnect> {
-  return req<FlowConnect>(`/api/roles/${roleId}/connects`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
-}
-
-export function updateConnect(
-  connectId: string,
-  body: { label?: string },
-): Promise<FlowConnect> {
-  return req<FlowConnect>(`/api/flows/connects/${connectId}`, {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  })
-}
-
-export function deleteConnect(connectId: string): Promise<{ deleted: boolean }> {
-  return req<{ deleted: boolean }>(`/api/flows/connects/${connectId}`, { method: 'DELETE' })
-}
-
-// ── 运行态 ──
+// ── 运行态（这两条没变，仍然按 session 查） ──
 
 export interface FlowChoice {
   target_step_id: string
@@ -124,23 +193,28 @@ export interface FlowChoice {
 }
 
 export interface FlowRuntimeState {
-  role_id?: string
-  /** 当前所在节点。没有 = 这张流不存在（角色没配 start 节点）。 */
-  current_step?: FlowStep | null
+  /** 当前所在节点。没有 = 会话没绑 SOP 或 SOP 没有起点。 */
+  current_step?: {
+    id: string
+    type: StepType
+    title: string
+    config: Record<string, unknown>
+  } | null
   choices?: FlowChoice[]
   history?: unknown[]
+  /** 诊断：当前节点的类型。 */
+  at_type?: StepType | null
+  at_id?: string | null
+  /** 当前节点声明了多少个出口（`next` 条目数 + `jump_to`）。 */
+  outgoing?: number
+  /** 当前节点是不是 user_talk —— 只有它才有出口卡片。 */
+  is_user_talk?: boolean
+  /** 上一次推进失败的原因。落库在当前位置那条 frame 里，刷新也还在。 */
+  error?: string | null
 }
 
 export function getFlowState(sessionId: string): Promise<FlowRuntimeState> {
   return req<FlowRuntimeState>(`/api/flows/state/${sessionId}`)
-}
-
-/** 启动某个角色的流。路径上的是角色 id —— 角色即流。 */
-export function startFlow(roleId: string, sessionId: string): Promise<{ started: boolean }> {
-  return req<{ started: boolean }>(`/api/roles/${roleId}/start`, {
-    method: 'POST',
-    body: JSON.stringify({ session_id: sessionId }),
-  })
 }
 
 export function nextStep(sessionId: string, targetStepId: string): Promise<{ ok: boolean }> {

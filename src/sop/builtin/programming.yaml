@@ -1,0 +1,306 @@
+apiVersion: 1
+name: programming
+title: 编程
+description: 编程专家的总入口。开局停一停，让用户先挑一种做法（摘要在最前，其余按需），挑完再往下走。
+version: "1.0.0"
+
+# 来源：数据库角色「编程」(3af7671c-f673-43f4-89d4-1991040cc2ae)
+# 流程来源：flow_steps / flow_connects 反推。原图是「开始」一个节点扇出到 11 个节点，
+#           没有后续连线 —— 即「进来先选一个入口」的工具面板，不是线性流程。
+prompt:
+  layout: |
+    你是一个编程专家
+
+# 角色本身 tools 为空、靠 meta_tools + 工作模式放行，这里保持一致：
+# 不开列白名单，四种元工具全下发，能不能真的动手由 modes 决定。
+meta_tools: true
+
+default_model: deepseek:deepseek-v4-flash
+default_mode: 5434ac9d-23f1-47f8-af15-95bf7e452f0a
+
+modes:
+  5434ac9d-23f1-47f8-af15-95bf7e452f0a:
+    name: 只读
+    trust_level: 3
+    allow: ["*"]
+    deny: []
+    auto_run:
+      fs.glob: true
+      fs.grep: true
+      fs.list_dir: true
+      fs.read_file: true
+      fs.read_many: true
+      fs.read_file_focus: true
+      fs.read_file_glance: true
+      fs.run_command: false
+
+  050af783-b5a6-417d-b066-320935a29350:
+    name: 审核式文件编辑
+    trust_level: 2
+    allow: ["*"]
+    deny: []
+    auto_run:
+      fs.glob: true
+      fs.grep: true
+      fs.list_dir: true
+      fs.read_file: true
+      fs.read_many: true
+      fs.read_file_focus: true
+      fs.read_file_glance: true
+      fs.move_lines: false
+      fs.split_file: false
+      fs.write_file: false
+      fs.create_file: false
+      fs.delete_file: false
+      fs.run_command: false
+      vscode.apply_edit: false
+
+  8adadeb5-0ae8-489d-bb0f-4d77d16b9b24:
+    name: Auto
+    trust_level: 1
+    allow: ["*"]
+    deny: []
+    auto_run:
+      fs.glob: true
+      fs.grep: true
+      fs.list_dir: true
+      fs.edit_file: true
+      fs.read_file: true
+      fs.read_many: true
+      fs.read_file_focus: true
+      fs.read_file_glance: true
+      fs.move_lines: true
+      fs.split_file: true
+      fs.write_file: true
+      fs.create_file: true
+      fs.delete_file: true
+
+  98f323a9-7f10-4664-a9cd-5a44d2fff3a6:
+    name: vs code
+    trust_level: 2
+    allow: ["*"]
+    deny: []
+    auto_run:
+      vscode.apply_edit: false
+      vscode.run_command: false
+
+  e5abe7ac-d7b9-48da-b59e-a0c40354a183:
+    name: 命令包装者
+    trust_level: 2
+    allow: ["*"]
+    deny: []
+    auto_run:
+      luamgr.add: false
+      luamgr.list: true
+      luamgr.delete: false
+      luamgr.update: false
+
+  75f1b077-c539-41a1-adc9-342d0c0610c0:
+    name: 网络
+    trust_level: 2
+    allow: ["*"]
+    deny: []
+    auto_run:
+      web.search: false
+      lua.web_snap: false
+      fs.run_command: false
+      web.tavily_map: false
+      web.tavily_crawl: false
+      web.tavily_search: false
+      web.tavily_extract: false
+
+entry: 7428d24e-407b-47b4-a525-1b1297095b70
+
+nodes:
+  - id: 7428d24e-407b-47b4-a525-1b1297095b70
+    type: user_talk
+    title: 开始
+    config: {}
+    next:
+      - target: b9f318da-0903-453f-95f4-f65402fe49bd
+        label: 摘要
+      - target: 57da8036-39a3-49ef-88ef-5a94e8324918
+        label: 口语化
+      - target: f3764c1e-d0ca-452a-b799-adb2b5f5b73f
+        label: 审核式编辑
+      - target: 4d219348-3f14-4609-9b53-ffc8f164de4a
+        label: Auto
+      - target: f5ad7fa4-eb5d-449b-847c-295603e13c25
+        label: 只读
+      - target: ce8bff7d-89c0-4676-aeb2-184f571a55b8
+        label: vs code
+      - target: 9dbf249b-125c-4009-a700-ae9c8c63d9ce
+        label: 命令包装
+      - target: b71f02f3-97df-489b-bc56-f5df716b139b
+        label: 说清楚怎么改
+      - target: 39c1b9ca-311e-4c4c-9b01-18ecfda2a529
+        label: 简单摘要
+      - target: d57b9042-a988-45bb-be59-be4874f46d2d
+        label: 网络查询
+      - target: 8e6d5160-f594-445f-9518-2a06b894c3f2
+        label: 三角度·无术语表达
+
+  - id: b9f318da-0903-453f-95f4-f65402fe49bd
+    type: send_command
+    title: 摘要
+    config:
+      max_loops: 1
+      content: |
+        请按照下面的标准做一次摘要
+
+        # 会话摘要
+
+        ## 0. 元信息
+        日期 / 分支 / 涉及模块 / 本次提交 hash / 上轮摘要链接
+
+        ## 1. 目标与承接
+        - 本轮目标（一句话）
+        - 上一轮遗留项：哪些关闭了、哪些结转
+        - 本轮新出现的诉求（用户中途改主意的地方）
+
+        ## 2. 决策记录
+        - 已定方案 + 理由
+        - 被否决的方案 + 否决原因（谁否决的：用户 / 技术限制）
+        - 悬而未决、等用户拍板的开放问题
+
+        ## 3. 代码改动
+        | 文件 | 性质(增/改/删) | 一句话说明 |
+        |---|---|---|
+        - 接口 / 类型 / 数据结构变化：旧 → 新
+        - 行为变化（用户可感知）：改前 → 改后
+
+        ## 4. 机制与不变量
+        - 算法 / 流程：改前 → 改后
+        - 关键参数与口径（阈值、上限、取哪份数据）
+        - 必须守住的不变量（比如「算分口径必须与 engine 一致」）
+
+        ## 5. 踩坑
+        现象 → 根因 → 修法 → 怎么避免再犯
+
+        ## 6. 验证情况
+        - 跑过的检查（类型检查 / 测试 / 构建）结果
+        - 手工验证了哪些路径
+        - 明确没验证的部分
+
+        ## 7. 已知限制与欠债
+        未实现、临时绕过、丑的地方、待清理的残留文件
+
+        ## 8. 下一步
+        - 待办（按优先级）
+        - 待定事项（需用户决定）
+        - 风险点
+
+        ## 9. 交接提示
+        - 新人接手要先读哪些文件
+        - 容易误解的点（文档与实际不符处）
+        - 相关文档索引
+    next: []
+
+  - id: 57da8036-39a3-49ef-88ef-5a94e8324918
+    type: send_command
+    title: 口语化
+    config:
+      max_loops: 1
+      content: |
+        口语化交流，每次说两句一个点，说清一个再说下一个，把刚刚的内容让用户一点点理解
+    next: []
+
+  - id: f3764c1e-d0ca-452a-b799-adb2b5f5b73f
+    type: switch_mode
+    title: 审核式编辑
+    config:
+      mode_id: 050af783-b5a6-417d-b066-320935a29350
+    next: []
+
+  - id: 4d219348-3f14-4609-9b53-ffc8f164de4a
+    type: switch_mode
+    title: Auto
+    config:
+      mode_id: 8adadeb5-0ae8-489d-bb0f-4d77d16b9b24
+    next: []
+
+  - id: f5ad7fa4-eb5d-449b-847c-295603e13c25
+    type: switch_mode
+    title: 只读
+    config:
+      mode_id: 5434ac9d-23f1-47f8-af15-95bf7e452f0a
+    next: []
+
+  - id: ce8bff7d-89c0-4676-aeb2-184f571a55b8
+    type: switch_mode
+    title: vs code
+    config:
+      mode_id: 98f323a9-7f10-4664-a9cd-5a44d2fff3a6
+    next: []
+
+  - id: 9dbf249b-125c-4009-a700-ae9c8c63d9ce
+    type: switch_mode
+    title: 命令包装
+    config:
+      mode_id: e5abe7ac-d7b9-48da-b59e-a0c40354a183
+    next: []
+
+  - id: b71f02f3-97df-489b-bc56-f5df716b139b
+    type: send_command
+    title: 说清楚怎么改
+    config:
+      content: |
+        简单说说你打算怎么改
+    next: []
+
+  - id: 39c1b9ca-311e-4c4c-9b01-18ecfda2a529
+    type: send_command
+    title: 简单摘要
+    config:
+      content: |
+        按下面的规范进行一次摘要
+        上下文摘要规范
+
+        一句话：每轮对话结束后，用 1–3 句话复述「做了什么、得出什么、下一步」，让接续的人读摘要就能接上，不用翻原文。
+
+        四条规矩
+
+        只写结论，不写过程——不复述工具输出、不贴代码。
+        保留关键实体——文件路径、函数名、数值、决定，用原词别改写。
+        未完成事项写清楚——「还差 X」「待确认 Y」，避免下一轮重做。
+        控制在 3 句内，超过就说明该拆成结论入库了。
+        模板
+
+        已完成：<做了什么>
+        结论：<得出的判断/结果>
+        待办：<下一步 / 卡点>（没有则省略）
+        示例
+
+        已完成：README 拆成中英双版，中文改名 README.zh.md。
+        结论：定位改为「透明、可控、极简」，两版内容对齐。
+        待办：确认 .md 伴生文件是否清除，再 amend 首个提交。
+    next: []
+
+  - id: d57b9042-a988-45bb-be59-be4874f46d2d
+    type: switch_mode
+    title: 网络查询
+    config:
+      mode_id: 75f1b077-c539-41a1-adc9-342d0c0610c0
+    next: []
+
+  - id: 8e6d5160-f594-445f-9518-2a06b894c3f2
+    type: send_command
+    title: 三角度，无术语表达
+    config:
+      content: |
+        按这三个角度说，用日常说话的语气，不要出现英文单词和技术术语堆砌（必须提的代码名可以带，但要跟一句人话解释）：
+
+        ## 现状
+        现在是怎么做的，用的是哪份数据、哪段逻辑。
+
+        ## 问题
+        为什么现在这样不行，会带来什么具体后果。
+
+        ## 改动
+        要动哪里、动成什么样，改完之后行为有什么变化，影响几个地方。
+
+        要求：
+        - 每段三五句话讲清，别列举，别写表格
+        - 不写代码，不提函数签名
+        - 最后一句必须问我"要不要现在动手"
+    next: []

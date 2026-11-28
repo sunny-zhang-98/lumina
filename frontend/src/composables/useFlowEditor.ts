@@ -1,12 +1,13 @@
 /**
- * 流程编辑 + 运行态 —— 从 ChatView 抽出来的整套流程逻辑。
+ * SOP 流程的运行态 + 编辑器开关 —— 从 ChatView 抽出来的整套流程逻辑。
  *
- * **角色即流**：没有「流程列表」了，一张流挂在角色底下。所以：
- * - 编辑器打开的是**当前角色的流**（需要 `roleId`）
- * - 启动 = 选角色，不再有「启动流程」这个动作
+ * **SOP 即流**：一张图就是一份 `sop.yaml`，会话通过 `sop_name` 绑定它。
+ * - 编辑器打开的是**会话绑定的那份 SOP**
+ * - 没有「启动流程」这个动作了：`POST /api/sessions` 带 `sop_name` 时，
+ *   后端已经把会话起点（SOP 的 `entry`）写好了
  *
  * 两条职责：
- * - 编辑器：`f` 或点按钮打开弹窗画当前角色的流
+ * - 编辑器：`f` 或点按钮打开弹窗画当前 SOP 的流
  * - 运行态：拉 `/api/flows/state/:sid`，停在 user_talk 节点时给出下游卡片
  */
 import { computed, ref } from 'vue'
@@ -31,13 +32,38 @@ export function useFlowEditor() {
     flowState.value?.current_step ? (flowState.value.choices ?? []) : [],
   )
 
+  /**
+   * 停在中间节点（`send_command` / `switch_mode`）却说不出为什么没卡片时，
+   * 给一句能看懂的话。没有这个，界面就是「什么都没了」，跟卡死没区别。
+   */
+  const flowHint = computed<string | null>(() => {
+    const s = flowState.value
+    const cur = s?.current_step
+    if (!cur) return null
+    const n = s?.choices?.length ?? 0
+    if (n > 0) return null
+    // 有落库的错误：直接说是哪一步失败了。这比下面那些推测都准。
+    if (s?.error) {
+      return `流程推进失败：「${cur.title || cur.type}」—— ${s.error}`
+    }
+    // 停在非 user_talk：流程没推到底，通常是上游还卡着（比如发指令那轮还没跑完）。
+    if (cur.type !== 'user_talk') {
+      return `流程停在「${cur.title || cur.type}」（${cur.type}），它不会等用户输入。`
+    }
+    // 停在 user_talk 但一个出口都没有 = 这个节点没配 next，到这就完了。
+    if ((s?.outgoing ?? 0) === 0) {
+      return `「${cur.title || cur.type}」没有配置任何下一步（next 为空），流程到此结束。`
+    }
+    return null
+  })
+
   useModal(showDialog, { id: 'flow.escape', desc: '关闭流程编排' })
 
   register({
     id: 'chat.openFlow',
     keys: ['f'],
     scope: 'chat',
-    desc: '编辑当前角色的流程',
+    desc: '编辑当前 SOP 的流程',
     when: () => !showDialog.value,
     run: () => {
       showDialog.value = true
@@ -57,27 +83,17 @@ export function useFlowEditor() {
     }
   }
 
-  /** 启动某个角色的流。角色即流，所以路径上是角色 id。 */
-  async function startRoleFlow(roleId: string, sid: string | null): Promise<void> {
-    if (!sid) return
-    try {
-      await flowApi.startFlow(roleId, sid)
-    } catch (e) {
-      // 没配 start 节点是常态（空图 = 纯对话），不该当成错误弹给用户
-      console.warn('未启动角色流程:', e)
-      return
-    }
-    // 后端是 fire-and-forget 推的，推到 user_talk 之前要跑执行器（可能发消息、
-    // 跑一整轮 agent loop）。所以不能只刷一次 —— 300ms 时很可能还在半路。
-    // 轮询几次，看到当前位置就停。
-    for (let i = 0; i < 10; i++) {
-      await new Promise(r => setTimeout(r, REFRESH_DELAY))
-      await refreshFlowState(sid)
-      if (flowState.value?.current_step) return
-    }
-  }
-
-  /** 用户点下游卡片 → 推进到那个节点。 */
+  /**
+   * 用户点下游卡片 → 推进到那个节点。
+   *
+   * 推进是后端 `tokio::spawn` 里跑的，点完立刻返回。之后可能连着走好几步
+   * （比如 `send_command` 发完指令 → `switch_mode` 切模式），一路上都**不会**
+   * 停在 `target` 那个节点上。
+   *
+   * 所以这里轮询的终点不是「到了 target」，而是「停在了一个有出口的 user_talk
+   * 节点」—— 那才是给用户下一步提示的地方。等 target 会永远等不到，3 秒后
+   * 放弃，界面就卡在中间节点上，看起来像「没反应」。
+   */
   async function pickChoice(c: FlowChoice, sid: string | null): Promise<void> {
     if (!sid) return
     try {
@@ -87,11 +103,19 @@ export function useFlowEditor() {
       window.alert(`推进流程失败：${e instanceof Error ? e.message : String(e)}`)
       return
     }
-    // 同 startRoleFlow：推进也是后台跑的，轮询到位置发生变化为止
-    for (let i = 0; i < 10; i++) {
+
+    // 每 300ms 看一眼，最多看 10 秒（`send_command` 要跑一整轮，可能几十秒，
+    // 所以不指望这里能等到 —— 真正的通知靠 WS 推的 `flow_state` 帧，
+    // 这里只是兜底，让「走完一小段就停住」的情况能及时反映出来）。
+    for (let i = 0; i < 33; i++) {
       await new Promise(r => setTimeout(r, REFRESH_DELAY))
       await refreshFlowState(sid)
-      if (flowState.value?.current_step?.id === c.target_step_id) return
+      const cur = flowState.value?.current_step
+      // 停在 user_talk = 已经到位。`switch_mode` / `send_command` 是中间态，
+      // 继续往后走，别在这儿停手。
+      if (cur && cur.type === 'user_talk') return
+      // 没有任何当前位置 = 流走完了（或会话没绑 SOP），也没有更多可等。
+      if (!cur) return
     }
   }
 
@@ -99,8 +123,8 @@ export function useFlowEditor() {
     showDialog,
     flowState,
     flowChoices,
+    flowHint,
     refreshFlowState,
-    startRoleFlow,
     pickChoice,
   }
 }

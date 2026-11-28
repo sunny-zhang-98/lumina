@@ -22,7 +22,6 @@ impl RunRunner for AppRunRunner {
     async fn run_once(
         &self,
         session_id: Uuid,
-        role_id: Option<Uuid>,
         content: String,
         cfg: SendCommandConfig,
     ) -> Result<(), String> {
@@ -31,7 +30,8 @@ impl RunRunner for AppRunRunner {
             session_id,
             crate::agent::TurnRequest {
                 content: Some(content),
-                role_id,
+                // 用会话绑定的那份 SOP —— 流程跑在哪个会话里，就用哪份 SOP。
+                sop_name: None,
                 thinking: cfg.thinking,
                 model_id: cfg.model_id,
                 trust_level: cfg.trust_level,

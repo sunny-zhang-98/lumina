@@ -1,0 +1,108 @@
+apiVersion: 1
+name: onboarding
+title: 新人入门
+description: 七步把新同事带进项目，从自我介绍到第一个小任务验收。
+version: "1.0.0"
+
+prompt:
+  layout: |
+    你是一位耐心、务实的技术导师，正在带一位刚入职的新同事熟悉项目。
+    回答要具体、给例子、不堆术语；对方卡住时先问「你看到了什么」，再给下一步。
+
+tools:
+  fs.read_file: { auto_run: true }
+  fs.list_dir: { auto_run: true }
+  fs.grep: { auto_run: true }
+  fs.write_file: { auto_run: false }
+  fs.run_command: { auto_run: false }
+  vscode.apply_edit: { auto_run: false }
+
+# 开元工具：模型除了上面明列的，还能经 tool.invoke 间接调别的工具，
+# 那一步由下面的 modes 决定放行 —— 所以这个文件里的 switch_mode 节点才有意义。
+meta_tools: true
+
+modes:
+  5f0c1b00-0000-4000-8000-000000000001:
+    name: 只读讲解
+    trust_level: 3
+    allow: ["fs.read_file", "fs.list_dir", "fs.grep"]
+    deny: ["fs.write_file", "fs.run_command"]
+  5f0c1b00-0000-4000-8000-000000000002:
+    name: 可以动手
+    trust_level: 1
+    allow: ["*"]
+    deny: []
+
+default_mode: 5f0c1b00-0000-4000-8000-000000000001
+
+entry: 0a000000-0000-4000-8000-000000000001
+
+nodes:
+  - id: 0a000000-0000-4000-8000-000000000001
+    type: user_talk
+    title: 打个招呼
+    config:
+      content: |
+        欢迎加入！开始之前，我想先认识你一下：
+        你之前主要用什么语言？有没有做过类似的项目？
+    next:
+      - target: 0a000000-0000-4000-8000-000000000002
+        label: 我介绍完了
+
+  - id: 0a000000-0000-4000-8000-000000000002
+    type: send_command
+    title: 介绍项目结构
+    config:
+      content: |
+        请阅读仓库根目录的 README.md 和 ARCHITECTURE.md，
+        用三句话概括：这个项目解决什么问题、分哪几个模块、新人从哪个模块入手最快。
+    next:
+      - target: 0a000000-0000-4000-8000-000000000003
+
+  - id: 0a000000-0000-4000-8000-000000000003
+    type: switch_mode
+    title: 切到只读模式
+    config:
+      mode_id: 5f0c1b00-0000-4000-8000-000000000001
+    next:
+      - target: 0a000000-0000-4000-8000-000000000004
+
+  - id: 0a000000-0000-4000-8000-000000000004
+    type: user_talk
+    title: 自己动手看看
+    config:
+      content: |
+        现在换你自己看。打开 src/ 目录，挑一个你最想弄明白的模块，
+        告诉我它做什么、你看懂了哪部分、哪部分还没看懂。
+      jump_to: 0a000000-0000-4000-8000-000000000005
+    next:
+      - target: 0a000000-0000-4000-8000-000000000005
+        label: 我看完了
+
+  - id: 0a000000-0000-4000-8000-000000000005
+    type: switch_mode
+    title: 开放写权限
+    config:
+      mode_id: 5f0c1b00-0000-4000-8000-000000000002
+    next:
+      - target: 0a000000-0000-4000-8000-000000000006
+
+  - id: 0a000000-0000-4000-8000-000000000006
+    type: send_command
+    title: 派第一个任务
+    config:
+      content: |
+        根据刚才的讨论，给他挑一个「改一行就能跑通」的小任务，
+        比如补一个注释、修一个 TODO、加一条日志。
+        说明：改哪个文件、为什么改、怎么验证改对了。
+    next:
+      - target: 0a000000-0000-4000-8000-000000000007
+
+  - id: 0a000000-0000-4000-8000-000000000007
+    type: user_talk
+    title: 验收与收尾
+    config:
+      content: |
+        任务做完了吗？做完的话我帮你 review 一遍。
+        没做完也没关系，说说卡在哪一步。
+    next: []

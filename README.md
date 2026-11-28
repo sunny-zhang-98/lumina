@@ -23,14 +23,14 @@
 
 | Layer | Technology |
 |---|---|
-| Backend | Rust · Axum 0.8 · SeaORM (PostgreSQL) |
+| Backend | Rust · Axum 0.8 · SeaORM (SQLite) |
 | Frontend | Vue 3 · TypeScript · Vite |
 | LLM | Any Anthropic-compatible Messages API (DeepSeek by default) |
 
 ## Quick Start
 
 ```bash
-cp .env.example .env      # fill in LLM_API_KEY and DATABASE_URL
+cp .env.example .env      # fill in LLM_API_KEY
 cargo run                 # backend: auto migration + seed
 cd frontend && pnpm install && pnpm dev   # frontend
 ```

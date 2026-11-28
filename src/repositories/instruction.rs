@@ -107,10 +107,13 @@ pub async fn create(
     content: &str,
     note: &str,
 ) -> Result<Model, DbErr> {
+    let now = chrono::Utc::now();
     ActiveModel {
         content: Set(content.to_string()),
         note: Set(note.to_string()),
         use_count: Set(0),
+        created_at: Set(now.into()),
+        updated_at: Set(now.into()),
         ..Default::default()
     }
     .insert(db)
@@ -133,37 +136,25 @@ pub struct Suggestion {
 pub async fn mine(db: &DatabaseConnection, q: &str, limit: usize) -> Result<Vec<Suggestion>, DbErr> {
     use crate::repositories::message::entity as message;
     use sea_orm::sea_query::{Alias, CommonTableExpression, Expr, ExprTrait, Func, Order, Query, SimpleExpr, WithClause};
-    use sea_orm::{DbBackend, FromQueryResult, FromQueryResult as _, Statement};
+    use sea_orm::{FromQueryResult, Statement};
 
     let kw = q.trim();
     if kw.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
 
-    // JSONB 首块的 text 字段。两库语法一样（`->` / `->>`），但**下标写法不同**：
-    //   PG     ：`content -> 0 ->> 'text'`          （整数下标）
-    //   SQLite ：`content -> '$[0]' ->> 'text'`     （JSON path）
-    // 所以按后端选下标，SQL 本身共用同一套 builder。
+    // JSONB 首块的 text 字段。本项目只跑 SQLite，下标用 JSON path：
+    //   `content -> '$[0]' ->> 'text'`
     let backend = db.get_database_backend();
 
-    // 取「第一个内容块的 text」。trait（PgExpr / SqliteExpr）要在分支内导入，
-    // 两边方法同名、生成的运算符也一样，差异只在下标。
-    fn first_text_pg() -> SimpleExpr {
-        use sea_orm::sea_query::extension::postgres::PgExpr;
-        Expr::col((message::Entity, message::Column::Content))
-            .get_json_field(0)
-            .cast_json_field("text")
-    }
+    /// 取「第一个内容块的 text」。
     fn first_text_sqlite() -> SimpleExpr {
         use sea_orm::sea_query::extension::sqlite::SqliteExpr;
         Expr::col((message::Entity, message::Column::Content))
             .get_json_field("$[0]")
             .cast_json_field("text")
     }
-    let first_text = || match backend {
-        DbBackend::Postgres => first_text_pg(),
-        _ => first_text_sqlite(),
-    };
+    let first_text = first_text_sqlite;
 
     // 内层：从消息里取出正文，过滤 user + 关键字 + 排除已存指令。
     let inner = Query::select()
@@ -198,7 +189,6 @@ pub async fn mine(db: &DatabaseConnection, q: &str, limit: usize) -> Result<Vec<
         .to_owned();
 
     // 挂 WITH：`with()` 消费 query，所以放在最后（limit 已在外层设好）。
-    // 方言由后端决定（PG / SQLite），不再写死 PostgresQueryBuilder。
     let with_clause = outer.with(WithClause::new().cte(cte).to_owned()).to_owned();
     let statement = backend.build(&with_clause);
 

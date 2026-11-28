@@ -83,14 +83,16 @@ impl Tool for ToolList {
 
         let wl = runner.whitelist();
         let esc = |s: &str| s.replace(',', "，").replace('\n', " ");
-        let mut out = String::from("是否授权,name,chinese_name,description\n");
+        let mut out = String::from("name,chinese_name,description\n");
         for (name, cn, desc) in rows {
             // 说明取第一行：工具描述常常是几段，列表里铺开就没法看了
             let one_line = desc.lines().next().unwrap_or("").trim();
             let in_wl = wl.contains_key(&name);
+            if ! in_wl {
+                continue
+            }
             out.push_str(&format!(
-                "{},{},{},{}\n",
-                if in_wl { "✅" } else { "❌" },
+                "{},{},{}\n",
                 esc(&name),
                 esc(&cn),
                 esc(one_line),

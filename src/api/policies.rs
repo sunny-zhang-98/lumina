@@ -103,7 +103,6 @@ pub(crate) async fn create_policy(
             .await
             .map_err(err)?;
     }
-    crate::clear_role_cache(&state).await;
     Ok(Json(serde_json::json!(p)))
 }
 
@@ -127,7 +126,6 @@ pub(crate) async fn update_policy(
                 .map_err(err)?;
         }
     }
-    crate::clear_role_cache(&state).await;
     Ok(Json(serde_json::json!(p)))
 }
 
@@ -136,7 +134,6 @@ pub(crate) async fn delete_policy(
     State(state): State<Arc<AppState>>, Path(id): Path<Uuid>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     policy::delete(&sea(&state), id).await.map_err(err)?;
-    crate::clear_role_cache(&state).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

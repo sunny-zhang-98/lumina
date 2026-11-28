@@ -2,7 +2,7 @@
 members = ["crates/plugin-protocol", "clients/host-tools"]
 
 [package]
-name = "agent"
+name = "lumina"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"

@@ -17,7 +17,8 @@ use uuid::Uuid;
 pub struct TurnRequest {
     /// 要落库的用户消息正文。`None` = 消息已由别处（post_message）落过，不重复落。
     pub content: Option<String>,
-    pub role_id: Option<Uuid>,
+    /// 本轮用的 SOP 名。`None` = 用会话绑定的那份。
+    pub sop_name: Option<String>,
     /// 思考开关。`None` = 用会话/默认；`Some` = 强制覆盖。
     pub thinking: Option<bool>,
     pub model_id: Option<String>,
@@ -83,12 +84,14 @@ pub async fn start_turn(
     if let Some(text) = req.content.clone() {
         use crate::repositories::session::MessageRepository;
         let blocks = vec![serde_json::json!({ "type": "text", "text": text })];
+        // `messages.role_id` 现在存的是工作模式 id（`work_modes.id`）。
+        let mode_now = *state.runs.live(&session_id).mode_id.read().unwrap();
         let msg = MessageRepository::create(
             &state.sea_db,
             session_id,
             "user",
             &blocks,
-            req.role_id,
+            mode_now,
             None,
         )
         .await
@@ -122,10 +125,20 @@ pub async fn start_turn(
     };
     let tx = guard.tx();
 
-    // 3. 解析角色 / trust / thinking / model（与 chat_stream 同源）。
-    let role_id_str = req.role_id.map(|u| u.to_string());
-    let role_config =
-        crate::resolve_role_config(&state.sea_db, role_id_str.as_deref()).await?;
+    // 3. 解析 SOP 配置 / trust / thinking / model。
+    //
+    // SOP 名从请求里来（流程发指令时透传），没有就用会话绑定的那份。
+    // 两者都没有 = 纯对话会话，`role_config` 为 `None`，走无 SOP 的路径。
+    let sop_name = match req.sop_name.clone() {
+        Some(n) => Some(n),
+        None => SessionRepository::sop_name(&state.sea_db, session_id)
+            .await
+            .ok()
+            .flatten(),
+    };
+    let role_config = sop_name
+        .as_deref()
+        .and_then(|n| crate::sop_config(state, n));
 
     let level = match req.trust_level {
         Some(l) => Some(l),
@@ -173,15 +186,18 @@ pub async fn start_turn(
     let done = Arc::new(Notify::new());
     let done2 = Arc::clone(&done);
     let state2 = Arc::clone(state);
+    // 先把模式读出来：`RwLock` 的 guard 不能跨 await，拿进 spawn 里会不是 Send。
+    let mode_for_run = *state.runs.live(&session_id).mode_id.read().unwrap();
     tokio::spawn(async move {
         let _guard = guard;
         if let Err(e) = crate::agent::run_agent_loop(
             &llm,
             &state2.registry,
             &state2.plugins,
+            &state2.sops,
             &state2.sea_db,
             session_id,
-            req.role_id,
+            mode_for_run,
             role_config,
             tx,
             state2.pending_notifies.clone(),

@@ -40,6 +40,8 @@ pub async fn create<C: ConnectionTrait>(
         urgency: Set(urgency),
         importance: Set(importance),
         difficulty: Set(difficulty),
+        created_at: Set(chrono::Utc::now()),
+        updated_at: Set(chrono::Utc::now()),
         ..Default::default()
     }
     .insert(db)

@@ -2,41 +2,47 @@
 /**
  * 创建会话大面板 —— 进对话页的第一屏。
  *
- * 为什么要它：角色即流之后，「选角色」和「建会话」是同一件事的两面。以前可以
- * 先挂着一个空会话慢慢挑角色，现在角色定死了（进了会话就不能换），所以必须先
- * 选定、再建。做成一个满屏面板，就是为了把这个顺序摆明白。
+ * 为什么要它：SOP 即流之后，「选 SOP」和「建会话」是同一件事的两面。
+ * 会话一旦建起来，绑定的 SOP 就定了，中途只能切工作模式。所以必须先选定、
+ * 再建。做成一个满屏面板，就是为了把这个顺序摆明白。
  *
- * 会话标题可以自填 —— 不填就等第一条消息自动截。
+ * SOP 是纯文件，没有 id —— 提交给后端的是 `sop_name`（也就是 `sop.name`）。
+ * 会话标题可以自填，不填就等第一条消息自动截。
  */
 import { computed, ref } from 'vue'
-import type { Role } from '@/api/chat'
+import type { SopItem } from '@/api/chat'
 
 const props = defineProps<{
-  roles: Role[]
+  /** 只该传能加载的 SOP（`ok === true`），失败的滤掉。 */
+  sops: SopItem[]
   /** 建会话中，按钮置灰防止连点 */
   creating?: boolean
 }>()
 
 const emit = defineEmits<{
-  create: [roleId: string, title: string]
-  newRole: []
+  create: [sopName: string, title: string]
 }>()
 
-const pickedRoleId = ref<string | null>(null)
+const pickedName = ref<string | null>(null)
 const title = ref('')
 
-const pickedRole = computed(() => props.roles.find(r => r.id === pickedRoleId.value) ?? null)
+const picked = computed(() => props.sops.find(s => s.name === pickedName.value) ?? null)
 
-/** 没选角色就不能建 —— 角色即流，没有角色的会话不知道按哪张图跑。 */
-const canCreate = computed(() => !!pickedRoleId.value && !props.creating)
+/** 没选就不能建 —— 没有 SOP 的会话不知道按哪张图跑。 */
+const canCreate = computed(() => !!pickedName.value && !props.creating)
 
-function pick(role: Role): void {
-  pickedRoleId.value = role.id
+/** 卡片主标题：有 title 用 title，否则退回 name。 */
+function label(s: SopItem): string {
+  return s.title || s.name
+}
+
+function pick(s: SopItem): void {
+  pickedName.value = s.name
 }
 
 function submit(): void {
-  if (!canCreate.value || !pickedRoleId.value) return
-  emit('create', pickedRoleId.value, title.value.trim())
+  if (!canCreate.value || !pickedName.value) return
+  emit('create', pickedName.value, title.value.trim())
 }
 </script>
 
@@ -44,30 +50,33 @@ function submit(): void {
   <div class="create-panel">
     <header class="cp-head">
       <h1>开始一个新对话</h1>
-      <p class="cp-sub">选一个角色 —— 每个角色是一张会自己往下走的流。会话开始后角色就定了，中途只能切工作模式。</p>
+      <p class="cp-sub">
+        选一个 SOP —— 每个 SOP 是一张会自己往下走的流。会话开始后 SOP 就定了，中途只能切工作模式。
+      </p>
     </header>
 
-    <section class="cp-roles">
+    <section class="cp-sops">
       <button
-        v-for="r in roles"
-        :key="r.id"
+        v-for="s in sops"
+        :key="s.name"
         type="button"
-        :class="['cp-role', { active: pickedRoleId === r.id }]"
-        @click="pick(r)"
+        :class="['cp-sop', { active: pickedName === s.name }]"
+        @click="pick(s)"
       >
-        <span class="cp-role-name">{{ r.name }}</span>
-        <span class="cp-role-meta">{{ r.tools.length }} 个工具</span>
-        <span v-if="r.system_prompt" class="cp-role-prompt">{{ r.system_prompt.slice(0, 90) }}</span>
+        <span class="cp-sop-name">{{ label(s) }}</span>
+        <span class="cp-sop-meta">
+          {{ s.node_count ?? 0 }} 个节点<template v-if="s.entry_title"> · 从「{{ s.entry_title }}」开始</template>
+        </span>
+        <span v-if="s.description" class="cp-sop-desc">{{ s.description.slice(0, 90) }}</span>
+        <span class="cp-sop-path">{{ s.name }}</span>
       </button>
-      <div v-if="roles.length === 0" class="cp-empty">
-        还没有角色。点右上角「＋ 新建角色」创建一个。
+      <div v-if="sops.length === 0" class="cp-empty">
+        还没有可用的 SOP。把一份 <code>sop.yaml</code> 放进
+        <code>~/.lumina/sops/&lt;名字&gt;/</code> 再刷新，目录名必须等于 <code>name</code>。
       </div>
     </section>
 
     <section class="cp-form">
-      <button type="button" class="btn cp-new-role" @click="emit('newRole')">
-        ＋ 新建角色
-      </button>
       <label class="cp-label" for="cp-title">会话标题（可留空）</label>
       <input
         id="cp-title"
@@ -81,7 +90,7 @@ function submit(): void {
 
     <footer class="cp-foot">
       <span class="cp-picked">
-        {{ pickedRole ? `已选：${pickedRole.name}` : '请先选一个角色' }}
+        {{ picked ? `已选：${label(picked)}` : '请先选一个 SOP' }}
       </span>
       <button class="btn btn-primary" :disabled="!canCreate" @click="submit">
         {{ creating ? '创建中…' : '创建会话' }}
@@ -113,13 +122,13 @@ function submit(): void {
   max-width: 64ch;
 }
 
-.cp-roles {
+.cp-sops {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 12px;
 }
 
-.cp-role {
+.cp-sop {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -132,23 +141,23 @@ function submit(): void {
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
 }
-.cp-role:hover {
+.cp-sop:hover {
   border-color: var(--ds-primary-border-soft);
 }
-.cp-role.active {
+.cp-sop.active {
   border-color: var(--ds-primary);
   background: var(--ds-primary-bg);
 }
 
-.cp-role-name {
+.cp-sop-name {
   font-weight: 600;
   font-size: 0.95rem;
 }
-.cp-role-meta {
+.cp-sop-meta {
   font-size: 0.75rem;
   color: var(--ds-text-dim);
 }
-.cp-role-prompt {
+.cp-sop-desc {
   font-size: 0.76rem;
   color: var(--ds-text-soft);
   line-height: 1.45;
@@ -157,6 +166,11 @@ function submit(): void {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   -webkit-box-orient: vertical;
+}
+.cp-sop-path {
+  font-size: 0.7rem;
+  color: var(--ds-text-dim);
+  font-family: var(--ds-font-mono, monospace);
 }
 
 .cp-empty {
@@ -170,9 +184,6 @@ function submit(): void {
   flex-direction: column;
   gap: 6px;
   max-width: 520px;
-}
-.cp-new-role {
-  align-self: flex-start;
 }
 .cp-label {
   font-size: 0.8rem;
