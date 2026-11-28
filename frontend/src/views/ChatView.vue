@@ -53,6 +53,7 @@ import {useCommands} from '@/composables/useCommands'
 import RoleSettingsDialog from '@/components/RoleSettingsDialog.vue'
 import SessionPanel from '@/components/SessionPanel.vue'
 import { getSop } from '@/api/flow'
+import type { SopSpec, ModeDef } from '@/api/flow'
 import CreateSessionPanel from '@/components/CreateSessionPanel.vue'
 import PluginModal from '@/components/PluginModal.vue'
 import MessageNav from '@/components/MessageNav.vue'
@@ -472,18 +473,32 @@ function scrollToBottom(): void {
 // ── Data loading ────────────────────────────────────────────────────────────
 
 async function loadRolesAndTools(): Promise<void> {
-  try {
-    ;[roles.value, allTools.value, providers.value] = await Promise.all([fetchRoles(), fetchTools(), fetchProviders()])
-    // 设置默认模型
-    const firstModel = providers.value[0]?.models[0]
-    if (firstModel) selectedModelId.value = firstModel.id
-  } catch (e) {
-    console.error('Failed to load:', e)
-  }
+  // 三份数据各拉各的，**不要**放进同一个 `Promise.all`：
+  // 任何一个失败都会让 `allTools` / `providers` 一起空掉，而它们空掉的后果
+  // 不是「少个下拉」，是「所有工具都被判成离线」「模型选不了」——错得离谱
+  // 又离原因很远。
+  //
+  // `/api/roles` 已经没有这个路由了，请求会落到 SPA fallback 拿到一份 HTML
+  // （状态码还是 200，所以 `resp.ok` 拦不住，得等 `.json()` 才炸）。留着它
+  // 只会稳定地把另外两个拖下水，所以直接不拉。
+  const [tools, provs] = await Promise.all([
+    fetchTools().catch(e => {
+      console.error('Failed to load tools:', e)
+      return allTools.value
+    }),
+    fetchProviders().catch(e => {
+      console.error('Failed to load providers:', e)
+      return providers.value
+    }),
+  ])
+  allTools.value = tools
+  providers.value = provs
+  // 设置默认模型
+  const firstModel = provs[0]?.models[0]
+  if (firstModel && !selectedModelId.value) selectedModelId.value = firstModel.id
+
   await loadTrustLevels()
   // SOP 单独拉：它挂了只影响「能不能建会话」，不该把角色和工具一起拖下水。
-  // 反过来也一样 —— 旧的 `/api/roles` 已经没了，两者不能再放在同一个 Promise.all 里，
-  // 否则一个 404 会让另一个也拿不到结果。
   await refreshSops()
   // 插件列表单独拉：它挂了不该把角色和工具一起拖下水（角色面板要用它列可选状态）
   await refreshPlugins()
@@ -597,7 +612,9 @@ async function restoreFromUrl(): Promise<void> {
 
 onMounted(async () => {
   await loadRolesAndTools()
-  void loadWorkModes()
+  // `loadWorkModes` 不在这里调 —— 此刻 `sessionSopName` 还是 null（要等
+  // `restoreFromUrl` 把会话读出来才知道绑了哪份 SOP），调了必然空转。
+  // 它由下面那个 watch 驱动。
   await restoreFromUrl()
   // 切回带草稿的会话时 inputText 可能已有值，watch 不会触发，这里补一次量高
   void nextTick(autoGrow)
@@ -617,6 +634,17 @@ const modeId = ref<string | null>(null)
 const workModes = ref<{ id: string; name: string; tool_auto_run?: Record<string, boolean> }[]>([])
 
 /**
+ * 当前 SOP 的完整原件。
+ *
+ * 模式编辑器要的是一整个 `ModeDef`（含 `allow` / `deny` / `trust_level` /
+ * `policies`），`workModes` 里只留了下拉用的那几项，不够。所以整份留着。
+ *
+ * 只读：这里是**会话那一侧**的视图，改模式走 `PATCH .../modes/{id}`，
+ * 由后端决定写哪儿；前端不留草稿，也就不存在「谁来保存」的问题。
+ */
+const sopSpec = ref<SopSpec | null>(null)
+
+/**
  * 当前模式里、此刻不在线的工具名。
  *
  * `/api/tools` 只返回**在线**工具 —— 插件下线时后端会把它的工具从注册表摘掉。
@@ -630,9 +658,20 @@ const offlineModeTools = computed<string[]>(() => {
   return Object.keys(auto).filter(n => !online.has(n)).sort()
 })
 
-/** 当前生效的模式。`modeId` 是流程推过来的，没有就是没在模式里。 */
+/**
+ * 当前生效的模式。
+ *
+ * `modeId` 为空 = 会话没覆盖，**不是「没有模式」** —— 后端 `load_mode` 这时
+ * 会回退到 SOP 的 `default_mode`，实际跑的就是那个模式。所以这里也照同样的
+ * 顺序取：会话覆盖 → SOP 默认。不兜底的话，界面会显示「跟随 SOP 默认」却没有
+ * 名字、也没有 ✏️，而模式其实一直在用。
+ */
+const currentModeId = computed(
+  () => modeId.value ?? sopSpec.value?.default_mode ?? null,
+)
+
 const currentMode = computed(() => {
-  const id = modeId.value
+  const id = currentModeId.value
   if (!id) return null
   return workModes.value.find(m => m.id === id) ?? null
 })
@@ -640,6 +679,13 @@ const currentMode = computed(() => {
 /** 模式编辑弹窗。 */
 const showModeEditor = ref(false)
 const editingModeId = ref<string | null>(null)
+
+/** 正在编辑的那个模式的完整定义（给模式编辑器用，`workModes` 里只有名字）。 */
+const editingMode = computed<ModeDef | null>(() => {
+  const id = editingModeId.value
+  if (!id) return null
+  return sopSpec.value?.modes?.[id] ?? null
+})
 
 function openModeEditor(id: string): void {
   editingModeId.value = id
@@ -656,10 +702,14 @@ async function loadWorkModes(): Promise<void> {
   const name = sessionSopName.value
   if (!name) {
     workModes.value = []
+    sopSpec.value = null
     return
   }
   try {
     const d = await getSop(name)
+    // 期间可能已经切走了，别把结果写到新会话头上。
+    if (sessionSopName.value !== name) return
+    sopSpec.value = d.spec ?? null
     const modes = d.spec?.modes ?? {}
     workModes.value = Object.entries(modes).map(([id, m]) => ({
       id,
@@ -671,6 +721,17 @@ async function loadWorkModes(): Promise<void> {
     console.warn('加载 SOP 模式失败:', e)
   }
 }
+
+/**
+ * 模式表跟着「当前会话绑定的 SOP」走。
+ *
+ * 必须是 watch 而不是 `onMounted` 里直接调一次：挂载那一刻 `sessionSopName`
+ * 还没被 `handleSelectSession` 填上（那是异步的），提前调必然拿到空表，
+ * 之后又不会重来 —— 结果就是 SOP 明明配了一堆模式，界面上一个都不显示。
+ *
+ * `immediate: true` 兜住「URL 里已经带着 session」的刷新场景。
+ */
+watch(sessionSopName, () => { void loadWorkModes() }, { immediate: true })
 
 /** 把后端此刻的会话模式同步到本地 —— 流程里的「切模式」节点改的就是它。 */
 async function syncLiveMode(sid: string): Promise<void> {
@@ -1718,7 +1779,14 @@ onBeforeUnmount(() => {
             -->
             <div v-if="workModes.length > 0" class="mode-picker">
               <span class="think-label" title="工作模式：元工具间接调用工具时的放行策略">🎚️ 模式</span>
-              <span class="mode-name" :title="currentMode?.name ?? '跟随 SOP 默认'">
+              <span
+                class="mode-name"
+                :title="
+                  currentMode
+                    ? (modeId ? '本会话覆盖的模式' : '跟随 SOP 默认模式')
+                    : '跟随 SOP 默认'
+                "
+              >
                 {{ currentMode?.name ?? '跟随 SOP 默认' }}
               </span>
               <span
@@ -1732,11 +1800,11 @@ onBeforeUnmount(() => {
               -->
               <span v-if="offlineModeTools.length > 0" class="mode-offline">工具离线</span>
               <button
-                v-if="currentMode"
+                v-if="currentModeId"
                 type="button"
                 class="mode-edit"
                 title="编辑当前模式"
-                @click="openModeEditor(currentMode.id)"
+                @click="openModeEditor(currentModeId)"
               >✏️</button>
             </div>
 
@@ -1864,6 +1932,22 @@ onBeforeUnmount(() => {
       @close="closePreview"
       @approve="handleApprove(previewBlock.block.id, previewBlock.messageId)"
       @deny="denyTool(previewBlock.messageId, previewBlock.block.id, $event)"
+    />
+
+    <!--
+      模式编辑：只改当前这一个模式。
+      传 `sop-name` 让它自己发 `PATCH /api/sops/{name}/modes/{id}` ——
+      这里没有草稿机制，不需要（也不该）知道整份 SOP 是怎么存的。
+    -->
+    <WorkModeEditorDialog
+      v-if="editingModeId && sessionSopName"
+      v-model="showModeEditor"
+      :mode-id="editingModeId"
+      :mode="editingMode"
+      :sop-name="sessionSopName"
+      :all-tools="allTools"
+      :policies="sopSpec?.policies ?? {}"
+      @saved="loadWorkModes"
     />
 
     <!-- ═══ 流程编排弹窗（f） ═══ -->

@@ -485,6 +485,10 @@ async fn main() {
         // 专用写接口：每个编辑面只改自己那段，避免「保存 A 把 B 抹了」。
         .route("/api/sops/{name}/meta", axum::routing::patch(api::sops::patch_meta))
         .route(
+            "/api/sops/{name}/modes/{mode_id}",
+            axum::routing::patch(api::sops::patch_mode),
+        )
+        .route(
             "/api/lua-tools",
             get(api::lua_tools::list).post(api::lua_tools::create),
         )

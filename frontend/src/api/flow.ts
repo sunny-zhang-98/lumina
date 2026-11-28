@@ -183,6 +183,36 @@ export function patchSopMeta(
   })
 }
 
+/**
+ * 只改「一个工作模式」：名称 / 放行表 / 策略 / allow / deny / 信任度。
+ *
+ * **只传要改的字段** —— 没传的后端保持原值。这和 `patchSopMeta` 的
+ * 「传什么就设什么」不同：那边是一个完整编辑面板，这边是就地改一项。
+ *
+ * `nodes` / `prompt` / `tools` / 顶层 `policies` / 其它模式都不碰，
+ * 所以和画布整份 `PUT` 同时开着也不会互相覆盖。
+ */
+export interface SopModePatch {
+  name?: string
+  auto_run?: Record<string, boolean>
+  policies?: Record<string, string[]>
+  allow?: string[]
+  deny?: string[]
+  trust_level?: number
+}
+
+export function patchSopMode(
+  name: string,
+  modeId: string,
+  patch: SopModePatch,
+  expectHash: string | null,
+): Promise<{ saved: boolean; name: string; mode_id: string }> {
+  return req(`/api/sops/${encodeURIComponent(name)}/modes/${encodeURIComponent(modeId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ ...patch, expect_hash: expectHash }),
+  })
+}
+
 // ── 运行态（这两条没变，仍然按 session 查） ──
 
 export interface FlowChoice {

@@ -72,11 +72,13 @@ const modes = computed(() =>
   Object.entries(draft.value?.modes ?? {}).map(([id, m]) => ({ id, name: m.name })),
 )
 
-/** 当前 SOP 配了元工具吗 —— 决定「切模式」节点有没有意义。 */
-const metaEnabled = computed(() => {
-  const tools = draft.value?.tools ?? {}
-  return Object.keys(tools).some(n => n.startsWith('tool.'))
-})
+/** 当前 SOP 配了元工具吗 —— 决定「切模式」节点有没有意义。
+ *
+ * 直接读 `spec.meta_tools`。**不要**去 `tools` 里找 `tool.` 前缀的键：
+ * `tools` 是业务工具的放行表（`fs.read_file` 等），元工具从来不在里面，
+ * 那样判断恒为 false，警告会一直挂着。
+ */
+const metaEnabled = computed(() => draft.value?.meta_tools === true)
 
 /** 把草稿渲染到画布。任何改动草稿后调一次。 */
 async function render(): Promise<void> {

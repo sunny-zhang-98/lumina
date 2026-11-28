@@ -15,6 +15,7 @@ import { ElDialog } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import type { ToolDef } from '@/api/chat'
 import type { ModeDef } from '@/api/flow'
+import { patchSopMode } from '@/api/flow'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
 import SopPolicyDialog from '@/components/policy/SopPolicyDialog.vue'
 
@@ -27,6 +28,16 @@ const props = defineProps<{
   allTools: ToolDef[]
   /** SOP 顶层的策略库。策略弹窗要拿它列可选策略。 */
   policies?: Record<string, import('@/api/flow').PolicyDef>
+  /**
+   * 传了它就**自己保存**：调 `PATCH /api/sops/{sopName}/modes/{modeId}`，
+   * 只改这一个模式。
+   *
+   * 不传 = 老的协作方式（改副本、`saved` 事件交回，由 `useSopDraft` 合进草稿），
+   * 画布那边就是这么用的 —— 它手上有整份草稿，统一保存。
+   *
+   * 两种情况都说得通：调用方有多少上下文，就选哪种。
+   */
+  sopName?: string
 }>()
 
 const emit = defineEmits<{
@@ -108,12 +119,51 @@ watch(
   { immediate: true },
 )
 
-function save(): void {
+/** 保存中：按钮置灰，防连点造成两次写入。 */
+const saving = ref(false)
+/** 上一次保存的错误。弹窗里留着，不让用户白丢一屏改动。 */
+const saveError = ref('')
+
+async function save(): Promise<void> {
   if (!props.modeId) return
   if (!name.value.trim()) {
     ElMessage.warning('名称不能为空')
     return
   }
+
+  // 有 `sopName` = 自己保存。只发**改动的那几项**，后端按字段合并，
+  // 不会把没传的 `allow` / `deny` / `trust_level` 冲成默认值。
+  if (props.sopName) {
+    const cur = props.mode
+    const patch: import('@/api/flow').SopModePatch = {
+      name: name.value.trim(),
+      auto_run: autoRun.value,
+      policies: toolPolicies.value,
+    }
+    // 值没变就别传 —— 少写一个字段就少一分「意外覆盖」的机会。
+    // （`allow` / `deny` / `trust_level` 这个弹窗不编辑，一律不动。）
+    if (cur && JSON.stringify(cur.auto_run ?? {}) === JSON.stringify(autoRun.value)) {
+      delete patch.auto_run
+    }
+    if (cur && JSON.stringify(cur.policies ?? {}) === JSON.stringify(toolPolicies.value)) {
+      delete patch.policies
+    }
+
+    saving.value = true
+    saveError.value = ''
+    try {
+      await patchSopMode(props.sopName, props.modeId, patch, null)
+      emit('saved')
+      visible.value = false
+    } catch (e) {
+      saveError.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      saving.value = false
+    }
+    return
+  }
+
+  // 没有 `sopName`：改的是父组件给的副本，交回去由它保存。
   emit('saved')
   visible.value = false
 }
@@ -182,8 +232,12 @@ defineExpose({ snapshot })
     </div>
 
     <template #footer>
-      <button class="wm-btn" @click="visible = false">取消</button>
-      <button class="wm-btn primary" @click="save">保存</button>
+      <!-- 保存失败的原因留在弹窗里：关掉就找不回来了 -->
+      <div v-if="saveError" class="wm-error">{{ saveError }}</div>
+      <button class="wm-btn" :disabled="saving" @click="visible = false">取消</button>
+      <button class="wm-btn primary" :disabled="saving" @click="save">
+        {{ saving ? '保存中…' : '保存' }}
+      </button>
     </template>
   </ElDialog>
 
@@ -353,6 +407,14 @@ defineExpose({ snapshot })
 .wm-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+.wm-error {
+  flex: 1;
+  margin-right: auto;
+  color: var(--ds-danger, #e5484d);
+  font-size: 12px;
+  text-align: left;
+  white-space: pre-wrap;
 }
 .wm-btn.primary {
   border-color: var(--ds-primary);

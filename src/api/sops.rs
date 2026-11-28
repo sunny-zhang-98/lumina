@@ -363,6 +363,124 @@ pub(crate) async fn patch_meta(
     }
 }
 
+/// PATCH /api/sops/{name}/modes/{mode_id} 的请求体。
+///
+/// 只收「一个模式」能改的那几项。**改了哪几项就传哪几项** —— 没传的保持原值，
+/// 所以换名不会把放行表冲掉，调放行表也不会把名字冲掉。
+///
+/// 这和 `patch_meta` 的「传什么就设什么」不同：那边是一个完整的编辑面板，
+/// 每次提交整段；这边是模式列表里的就地编辑，前端未必持有整份定义。
+///
+/// `nodes` / `prompt` / `tools` / 顶层 `policies` / 其它模式一概不碰。
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct ModePatch {
+    /// 模式名。不传 = 不改。
+    #[serde(default)]
+    name: Option<String>,
+    /// 工具名 → 是否免确认。传了就**整表替换**。
+    #[serde(default)]
+    auto_run: Option<indexmap::IndexMap<String, bool>>,
+    /// 工具名 → 策略名列表。传了就**整表替换**。
+    #[serde(default)]
+    policies: Option<indexmap::IndexMap<String, Vec<String>>>,
+    /// 允许的工具名。传了就整表替换。
+    #[serde(default)]
+    allow: Option<Vec<String>>,
+    /// 禁用的工具名。传了就整表替换。
+    #[serde(default)]
+    deny: Option<Vec<String>>,
+    /// 数值越低越保守。不传 = 不改。
+    #[serde(default)]
+    trust_level: Option<u8>,
+    /// 打开时拿到的指纹。传了就先比对，不符返回 409。
+    #[serde(default)]
+    expect_hash: Option<String>,
+}
+
+/// PATCH /api/sops/{name}/modes/{mode_id} —— 只改一个工作模式。
+///
+/// 存在的理由和 `patch_meta` 一样：每个编辑面只改自己那段。画布整份 `PUT`
+/// 改的是节点和连线，模式编辑器只改 `modes[mode_id]` —— 两边同时开着也不会
+/// 互相把对方的改动抹掉。
+pub(crate) async fn patch_mode(
+    axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::AppState>>,
+    axum::extract::Path((name, mode_id)): axum::extract::Path<(String, String)>,
+    Json(patch): Json<ModePatch>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    use axum::http::StatusCode;
+
+    if state.sop_lock.is_none() {
+        return Err((
+            StatusCode::CONFLICT,
+            "SOP 目录未加锁（可能有另一个实例在运行），本次不提供写入".to_string(),
+        ));
+    }
+
+    // 模式 id 是 `spec.modes` 的 key，本身就是 UUID。非法值当场 400，
+    // 别让它变成一次「找不到这个模式」的 404 掩盖真正的错。
+    let mode_id = match Uuid::parse_str(&mode_id) {
+        Ok(id) => id,
+        Err(_) => {
+            return Err((StatusCode::BAD_REQUEST, format!("mode_id 不是合法 UUID: {mode_id}")))
+        }
+    };
+
+    let result = state.sops.update(&name, patch.expect_hash.as_deref(), |spec| {
+        let Some(mode) = spec.modes.get_mut(&mode_id) else {
+            // 用 `Invalid` 而不是 `NotFound`：这不是「SOP 不存在」，
+            // 是这份 SOP 里没有这个模式。
+            return Err(vec![format!("这份 SOP 里没有模式 {mode_id}")]);
+        };
+
+        if let Some(name) = &patch.name {
+            mode.name = name.clone();
+        }
+        if let Some(auto_run) = patch.auto_run {
+            mode.auto_run = auto_run;
+        }
+        if let Some(policies) = patch.policies {
+            mode.policies = policies;
+        }
+        if let Some(allow) = patch.allow {
+            mode.allow = allow;
+        }
+        if let Some(deny) = patch.deny {
+            mode.deny = deny;
+        }
+        if let Some(trust_level) = patch.trust_level {
+            mode.trust_level = trust_level;
+        }
+
+        // 改完的整份 spec 才谈得上合法（模式名不能空、策略名得在库里…），
+        // 所以校验放在这里，不合格就不写盘。
+        let errs = sop::validate::validate(spec, &name);
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs)
+        }
+    });
+
+    match result {
+        Ok(()) => Ok(Json(serde_json::json!({
+            "saved": true,
+            "name": name,
+            "mode_id": mode_id,
+        }))),
+        Err(sop::StoreError::Stale) => Err((
+            StatusCode::CONFLICT,
+            "磁盘内容已被外部修改，请刷新后再改".to_string(),
+        )),
+        Err(sop::StoreError::NotFound(_)) => {
+            Err((StatusCode::NOT_FOUND, format!("SOP 不存在: {name}")))
+        }
+        Err(sop::StoreError::Invalid(errs)) => {
+            Err((StatusCode::BAD_REQUEST, errs.join("\n")))
+        }
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
 /// POST /api/sops/reload —— 重新扫描目录，刷新内存索引。
 ///
 /// 手工改过文件后调它，不用重启进程。
