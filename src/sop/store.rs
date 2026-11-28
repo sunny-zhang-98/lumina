@@ -45,10 +45,12 @@ impl From<StoreError> for String {
 
 /// 一份 spec 的内容指纹。用它判断「磁盘有没有变」。
 ///
+/// spec 里的 map 全是 `IndexMap`，序列化顺序由内容顺序决定、每次一致，
+/// 所以直接哈希文本就够了。
+///
 /// 只用来比对内容是否相同，不用于安全目的，所以 `DefaultHasher` 够用。
 pub fn fingerprint(spec: &SopSpec) -> String {
-    // 序列化成稳定的 yaml 再哈希 —— 字段顺序由结构体定，不受 yaml 写法规约影响。
-    let text = serde_yaml::to_string(spec).unwrap_or_default();
+    let text = serde_json::to_string(spec).unwrap_or_default();
     let mut h = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut h);
     format!("{:016x}", h.finish())

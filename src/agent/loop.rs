@@ -568,7 +568,8 @@ async fn load_mode(
         .collect();
 
     Some(ModeConfig {
-        tool_auto_run: mode.auto_run.clone(),
+        // spec 里是保序的 `IndexMap`，运行时只做查表，转成 `HashMap` 即可。
+        tool_auto_run: mode.auto_run.iter().map(|(k, v)| (k.clone(), *v)).collect(),
         tool_policies,
         global_danger,
     })

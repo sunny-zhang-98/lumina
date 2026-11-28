@@ -283,7 +283,8 @@ pub(crate) struct MetaPatch {
     /// 系统提示词（`prompt.layout`）。
     prompt: String,
     /// 工具放行表，整表替换。`{ "fs.read_file": { "auto_run": true } }`。
-    tools: std::collections::HashMap<String, sop::ToolPerm>,
+    /// 顺序就是界面上排的顺序，原样保序写回。
+    tools: indexmap::IndexMap<String, sop::ToolPerm>,
     meta_tools: bool,
     /// 默认模型。空字符串 = 用系统默认。
     default_model: String,

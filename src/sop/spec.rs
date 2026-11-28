@@ -10,7 +10,6 @@
 //! 少了 `role_id` / `created_at`（前者由所属 SOP 决定，后者只有 DB 需要）。
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use uuid::Uuid;
 
 /// 一份完整的 `sop.yaml`。
@@ -35,8 +34,11 @@ pub struct SopSpec {
     pub prompt: PromptSpec,
 
     /// 工具名 → 放行配置。例如 `fs.read_file: { auto_run: true }`。
+    ///
+    /// 用 `IndexMap` 而不是 `HashMap`：顺序就是用户在界面上添加的顺序，
+    /// 写回 `sop.yaml` 时保持原样。HashMap 每次序列化顺序都随机。
     #[serde(default)]
-    pub tools: HashMap<String, ToolPerm>,
+    pub tools: indexmap::IndexMap<String, ToolPerm>,
 
     /// 会话开始时用的模型 id。不填 = 用全局默认模型。
     #[serde(default)]
@@ -50,15 +52,15 @@ pub struct SopSpec {
     #[serde(default)]
     pub meta_tools: bool,
 
-    /// 模式 id → 模式定义。key 是 UUID。
+    /// 模式 id → 模式定义。key 是 UUID。保序，写回时按声明顺序。
     #[serde(default)]
-    pub modes: HashMap<Uuid, ModeDef>,
+    pub modes: indexmap::IndexMap<Uuid, ModeDef>,
 
     /// 策略名 → 策略定义。**定义一次，全局复用**。
     ///
     /// `modes.*.policies` 只写这里的名字，不内联脚本。
     #[serde(default)]
-    pub policies: HashMap<String, PolicyDef>,
+    pub policies: indexmap::IndexMap<String, PolicyDef>,
 
     /// 会话开始时的默认工作模式。必须是 `modes` 里的一个 key。
     ///
@@ -69,7 +71,7 @@ pub struct SopSpec {
 
     /// 脚本：本步只存原文，不解析成强类型（做脚本工具时再建类型）。
     #[serde(default)]
-    pub scripts: HashMap<String, serde_json::Value>,
+    pub scripts: indexmap::IndexMap<String, serde_json::Value>,
 
     /// 起点节点 id。
     pub entry: Uuid,
@@ -112,11 +114,11 @@ pub struct ModeDef {
 
     /// 工具名 → 是否免确认。缺省 false = 每次都要用户点头。
     #[serde(default)]
-    pub auto_run: HashMap<String, bool>,
+    pub auto_run: indexmap::IndexMap<String, bool>,
 
     /// 工具名 → 策略名列表（引用顶层 `policies` 库，按声明顺序执行）。
     #[serde(default)]
-    pub policies: HashMap<String, Vec<String>>,
+    pub policies: indexmap::IndexMap<String, Vec<String>>,
 }
 
 /// 一条工具策略（顶层 `policies` 库里的一份定义）。
