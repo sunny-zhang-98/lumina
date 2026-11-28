@@ -32,6 +32,10 @@ pub struct SessionListItem {
     pub branch_count: i64,
     /// 会话总 token 消耗 = 四条 usage 字段之和。0 表示「没拿到 usage」，不是「没消耗」。
     pub total_tokens: i64,
+    /// 绑定 SOP 的 `title`（文件里的正经名字）。`sop_name` 为空、或 SOP
+    /// 加载失败 / 已被删时为空 —— 前端回落到 `sop_name` 显示。
+    #[serde(default)]
+    pub sop_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

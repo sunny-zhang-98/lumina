@@ -23,10 +23,24 @@ pub(crate) struct CreateSessionBody {
 pub(crate) async fn list_sessions(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<models::session::SessionListItem>>, String> {
-    SessionRepository::list_with_stats(&state.sea_db)
+    let mut items = SessionRepository::list_with_stats(&state.sea_db)
         .await
-        .map(Json)
-        .map_err(|e| format!("db: {e}"))
+        .map_err(|e| format!("db: {e}"))?;
+
+    // 列表要显示 SOP 的「正经名字」（`title`），会话表里只存了 `sop_name`。
+    // 名字是文件里的东西，DB 查不到，只能到注册表配一次。
+    // SOP 已删 / 加载失败时留 `None`，前端回落到 `sop_name`。
+    for it in &mut items {
+        if let Some(name) = &it.session.sop_name {
+            it.sop_title = state
+                .sops
+                .get(name)
+                .and_then(|s| s.spec.title.clone())
+                .filter(|t| !t.trim().is_empty());
+        }
+    }
+
+    Ok(Json(items))
 }
 
 /// GET /api/sessions/:id

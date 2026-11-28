@@ -170,6 +170,8 @@ impl SessionRepository {
                 },
                 branch_count: r.branch_count,
                 total_tokens: r.total_tokens,
+                // 名字是 SOP 文件里的，仓储不碰注册表；由 API 层填。
+                sop_title: None,
             })
             .collect())
     }

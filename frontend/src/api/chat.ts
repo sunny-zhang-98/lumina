@@ -197,14 +197,14 @@ export interface SessionInfo {
   updated_at: string
   /** 绑定的 SOP 名。`null` = 纯对话会话，没有流程。 */
   sop_name?: string | null
+  /** 绑定 SOP 的 `title`（文件里的正经名字）；SOP 已删或加载失败时为 null。 */
+  sop_title?: string | null
   /** 当前看哪条分支；null = 根分支。 */
   active_branch_id: string | null
   /** 窗口起点：这一轮（1-based）及更早的整轮排除；0 = 不排除。 */
   win_from: number
   /** 简写终点：起点之后到这一轮（含）简写；再往后保留原文。 */
   win_summarize: number
-  /** 会话当前角色名；null = 没绑过角色。 */
-  role_name: string | null
   /** 分支数。根分支算 1，即 1 + 真分叉数。 */
   branch_count: number
   /** 会话总 token 消耗（输入+输出+缓存四项之和）。0 = 没拿到 usage。 */

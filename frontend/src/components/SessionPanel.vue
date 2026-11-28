@@ -84,7 +84,7 @@ function formatTokens(n: number): string {
         <div class="sp-item-main">
           <div class="sp-title">{{ s.title || '未命名会话' }}</div>
           <div class="sp-meta">
-            <span v-if="s.role_name" class="sp-role" :title="s.role_name">{{ s.role_name }}</span>
+            <span v-if="s.sop_name" class="sp-role" :title="s.sop_name">{{ s.sop_title || s.sop_name }}</span>
             <span class="sp-stat" title="分支数（含根分支）">
               <svg class="sp-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                    stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
