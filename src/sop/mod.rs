@@ -12,7 +12,7 @@ pub mod store;
 pub mod validate;
 
 pub use load::{load_dir, LoadFailure, LoadReport, LoadedSop, SopEntry};
-pub use spec::{ModeDef, NextEdge, PolicyDef, PromptSpec, SopSpec, StepNode, ToolPerm};
+pub use spec::{ModeDef, NextEdge, PolicyCase, PolicyDef, PromptSpec, SopSpec, StepNode, ToolPerm};
 pub use store::{DirLock, StoreError};
 
 use std::collections::HashMap;

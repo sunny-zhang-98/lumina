@@ -1,6 +1,6 @@
 //! 内置 SOP：首次使用时铺到 `~/.lumina/sops/`。
 //!
-//! 三份样例直接嵌进二进制（`include_str!`），部署时不用带额外目录。
+//! 三份 SOP 直接嵌进二进制（`include_str!`），部署时不用带额外目录。
 //! 内容是「初始化数据」，改动频率低；要改就改 `builtin/*.yaml` 后重新编译。
 //!
 //! **只补缺、不覆盖**：哪份对应目录不存在就装哪份，已存在的一律不碰。
@@ -21,18 +21,6 @@ struct Builtin {
 }
 
 const BUILTINS: &[Builtin] = &[
-    Builtin {
-        name: "onboarding",
-        yaml: include_str!("builtin/onboarding.yaml"),
-    },
-    Builtin {
-        name: "code-review",
-        yaml: include_str!("builtin/code-review.yaml"),
-    },
-    Builtin {
-        name: "daily-standup",
-        yaml: include_str!("builtin/daily-standup.yaml"),
-    },
     // 以下三份由数据库角色反推而来（角色 + 其 flow_steps/flow_connects 流程），
     // 目录名用英文 kebab-case，中文名放在 `title` 里 —— 因为校验要求
     // 「目录名 == spec.name」，中文目录名在 URL / SSH 传输上会很别扭。
@@ -133,7 +121,7 @@ mod tests {
         let root = temp_root("edited");
         ensure_seeded(&root);
 
-        let file = root.join("onboarding").join("sop.yaml");
+        let file = root.join("programming").join("sop.yaml");
         std::fs::write(&file, "# 用户自己改的\n").unwrap();
 
         ensure_seeded(&root);
@@ -141,18 +129,18 @@ mod tests {
         assert_eq!(after, "# 用户自己改的\n");
     }
 
-    // 测什么：只缺其中一份（用户删了 code-review 整个目录）。
-    // 期望：只补这一份，另外两份不动。
+    // 测什么：只缺其中一份（用户删了 code-writer 整个目录）。
+    // 期望：只补这一份，另外几份不动。
     #[test]
     fn only_missing_one_is_installed() {
         let root = temp_root("partial");
         ensure_seeded(&root);
 
-        std::fs::remove_dir_all(root.join("code-review")).unwrap();
+        std::fs::remove_dir_all(root.join("code-writer")).unwrap();
 
         let installed = ensure_seeded(&root);
-        assert_eq!(installed, vec!["code-review"]);
-        assert!(root.join("code-review").join("sop.yaml").is_file());
+        assert_eq!(installed, vec!["code-writer"]);
+        assert!(root.join("code-writer").join("sop.yaml").is_file());
     }
 
     // 测什么：铺出来的内置 SOP 能不能通过加载器校验。

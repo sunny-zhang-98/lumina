@@ -151,12 +151,81 @@ fn check_modes(spec: &SopSpec, errs: &mut Vec<String>) {
         if mode.name.trim().is_empty() {
             errs.push(format!("模式 {id} 缺 name"));
         }
+
+        // 模式里挂的策略名必须在顶层 `policies` 库里定义过。
+        //
+        // 这一条是**静默失效的主要来源**：`modes.*.policies` 写的是策略的
+        // key，写成 `PolicyDef.name`（中文显示名）时，加载期放行、运行期
+        // `spec.policies.get(name)` 拿到 None 后被 `continue` 跳过 —— 表现
+        // 就是「策略明明配了，却不生效」，而且没有任何报错。所以在加载期拦住。
+        for (tool, names) in &mode.policies {
+            for name in names {
+                match spec.policies.get(name) {
+                    None => errs.push(format!(
+                        "模式「{}」({id}) 给工具 {tool} 引用了未定义的策略: `{name}`\
+（`modes.*.policies` 要写 `policies` 下的 key，不是它的 name 显示名）",
+                        mode.name
+                    )),
+                    Some(def) => {
+                        // 策略声明归属的工具，和挂载它的工具对不上 → 它永远命中不了
+                        // （裁决按 `policy.tool == 当前工具` 匹配）。
+                        if !def.tool.is_empty() && def.tool != *tool {
+                            errs.push(format!(
+                                "模式「{}」({id}) 把策略 `{name}` 挂在工具 {tool} 下，但该策略声明归属 {} —— 它永远不会被命中",
+                                mode.name, def.tool,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
     }
+
+    // 策略自身的字段检查（与模式是否引用无关）。
+    check_policies(spec, errs);
 
     // 默认模式若声明了，必须真在 modes 里。
     if let Some(dm) = spec.default_mode {
         if !spec.modes.contains_key(&dm) {
             errs.push(format!("default_mode 指向未定义的模式: {dm}"));
+        }
+    }
+}
+
+/// 检查顶层 `policies` 库里每一条定义的自身合法性。
+fn check_policies(spec: &SopSpec, errs: &mut Vec<String>) {
+    const KINDS: [&str; 3] = ["blacklist", "whitelist", "danger"];
+
+    for (key, def) in &spec.policies {
+        if !KINDS.contains(&def.kind.as_str()) {
+            errs.push(format!(
+                "策略 `{key}` 的 kind 未知: `{}`（只认 {}）",
+                def.kind,
+                KINDS.join(" / ")
+            ));
+        }
+        // 裁决按「策略自身的 tool 匹配当前工具」，tool 空则永远命中不了。
+        if def.tool.trim().is_empty() {
+            errs.push(format!("策略 `{key}` 缺 tool（归属哪个工具）"));
+        }
+        if def.script.trim().is_empty() {
+            errs.push(format!("策略 `{key}` 的 script 为空"));
+        }
+        // 期望值合法性：写错了会让测试永远失败，早点指出来。
+        for (i, c) in def.cases.iter().enumerate() {
+            let ok = match def.kind.as_str() {
+                "danger" => matches!(c.expect.as_str(), "safe" | "risky"),
+                _ => matches!(c.expect.as_str(), "pass" | "ask" | "deny"),
+            };
+            if !ok {
+                errs.push(format!(
+                    "策略 `{key}` 第 {} 条用例的 expect 非法: `{}`（kind={} 只认 {}）",
+                    i + 1,
+                    c.expect,
+                    def.kind,
+                    if def.kind == "danger" { "safe / risky" } else { "pass / ask / deny" }
+                ));
+            }
         }
     }
 }
@@ -253,7 +322,7 @@ fn short(id: &Uuid) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sop::spec::{ModeDef, NextEdge, PromptSpec};
+    use crate::sop::spec::{ModeDef, NextEdge, PolicyCase, PolicyDef, PromptSpec};
 
     fn node(id: Uuid, ty: &str) -> StepNode {
         StepNode {
@@ -275,13 +344,13 @@ mod tests {
             prompt: PromptSpec {
                 layout: "你是助手".to_string(),
             },
-            tools: HashMap::new(),
-            modes: HashMap::new(),
-            policies: HashMap::new(),
+            tools: Default::default(),
+            modes: Default::default(),
+            policies: Default::default(),
             default_mode: None,
             default_model: None,
             meta_tools: false,
-            scripts: HashMap::new(),
+            scripts: Default::default(),
             entry,
             nodes,
         }
@@ -415,8 +484,8 @@ mod tests {
                 trust_level: 3,
                 allow: vec![],
                 deny: vec![],
-                auto_run: HashMap::new(),
-                policies: HashMap::new(),
+                auto_run: Default::default(),
+                policies: Default::default(),
             },
         );
         spec.default_mode = Some(mode_id);
@@ -439,9 +508,97 @@ mod tests {
                 trust_level: 0,
                 allow: Vec::new(),
                 deny: Vec::new(),
-                auto_run: HashMap::new(),
-                policies: HashMap::new(),
+                auto_run: Default::default(),
+                policies: Default::default(),
             },
+        );
+        assert_eq!(validate(&spec, "demo"), Vec::<String>::new());
+    }
+
+    fn pol(kind: &str, tool: &str, cases: Vec<(&str, &str)>) -> PolicyDef {
+        PolicyDef {
+            kind: kind.to_string(),
+            tool: tool.to_string(),
+            name: String::new(),
+            script: "function check(params) return 'pass' end".to_string(),
+            cases: cases
+                .into_iter()
+                .map(|(p, e)| PolicyCase {
+                    params: serde_json::json!({ "command": p }),
+                    expect: e.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    // 测什么：模式给某工具挂了一条策略，但顶层 `policies` 里没定义这个名字。
+    // 期望：加载期就报错。这是「策略配了却不生效」最常见的来源 ——
+    // 运行期只是被 continue 跳过，不报错，所以必须在加载期拦住。
+    #[test]
+    fn unknown_policy_reference_is_rejected() {
+        let mode_id = Uuid::from_u128(7);
+        let mut spec = base_spec(vec![node(A, "user_talk")], A);
+        let mut mode = ModeDef {
+            name: "m".to_string(),
+            trust_level: 0,
+            allow: Vec::new(),
+            deny: Vec::new(),
+            auto_run: Default::default(),
+            policies: Default::default(),
+        };
+        mode.policies
+            .insert("fs.run_command".to_string(), vec!["不存在的策略".to_string()]);
+        spec.modes.insert(mode_id, mode);
+        let errs = validate(&spec, "demo");
+        assert!(
+            errs.iter().any(|e| e.contains("引用了未定义的策略")),
+            "实际: {errs:?}"
+        );
+    }
+
+    // 测什么：策略定义声明归属 fs.run_command，却被挂到 fs.edit_file 下。
+    // 期望：报错。裁决按「策略自身 tool == 当前工具」匹配，挂错了永远不会命中。
+    #[test]
+    fn policy_tool_mismatch_is_rejected() {
+        let mode_id = Uuid::from_u128(7);
+        let mut spec = base_spec(vec![node(A, "user_talk")], A);
+        spec.policies
+            .insert("p1".to_string(), pol("whitelist", "fs.run_command", vec![]));
+        let mut mode = ModeDef {
+            name: "m".to_string(),
+            trust_level: 0,
+            allow: Vec::new(),
+            deny: Vec::new(),
+            auto_run: Default::default(),
+            policies: Default::default(),
+        };
+        mode.policies.insert("fs.edit_file".to_string(), vec!["p1".to_string()]);
+        spec.modes.insert(mode_id, mode);
+        let errs = validate(&spec, "demo");
+        assert!(
+            errs.iter().any(|e| e.contains("永远不会被命中")),
+            "实际: {errs:?}"
+        );
+    }
+
+    // 测什么：一条 danger 策略加两条用例，其中一条 expect 写错（danger 只认 safe/risky）。
+    // 期望：只有写错的那条报错。同时验证 danger 不需要出现在任何 mode 里也不报错
+    // —— 它是定义即生效，靠策略自身的 tool 匹配。
+    #[test]
+    fn danger_needs_no_binding_and_bad_expect_is_caught() {
+        let mut spec = base_spec(vec![node(A, "user_talk")], A);
+        spec.policies.insert(
+            "danger1".to_string(),
+            pol("danger", "fs.run_command", vec![("rm -rf /", "risky"), ("ls", "pass")]),
+        );
+        let errs = validate(&spec, "demo");
+        assert_eq!(errs.len(), 1, "只该报 expect 非法: {errs:?}");
+        assert!(errs[0].contains("expect 非法"), "实际: {errs:?}");
+
+        // 把错的改对，应当一条错都没有 —— 且它没被任何 mode 引用。
+        spec.policies.insert(
+            "danger1".to_string(),
+            pol("danger", "fs.run_command", vec![("rm -rf /", "risky"), ("ls", "safe")]),
         );
         assert_eq!(validate(&spec, "demo"), Vec::<String>::new());
     }

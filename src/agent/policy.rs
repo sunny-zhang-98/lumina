@@ -153,3 +153,73 @@ pub fn evaluate(
         (None, other) => other,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn danger(name: &str, tool: &str, script: &str) -> Policy {
+        Policy {
+            name: name.to_string(),
+            tool: tool.to_string(),
+            kind: "danger".to_string(),
+            script: script.to_string(),
+        }
+    }
+
+    const RISKY_RM: &str = r#"function check(p)
+  if type(p.command) == "string" and string.find(p.command, "^%s*rm%s") then
+    return "risky: 递归删除"
+  end
+  return "safe"
+end"#;
+
+    // 测什么：danger 命中 + auto_run=true + 无黑名单（Execute），应当被升级成危险询问。
+    // 期望：不能直接放行 —— 这是「危险检测产生控制」的核心不变量。
+    #[test]
+    fn danger_upgrades_execute_to_ask() {
+        let rules = vec![danger("rm", "fs.run_command", RISKY_RM)];
+        let d = evaluate(&Chains::default(), &rules, "fs.run_command", true, &json!({"command":"rm -rf /"}));
+        assert!(
+            matches!(d, Decision::AskUser { danger: true, .. }),
+            "应当升级为危险询问，实际: {d:?}"
+        );
+
+        // 同一份规则，安全参数不该被问
+        let d = evaluate(&Chains::default(), &rules, "fs.run_command", true, &json!({"command":"ls"}));
+        assert_eq!(d, Decision::Execute);
+    }
+
+    // 测什么：策略声明的 tool 与当前工具不同。
+    // 期望：不参与裁决（按策略自身 tool 匹配）。
+    #[test]
+    fn danger_of_other_tool_is_ignored() {
+        let rules = vec![danger("rm", "fs.edit_file", RISKY_RM)];
+        let d = evaluate(&Chains::default(), &rules, "fs.run_command", true, &json!({"command":"rm -rf /"}));
+        assert_eq!(d, Decision::Execute);
+    }
+
+    // 测什么：`merge_mode` 有没有把 global_danger 带进 effective。
+    // 期望：带过来了。这是「前端能看到策略、运行期却不拦」的根因，属于回归护栏：
+    // 不合并的话 effective.global_danger 恒为空，evaluate 一条 danger 都跑不到。
+    #[test]
+    fn merge_mode_carries_global_danger() {
+        let mode = crate::models::agent_types::ModeConfig {
+            global_danger: vec![danger("rm", "fs.run_command", RISKY_RM)],
+            ..Default::default()
+        };
+        let mut rc = crate::models::agent_types::RoleConfig {
+            system_prompt: String::new(),
+            tool_auto_run: Default::default(),
+            tool_policies: Default::default(),
+            global_danger: Vec::new(),
+            default_model_id: None,
+            mode_id: None,
+            state_selection: Vec::new(),
+            meta_tools: false,
+        };
+        rc.merge_mode(&mode);
+        assert_eq!(rc.global_danger.len(), 1, "merge_mode 必须把 global_danger 带过来");
+    }
+}

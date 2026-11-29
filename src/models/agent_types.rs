@@ -376,8 +376,9 @@ impl RoleConfig {
     }
 
     /// 把工作模式合并进角色表（C 方案）：模式覆盖角色。
-    /// 同名的 tool_auto_run / tool_policies 以模式为准；global_danger 是全局的，
-    /// 两边本就是同一份，不覆盖。
+    /// 同名的 tool_auto_run / tool_policies 以模式为准；global_danger 也一并带过来 ——
+    /// 它由 `load_mode` 算出（DB ∪ 当前 SOP），`sop_config` 建 RoleConfig 时留空，
+    /// 不在这里拷过去，运行期就一条危险策略都跑不到。
     ///
     /// 注意：这是**就地合并**。请对副本调用（见 loop 里的 `effective`），
     /// 否则每轮累积会残留上一轮模式的工具。
@@ -388,6 +389,7 @@ impl RoleConfig {
         for (k, v) in &mode.tool_policies {
             self.tool_policies.insert(k.clone(), v.clone());
         }
+        self.global_danger = mode.global_danger.clone();
     }
 }
 

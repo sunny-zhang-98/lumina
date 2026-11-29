@@ -135,6 +135,22 @@ pub struct PolicyDef {
 
     /// Lua 脚本，必须定义 `function check(params)` 并返回 `"pass"` / `"ask"` / `"deny"`。
     pub script: String,
+
+    /// 测试用例。定义随文件走，用例也随文件走，不留在库里。
+    ///
+    /// 由 `policy.test_policy` 跑：拿 `params` 喂 `script`，结果与 `expect` 比。
+    #[serde(default)]
+    pub cases: Vec<PolicyCase>,
+}
+
+/// 一条策略测试用例。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PolicyCase {
+    /// 喂给 `check(params)` 的工具参数。
+    pub params: serde_json::Value,
+
+    /// 期望裁决。黑/白名单是 `pass` / `ask` / `deny`；danger 是 `safe` / `risky`。
+    pub expect: String,
 }
 
 /// 一个节点（一个步骤）。
