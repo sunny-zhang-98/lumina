@@ -27,7 +27,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 // 字段名、大小写、可选性必须与 `src/sop/spec.rs` 完全一致，否则
 // `PUT` 会被后端拒掉（`deny_unknown_fields` 没开，但缺必填字段会失败）。
 
-export type StepType = 'switch_mode' | 'send_command' | 'user_talk'
+export type StepType = 'switch_mode' | 'send_command' | 'user_talk' | 'prune'
 
 /** 一条下游出口。后端允许两种写法，前端统一写 `Detailed` 形式。 */
 export type NextEdge = { target: string; label?: string | null }

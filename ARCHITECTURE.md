@@ -9,10 +9,10 @@
 
 | 层 | 技术 |
 |---|---|
-| 后端 | Rust + Axum 0.8 + SeaORM (PostgreSQL)（sqlx 仅存量遗留，禁止新增） |
+| 后端 | Rust + Axum 0.8 + SeaORM（SQLite，sqlx 仅存量遗留，禁止新增） |
 | 前端 | Vue 3 + TypeScript + Vite |
 | LLM | DeepSeek (Anthropic 兼容 Messages API) |
-| 数据库 | PostgreSQL |
+| 数据库 | SQLite（`data/lumina.db`，单文件、单连接串行） |
 
 ### 数据访问：只用 SeaORM，禁止新增 sqlx
 
@@ -23,12 +23,26 @@
 
 - **现状**：存量代码里还有 sqlx（roles / sessions / plugins 等），属于历史遗留，**只许改不许长**
   —— 碰到存量 sqlx 代码应顺手改成 SeaORM，而不是照着它的样子再写一份新的。
-- **唯一例外**：`PgPool` 创建与 `SqlxPostgresConnector::from_sqlx_postgres_pool`
-  这类连接池桥接（SeaORM 复用同一个 sqlx 连接池），不算数据访问逻辑。
-- **迁移策略**：旧 `.sql` 迁移文件不再参与执行（仅作历史），新表用 SeaORM 迁移
-  （`src/migration/`，`seaql_migrations` 记账）。经验域（`exp_*`）已全量迁完，其余域随后。
-- **注意**：只跑 SeaORM 迁移意味着**全新空库无法从零重建**（旧表由历史 sqlx 迁移创建）。
-  部署新环境前需先跑一遍旧 sqlx 迁移，再跑 SeaORM 迁移。
+- **唯一例外**：连接池桥接（SeaORM 复用同一个 sqlx 连接池）不算数据访问逻辑。
+- **迁移策略**：旧 `.sql` 迁移文件不再参与执行（仅作历史）。所有形状变更走 SeaORM 迁移
+  （`src/migration/`，`seaql_migrations` 记账），**且必须是增量迁移**。
+- **注意**：`m20261129_000001_initial.rs` 之外的迁移没有从零重建能力，只能叠加；
+  所以任何变更都要写成可增量执行的形式，不能依赖「删库重来」。
+
+### 数据安全：绝对禁止删库重建
+
+> **硬性规定：任何情况下都不要删 `data/lumina.db` 重建。** 库里有真实对话与经验数据，
+> 删掉不可恢复。迁移集合变了、形状对不上、`seaql_migrations` 记录不匹配 —— 都不是
+> 删库的理由，写增量迁移解决。
+
+- **加列**：`ALTER TABLE ... ADD COLUMN`，SQLite 原地改，不重建表。
+- **改列名**：`ALTER TABLE ... RENAME COLUMN`（SQLite ≥ 3.25）。
+- **加/删索引、改默认值**：原地 ALTER。
+- **确实要重建表**（改类型、加约束等 SQLite 不支持的变更）：必须先
+  `PRAGMA foreign_keys=OFF`，**且要在事务外执行**（事务内改这个 PRAGMA 无效）。
+  否则 `DROP TABLE` 会顺着 `ON DELETE CASCADE` 把子表数据一起删光 ——
+  项目历史上就出过一次，`messages` 被删空。
+- 迁移写完先在**库副本**上跑一遍：`cp data/lumina.db data/lumina.db.bak`。
 
 ## 需求定义
 
@@ -84,7 +98,6 @@ cp .env.example .env
 LLM_API_KEY=sk-xxxxxxxx
 LLM_BASE_URL=https://api.deepseek.com/anthropic
 LLM_MODEL=deepseek-v4-pro
-DATABASE_URL=postgres://user:password@localhost:5432/dbname
 
 # 可选：开启外部插件接入。不设则 /api/plugin-ws 的握手返回 503（默认关闭）。
 PLUGIN_REGISTER_TOKEN=
@@ -93,16 +106,15 @@ PLUGIN_REGISTER_TOKEN=
 TAVILY_API_KEY=
 ```
 
+数据库不用配：固定是 SQLite 单文件 `data/lumina.db`，首次启动自动建库。
+
 ### 启动
 
 ```bash
-# 1. 创建数据库
-createdb agent_db
-
-# 2. 启动后端（自动 migration + seed）
+# 1. 启动后端（自动 migration + seed）
 cargo run
 
-# 3. 启动前端 dev server
+# 2. 启动前端 dev server
 cd frontend && pnpm install && pnpm dev
 ```
 

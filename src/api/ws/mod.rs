@@ -131,27 +131,6 @@ async fn run_connection(socket: WebSocket, state: Arc<AppState>) {
         }
     });
 
-    // 角色切换：流程里切角色发生在后端，前端靠这条事件同步选择器。
-    let mut role_switch_rx = state.role_switch.subscribe();
-    let role_switch_tx = up_tx.clone();
-    tokio::spawn(async move {
-        loop {
-            match role_switch_rx.recv().await {
-                Ok((session_id, role_id)) => {
-                    if role_switch_tx
-                        .send(ServerFrame::RoleSwitch { session_id, role_id })
-                        .await
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-            }
-        }
-    });
-
     // 流程运行态：节点切换 / 结束时推整份状态，前端直接替换 flowState。
     let mut flow_state_rx = state.flow_state_tx.subscribe();
     let flow_state_tx2 = up_tx.clone();

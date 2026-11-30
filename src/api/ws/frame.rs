@@ -27,12 +27,6 @@ pub enum ServerFrame {
     },
     /// 连接级事件，不属于任何 run（目前只有插件上下线）。前端按 `event.type` 分派。
     PluginStatus { event: crate::plugins::manager::PluginStatusEvent },
-    /// 会话当前角色变了（流程里切角色等）。前端据此同步角色选择器。
-    /// 连接级事件：不区分订阅，收到后按 `session_id` 自行比对。
-    RoleSwitch {
-        session_id: Uuid,
-        role_id: Option<Uuid>,
-    },
     /// 新落库的一条**用户消息**（正文就是流程发出的指令）。
     ///
     /// 自己打字发消息时前端已乐观插入气泡，这条主要是给「流程发指令」补的：

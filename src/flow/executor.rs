@@ -13,10 +13,12 @@ use uuid::Uuid;
 pub trait RunRunner: Send + Sync {
     /// 在会话 `session_id` 里发一条 `content` 并跑完本轮。
     ///
-    /// 以谁的身份跑由会话绑定的 SOP 决定，不用调用方指定。
+    /// 以谁的身份跑由会话绑定的 SOP 决定，不用调用方指定。`step_id` 是发起
+    /// 这一轮的节点 id —— 落库时写进消息的 `step_id` 列。
     async fn run_once(
         &self,
         session_id: Uuid,
+        step_id: Uuid,
         content: String,
         cfg: SendCommandConfig,
     ) -> Result<(), String>;
@@ -27,6 +29,18 @@ pub trait RunRunner: Send + Sync {
     /// 而不炸 LLM 缓存的原因。写 `SessionLive.mode_id`（内存，`run_agent_loop`
     /// 每轮现读），并落库到会话，供刷新后恢复。
     async fn switch_mode(&self, session_id: Uuid, mode_id: Uuid) -> Result<(), String>;
+
+    /// 在当前场景段里插一条 `scene` 记录，标出「模式在这里换了」。
+    ///
+    /// 这条记录不参与 LLM 对话，只让消息列表能区分「连续两次切到同一个模式」。
+    /// 它同时是 **prune 的分段边界**：一段 = 最后一条 scene 之后的所有消息。
+    async fn record_scene(&self, session_id: Uuid, step: &crate::sop::StepNode)
+        -> Result<(), String>;
+
+    /// 清理当前场景段：把最后一条 `scene` 之后、未打标记的消息标成 `exclude`。
+    ///
+    /// 返回被标记的条数。只标删除，不动物理数据。
+    async fn prune_scene(&self, session_id: Uuid) -> Result<u64, String>;
 }
 
 /// `send_command` 节点配置（存在 flow_steps.config 里）。
@@ -41,8 +55,16 @@ pub struct SendCommandConfig {
     pub trust_level: Option<u8>,
     #[serde(default)]
     pub model_id: Option<String>,
+    /// 本轮工具循环上限。`None` / `0` = 不限制。
     #[serde(default)]
     pub max_loops: Option<u32>,
+    /// 本轮产生的消息默认打 `keep` 标记。
+    ///
+    /// 打了之后 prune 不会删它们（prune 只动 `action IS NULL` 的）。
+    /// 也正因为带着 `keep`，它们不会走窗口裁剪 —— 这是有意的：
+    /// 「这一轮要留」就该原样留，不该被简写成一行。
+    #[serde(default)]
+    pub keep_turn: bool,
 }
 
 /// 执行器运行时依赖。
@@ -97,6 +119,11 @@ impl StepExecutor for SwitchModeExecutor {
 
         ctx.runner.switch_mode(session_id, mode_id).await?;
 
+        // 落一条 scene 记录。**必须在切完之后写**，并且这是 prune 的分段边界：
+        // 一段 = 最后一条 scene 之后的所有消息。不写这条，消息列表里连续两次
+        // 切到同一个模式就看不出是两次，prune 也就没有起点可依。
+        ctx.runner.record_scene(session_id, step).await?;
+
         Ok(ctx.downstream(step))
     }
 }
@@ -116,9 +143,36 @@ impl StepExecutor for SendCommandExecutor {
             serde_json::from_value(step.config.clone()).map_err(|e| e.to_string())?;
 
         ctx.runner
-            .run_once(session_id, cfg.content.clone(), cfg)
+            .run_once(session_id, step.id, cfg.content.clone(), cfg)
             .await?;
 
+        Ok(ctx.downstream(step))
+    }
+}
+
+/// ── prune ──
+///
+/// 把「当前场景段」里没打标记的消息全部标成删除。**只标，不删**。
+///
+/// 场景段 = 会话里最后一条 `scene` 消息之后（含它自己）的全部消息。
+/// 已经标过 `keep` 的（例如摘要节点产出的自保持消息、`keep_turn` 那一轮）
+/// 不受影响 —— 所以典型的用法是：
+///
+/// ```text
+/// send_command(摘要) → 产出一条 keep 消息
+/// prune              → 本轮其余过程消息全部标记删除
+/// ```
+pub struct PruneExecutor;
+
+#[async_trait::async_trait]
+impl StepExecutor for PruneExecutor {
+    async fn execute(
+        &self,
+        ctx: &FlowCtx,
+        session_id: Uuid,
+        step: &crate::sop::StepNode,
+    ) -> Result<Vec<Uuid>, String> {
+        ctx.runner.prune_scene(session_id).await?;
         Ok(ctx.downstream(step))
     }
 }

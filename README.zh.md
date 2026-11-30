@@ -82,7 +82,7 @@ Lumina 的核心是一个流式的思维引导体系，对于每个AI员工都�
 
 | 层 | 技术 |
 |---|---|
-| 后端 | Rust · Axum 0.8 · SeaORM（Sqlite \ Postgresql） |
+| 后端 | Rust · Axum 0.8 · SeaORM（Sqlite） |
 | 前端 | Vue 3 · TypeScript · Vite |
 | LLM | 任意 Anthropic 兼容 Messages API（默认 DeepSeek） |
 

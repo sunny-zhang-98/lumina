@@ -80,7 +80,8 @@ pub(crate) async fn session_path(
     let branch = SessionRepository::active_branch(&state.sea_db, id)
         .await
         .map_err(|e| format!("db: {e}"))?;
-    let msgs = message::find_path(&state.sea_db, id, branch)
+    // 前端渲染用，带上 scene。
+    let msgs = message::find_path(&state.sea_db, id, branch, true)
         .await
         .map_err(|e| format!("db: {e}"))?;
     Ok(Json(serde_json::json!({ "messages": msgs })))

@@ -53,7 +53,8 @@ pub(crate) async fn get_session(
         .map_err(|e| format!("db: {e}"))?
         .ok_or_else(|| "Session not found".to_string())?;
 
-    let messages = MessageRepository::find_path(&state.sea_db, id, session.active_branch_id)
+    // 前端要画 scene 分隔线，所以带上。
+    let messages = MessageRepository::find_path(&state.sea_db, id, session.active_branch_id, true)
         .await
         .map_err(|e| format!("db: {e}"))?;
 
@@ -90,7 +91,10 @@ pub(crate) async fn get_session(
             "thinking": live.thinking(),
             "model_id": *live.model_id.read().unwrap(),
             "sop_name": *live.sop_name.read().unwrap(),
-            "mode_id": *live.mode_id.read().unwrap(),
+            // 工作模式存在库里（不在内存），进程重启也不会丢。
+            "mode_id": SessionRepository::mode_id(&state.sea_db, id)
+                .await
+                .map_err(|e| format!("db: {e}"))?,
         },
         // 实例绑定只活在内存里，所以这里读的是当前的运行时事实
         "plugin_bindings": state.plugins.bindings().bindings_of(&id.to_string()),
@@ -153,22 +157,20 @@ pub(crate) async fn set_live(
         let parsed = v
             .map(|s| Uuid::parse_str(&s).map_err(|_| format!("invalid mode_id: {s}")))
             .transpose()?;
-        *live.mode_id.write().unwrap() = parsed;
-        // 落库：不做的话刷新页面就退回角色默认模式了
-        if let Err(e) = crate::repositories::session::SessionRepository::set_mode(
-            &state.sea_db, id, parsed,
-        )
-        .await
-        {
-            eprintln!("⚠️ [sessions] 工作模式落库失败（内存已生效）: {e}");
-        }
+        // 工作模式只存库里，不存内存副本 —— 内存那份重启就没了，
+        // 界面和实际生效的模式会对不上。
+        crate::repositories::session::SessionRepository::set_mode(&state.sea_db, id, parsed)
+            .await
+            .map_err(|e| format!("db: {e}"))?;
     }
     Ok(Json(serde_json::json!({
         "ok": true,
         "thinking": live.thinking(),
         "model_id": *live.model_id.read().unwrap(),
         "sop_name": *live.sop_name.read().unwrap(),
-        "mode_id": *live.mode_id.read().unwrap(),
+        "mode_id": SessionRepository::mode_id(&state.sea_db, id)
+            .await
+            .map_err(|e| format!("db: {e}"))?,
     })))
 }
 
@@ -212,7 +214,7 @@ pub(crate) async fn list_session_turns(
     let branch = SessionRepository::active_branch(&state.sea_db, id)
         .await
         .map_err(|e| format!("db: {e}"))?;
-    let msgs = MessageRepository::find_path(&state.sea_db, id, branch)
+    let msgs = MessageRepository::find_path(&state.sea_db, id, branch, true)
         .await
         .map_err(|e| format!("db: {e}"))?;
     Ok(Json(turn_summaries(&msgs)))
@@ -345,10 +347,8 @@ pub(crate) async fn create_session(
     // 不写的话这一轮拿不到 prompt / tools。
     *state.runs.live(&session.id).sop_name.write().unwrap() = sop_name.map(str::to_string);
 
-    // 默认工作模式：内存态必须显式初始化，否则第一次读到的是 `None`，
-    // 路径 B（元工具间接调用）会一律拒绝，而界面上却显示着 SOP 配了模式。
+    // 默认工作模式：只写库。`load_mode` 每轮现读库，不读内存。
     if let Some(mid) = default_mode {
-        *state.runs.live(&session.id).mode_id.write().unwrap() = Some(mid);
         SessionRepository::set_mode(&state.sea_db, session.id, Some(mid))
             .await
             .map_err(|e| format!("db: {e}"))?;

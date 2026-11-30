@@ -29,7 +29,8 @@ use uuid::Uuid;
 pub(crate) struct CallCtx<'a> {
     pub db: &'a DatabaseConnection,
     pub session_id: Uuid,
-    pub role_id: Option<Uuid>,
+    /// 产生这条消息的流程节点 id。`None` = 用户手打的消息。
+    pub step_id: Option<Uuid>,
     pub registry: &'a ToolRegistry,
     pub pending_notifies: &'a Arc<std::sync::Mutex<HashMap<String, Arc<Notify>>>>,
     pub approvals: &'a Arc<std::sync::Mutex<HashMap<String, crate::agent::ApprovalDecision>>>,
@@ -305,7 +306,7 @@ impl<'a> InCall<'a> {
             display_name: outcome.display_name.clone(),
         }).await;
         if let Err(e) = save_tool_result(
-            self.ctx.db, self.ctx.session_id, self.ctx.role_id, self.id,
+            self.ctx.db, self.ctx.session_id, self.ctx.step_id, self.id,
             &outcome.content, outcome.render.as_ref(), is_error, outcome.display_name.as_deref(),
         ).await {
             eprintln!("⚠️ tool_result 落库失败（不影响本轮）: {e}");
@@ -329,7 +330,7 @@ impl<'a> InCall<'a> {
             display_name: name.clone(),
         }).await;
         if let Err(e) = save_tool_result(
-            self.ctx.db, self.ctx.session_id, self.ctx.role_id, self.id,
+            self.ctx.db, self.ctx.session_id, self.ctx.step_id, self.id,
             &msg, None, true, name.as_deref(),
         ).await {
             eprintln!("⚠️ tool_result 落库失败（不影响本轮）: {e}");
@@ -442,7 +443,7 @@ pub(crate) async fn resolve_tool_uses(
                 display_name: None,
             }).await;
             if let Err(e) = save_tool_result(
-                ctx.db, ctx.session_id, ctx.role_id, rest_id, &msg, None, true, None,
+                ctx.db, ctx.session_id, ctx.step_id, rest_id, &msg, None, true, None,
             ).await {
                 eprintln!("⚠️ 中断补 tool_result 落库失败（不影响本轮）: {e}");
             }
@@ -470,7 +471,7 @@ pub(crate) async fn resolve_tool_uses(
 async fn save_tool_result(
     db: &DatabaseConnection,
     session_id: Uuid,
-    role_id: Option<Uuid>,
+    step_id: Option<Uuid>,
     tool_use_id: &str,
     content: &str,
     render: Option<&ToolRender>,
@@ -498,7 +499,7 @@ async fn save_tool_result(
     // 落库**绝不失败**：结果已通过 SSE 发给前端，落库只为刷新后能重建视图。
     // 写不进去就用干净的错误信息再写一条降级记录，仍失败才放弃并上报错误 ——
     // 一条 tool_result 丢库，总好过整场对话崩掉。
-    match MessageRepository::create(db, session_id, "user", &[block], role_id, None).await {
+    match MessageRepository::create(db, session_id, "user", &[block], step_id, None, None).await {
         Ok(_) => Ok(()),
         Err(e) => {
             let fallback = serde_json::json!({
@@ -506,7 +507,7 @@ async fn save_tool_result(
                 "tool_use_id": tool_use_id,
                 "content": format!("⚠️ 工具结果未能持久化：{e}"),
             });
-            let _ = MessageRepository::create(db, session_id, "user", &[fallback], role_id, None).await;
+            let _ = MessageRepository::create(db, session_id, "user", &[fallback], step_id, None, None).await;
             Err(format!("save tool result: {e}"))
         }
     }

@@ -137,14 +137,6 @@ describe('toUiMessages', () => {
     expect(shape(messages[0]!.content)).toEqual(['tool_result'])
   })
 
-  it('每条消息各自带着 role_id —— 换角色后旧消息的说话人不能跟着变', () => {
-    const a = { ...row('assistant', [text('我是 A')]), role_id: 'role-a' }
-    const b = { ...row('assistant', [text('我是 B')]), role_id: 'role-b' }
-    const messages = toUiMessages([a, b], TOOLS)
-
-    expect(messages.map(m => m.role_id)).toEqual(['role-a', 'role-b'])
-  })
-
   it('混合行拆开：文本照常成一条用户消息，result 走归属', () => {
     // 当前后端不会这么写，但 content 是自由 JSONB，没有约束禁止
     const messages = toUiMessages(

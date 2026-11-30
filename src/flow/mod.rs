@@ -51,6 +51,7 @@ impl ExecutorRegistry {
         r.register(StepType::SwitchMode, Arc::new(executor::SwitchModeExecutor));
         r.register(StepType::SendCommand, Arc::new(executor::SendCommandExecutor));
         r.register(StepType::UserTalk, Arc::new(executor::UserTalkExecutor));
+        r.register(StepType::Prune, Arc::new(executor::PruneExecutor));
         r
     }
 

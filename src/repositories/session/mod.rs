@@ -465,8 +465,9 @@ impl MessageRepository {
         db: &DatabaseConnection,
         session_id: Uuid,
         branch_id: Option<Uuid>,
+        include_scene: bool,
     ) -> Result<Vec<crate::models::session::Message>, sea_orm::DbErr> {
-        message::find_path(db, session_id, branch_id).await
+        message::find_path(db, session_id, branch_id, include_scene).await
     }
 
     pub async fn find_by_id(
@@ -481,12 +482,13 @@ impl MessageRepository {
         session_id: Uuid,
         role: &str,
         content: &[serde_json::Value],
-        role_id: Option<Uuid>,
+        step_id: Option<Uuid>,
+        action: Option<&str>,
         model_id: Option<&str>,
     ) -> Result<crate::models::session::Message, sea_orm::DbErr> {
         // 落在会话当前分支上：不写的话新消息全进根分支，分叉里聊的话就看不到。
         let branch = SessionRepository::active_branch(db, session_id).await?;
-        message::create(db, session_id, role, content, role_id, model_id, branch).await
+        message::create(db, session_id, role, content, step_id, action, model_id, branch).await
     }
 
     pub async fn create_with_id(
@@ -495,12 +497,13 @@ impl MessageRepository {
         session_id: Uuid,
         role: &str,
         content: &[serde_json::Value],
-        role_id: Option<Uuid>,
+        step_id: Option<Uuid>,
+        action: Option<&str>,
         model_id: Option<&str>,
         usage: &crate::models::agent_types::TokenUsage,
     ) -> Result<crate::models::session::Message, sea_orm::DbErr> {
         let branch = SessionRepository::active_branch(db, session_id).await?;
-        message::create_with_id(db, id, session_id, role, content, role_id, model_id, usage, branch).await
+        message::create_with_id(db, id, session_id, role, content, step_id, action, model_id, usage, branch).await
     }
 
     pub async fn update_content(

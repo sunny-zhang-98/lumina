@@ -44,16 +44,14 @@ function isToolResult(block: ContentBlock): boolean {
 function toMessage(row: DbMessage, content: ContentBlock[]): Message {
   return {
     id: row.id,
-    // 库里只有 'user' / 'assistant' 两种；tool_result 行也是 'user' 存的，
-    // 但它在上面已被摘走，剩下的就是真正的人发的消息。
-    role: row.role === 'assistant' ? 'assistant' : 'user',
+    role: row.role as Message['role'],
     content,
     timestamp: new Date(row.created_at).getTime(),
     action: row.action ?? null,
     compress_summary: row.compress_summary ?? null,
     summarize_text: row.summarize_text ?? null,
     branch: row.branch ?? null,
-    role_id: row.role_id ?? null,
+    step_id: row.step_id ?? null,
   }
 }
 

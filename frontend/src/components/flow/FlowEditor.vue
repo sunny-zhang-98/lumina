@@ -22,6 +22,7 @@ import { ElMessage } from 'element-plus'
 import FlowUserNode from '@/components/flow/FlowUserNode.vue'
 import FlowSwitchRoleNode from '@/components/flow/FlowSwitchRoleNode.vue'
 import FlowCommandNode from '@/components/flow/FlowCommandNode.vue'
+import FlowPruneNode from '@/components/flow/FlowPruneNode.vue'
 import WorkModeEditorDialog from '@/components/WorkModeEditorDialog.vue'
 import { useSopDraft } from '@/composables/useSopDraft'
 import type { StepNode, StepType } from '@/api/flow'
@@ -90,8 +91,7 @@ async function render(): Promise<void> {
   }
   const rawNodes: Node[] = s.nodes.map(n => ({
     id: n.id,
-    type:
-      n.type === 'switch_mode' ? 'flow-role' : n.type === 'send_command' ? 'flow-command' : 'flow-user',
+    type: n.type === 'switch_mode' ? 'flow-role' : n.type === 'send_command' ? 'flow-command' : n.type === 'prune' ? 'flow-prune' : 'flow-user',
     position: { x: 0, y: 0 },
     data: {
       type: n.type,
@@ -294,6 +294,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
       <button type="button" class="btn add" :disabled="loading" @click="addStep('user_talk')">＋ 用户对话</button>
       <button type="button" class="btn add" :disabled="loading" @click="addStep('switch_mode')">＋ 切模式</button>
       <button type="button" class="btn add" :disabled="loading" @click="addStep('send_command')">＋ 发指令</button>
+      <button type="button" class="btn add" :disabled="loading" @click="addStep('prune')">＋ 清理</button>
       <span class="sep" />
       <button type="button" class="btn" @click="fitView({ padding: 0.2 })">适配视图</button>
       <button
@@ -338,6 +339,9 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
           <template #node-flow-command="slotProps">
             <FlowCommandNode v-bind="slotProps" @edit="openEditor(slotProps.id)" />
           </template>
+          <template #node-flow-prune="slotProps">
+            <FlowPruneNode v-bind="slotProps" @edit="openEditor(slotProps.id)" />
+          </template>
           <MiniMap />
         </VueFlow>
 
@@ -368,7 +372,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
     <!-- 节点编辑弹窗：三种类型各一套表单，靠 editing.type 切换 -->
     <div v-if="editing && editingId" class="modal-mask" @click.self="editingId = null">
       <div class="modal">
-        <h3>{{ editing.type === 'user_talk' ? '用户对话' : editing.type === 'switch_mode' ? '切模式' : '发指令' }}</h3>
+        <h3>{{ editing.type === 'user_talk' ? '用户对话' : editing.type === 'switch_mode' ? '切模式' : editing.type === 'prune' ? '清理过程消息' : '发指令' }}</h3>
         <label>标题
           <input v-model="form.title" />
         </label>
@@ -392,6 +396,13 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
           <div v-if="!metaEnabled" class="modes-hint">
             ⚠️ 这份 SOP 没开「元工具」，模型看不见 tool.invoke —— 这个节点切了也不会有任何效果。
           </div>
+        </label>
+
+        <label v-if="editing.type === 'prune'">清理范围
+          <p class="modes-hint">
+            把「最近一条场景记录之后」的消息里、没有打过标记的，全部标成删除。
+            打了「保留」的不动，所以摘要节点产出的那条会活下来。
+          </p>
         </label>
 
         <!--
@@ -424,6 +435,14 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
               :value="form.config.max_loops ?? ''"
               @input="form.config = { ...form.config, max_loops: Number(($event.target as HTMLInputElement).value) || undefined }"
             />
+          </label>
+          <label class="chk">
+            <input
+              type="checkbox"
+              :checked="form.config.keep_turn === true"
+              @change="form.config = { ...form.config, keep_turn: ($event.target as HTMLInputElement).checked || undefined }"
+            />
+            <span>本轮消息默认保留（不被清理节点删掉）</span>
           </label>
           <!-- 下面几项留空 = 跑的时候按会话当时的实时状态补。 -->
           <label class="chk">

@@ -554,10 +554,8 @@ async function refreshTools(): Promise<void> {
 
 // ── URL 同步 ────────────────────────────────────────────────────────────────
 //
-// 「现在在哪」写进 query，刷新能原样回来。两样都要写，因为是两根独立的轴：
-// 会话 id 决定看哪段历史；角色是用户当下的选择 —— 他可以不发消息就换角色，
-// 那一换只活在内存里，不写 URL 就会被刷新吃掉（会话的 `current_role_id` 是
-// 服务端记的**上次说话**用的角色，不是这个）。
+// 「现在在哪」写进 query，刷新能原样回来。会话 id 决定看哪段历史 —
+// 角色体系已由 SOP 取代，这里不再有「当前角色」这个轴。
 
 const route = useRoute()
 const router = useRouter()
@@ -2236,6 +2234,9 @@ onBeforeUnmount(() => {
 }
 .flow-choice.t-send_command {
   border-left-color: #10b981;
+}
+.flow-choice.t-prune {
+  border-left-color: #ef4444;
 }
 .flow-picker {
   padding: 4px 8px;

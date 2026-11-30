@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// 已知的节点类型。与 `models::flow::StepType` 保持一致。
-const KNOWN_TYPES: [&str; 3] = ["user_talk", "send_command", "switch_mode"];
+const KNOWN_TYPES: [&str; 4] = ["user_talk", "send_command", "switch_mode", "prune"];
 
 /// 校验一份 spec。`dir_name` 是它所在的目录名，用来比对 `name`。
 ///
@@ -99,6 +99,28 @@ fn check_nodes<'a>(spec: &'a SopSpec, errs: &mut Vec<String>) -> HashMap<Uuid, &
                 .unwrap_or("");
             if content.trim().is_empty() {
                 errs.push(format!("send_command 节点 {} 缺 content", node.id));
+            }
+
+            // `max_loops`：写了就必须是正整数。写 0 在运行期等于「不限制」，
+            // 但读起来像「跑 0 轮」，是个静默踩坑点，这里拦住。
+            if let Some(v) = node.config.get("max_loops") {
+                match v.as_u64() {
+                    Some(0) | None => errs.push(format!(
+                        "send_command 节点 {} 的 max_loops 必须是正整数（不限制就删掉这个字段）",
+                        node.id
+                    )),
+                    _ => {}
+                }
+            }
+
+            // `keep_turn` 只接受布尔值。
+            if let Some(v) = node.config.get("keep_turn") {
+                if !v.is_boolean() {
+                    errs.push(format!(
+                        "send_command 节点 {} 的 keep_turn 必须是 true / false",
+                        node.id
+                    ));
+                }
             }
         }
     }

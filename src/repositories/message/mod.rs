@@ -25,7 +25,7 @@ fn to_dto(m: entity::Model) -> MessageDto {
         session_id: m.session_id,
         role: m.role,
         content: blocks,
-        role_id: m.role_id,
+        step_id: m.step_id,
         model_id: m.model_id,
         created_at: m.created_at,
         input_tokens: m.input_tokens,
@@ -37,6 +37,81 @@ fn to_dto(m: entity::Model) -> MessageDto {
         summarize_text: m.summarize_text,
         branch: m.branch,
     }
+}
+
+/// 插入一条 `scene` 场景记录（流程走到 `switch_mode` 节点时调）。
+///
+/// content 只放 `{type:"scene", step_id, step_name}` —— 关键是**节点 id + 节点名**，
+/// 不带模式 id（同一个模式可能挂在多个节点上，只有节点区分得出「这次在干什么」）。
+///
+/// 它不参与 LLM 对话：`split_turns` 只认 `role == "user"`，`scene` 天然进不去任何一轮。
+/// 它的作用是让消息列表能区分「连续两次切到同一个模式」，并且**充当分段边界**。
+pub async fn create_scene(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+    step_id: Uuid,
+    step_name: &str,
+) -> Result<MessageDto, sea_orm::DbErr> {
+    let branch = crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
+    let content = vec![serde_json::json!({
+        "type": "scene",
+        "step_id": step_id,
+        "step_name": step_name,
+    })];
+    create(db, session_id, "scene", &content, Some(step_id), None, None, branch).await
+}
+
+/// 「当前场景段」= 会话里**最后一条 `scene` 消息之后**的全部消息（含那条 scene 自身）。
+///
+/// 这是 prune 与 `keep_turn` 共同的边界定义：一条 scene 之后、下一条 scene 之前
+/// 属于同一段。**不能按 `step_id` 分段** —— 同一个节点被走多次时，那几次的消息
+/// `step_id` 完全相同，靠它一捞就混在一起了。
+///
+/// 会话里一条 scene 都没有时，整段 = 全部消息。
+pub async fn current_scene_span(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+) -> Result<Vec<Uuid>, sea_orm::DbErr> {
+    let rows = Message::find()
+        .filter(entity::Column::SessionId.eq(session_id))
+        .order_by_asc(entity::Column::CreatedAt)
+        .order_by_asc(entity::Column::Id)
+        .all(db)
+        .await?;
+
+    // 从后往前找第一条 scene，它自己也算这一段。
+    let start = rows
+        .iter()
+        .rposition(|m| m.role == "scene")
+        .unwrap_or(0);
+    Ok(rows[start..].iter().map(|m| m.id).collect())
+}
+
+/// prune 节点：把「当前场景段」里**没标记**的消息全部标成 `exclude`。
+///
+/// 范围 = [`current_scene_span`]（最后一条 scene 之后，不含之前）。
+/// 只动 `action IS NULL` 的 —— 这正是「自保持消息」（`action='keep'`）能活下来的
+/// 原因，prune 不需要为它写任何特例。
+///
+/// 返回被标记的条数。
+pub async fn prune_current_scene(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+) -> Result<u64, sea_orm::DbErr> {
+    let ids = current_scene_span(db, session_id).await?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let res = Message::update_many()
+        .col_expr(
+            entity::Column::Action,
+            sea_orm::sea_query::Expr::value(Some("exclude")),
+        )
+        .filter(entity::Column::Id.is_in(ids))
+        .filter(entity::Column::Action.is_null())
+        .exec(db)
+        .await?;
+    Ok(res.rows_affected)
 }
 
 /// 查某个会话的所有消息，按创建时间排序。
@@ -122,7 +197,7 @@ pub async fn find_by_id(db: &DatabaseConnection, id: Uuid) -> Result<Option<Mess
     Ok(Message::find_by_id(id).one(db).await?.map(to_dto))
 }
 
-/// 创建一条消息（user / assistant / tool_result）。
+/// 创建一条消息（user / assistant / scene / tool_result）。
 ///
 /// `id` 与 `created_at` 必须应用层生成：SQLite 没有 gen_random_uuid() / NOW() 的列默认值。
 pub async fn create(
@@ -130,7 +205,8 @@ pub async fn create(
     session_id: Uuid,
     role: &str,
     content: &[serde_json::Value],
-    role_id: Option<Uuid>,
+    step_id: Option<Uuid>,
+    action: Option<&str>,
     model_id: Option<&str>,
     branch: Option<Uuid>,
 ) -> Result<MessageDto, sea_orm::DbErr> {
@@ -140,7 +216,8 @@ pub async fn create(
         session_id: Set(session_id),
         role: Set(role.to_string()),
         content: Set(serde_json::Value::Array(content.to_vec())),
-        role_id: Set(role_id),
+        step_id: Set(step_id),
+        action: Set(action.map(|s| s.to_string())),
         model_id: Set(model_id.map(|s| s.to_string())),
         branch: Set(branch),
         ..Default::default()
@@ -157,7 +234,8 @@ pub async fn create_with_id(
     session_id: Uuid,
     role: &str,
     content: &[serde_json::Value],
-    role_id: Option<Uuid>,
+    step_id: Option<Uuid>,
+    action: Option<&str>,
     model_id: Option<&str>,
     usage: &crate::models::agent_types::TokenUsage,
     branch: Option<Uuid>,
@@ -168,7 +246,8 @@ pub async fn create_with_id(
         session_id: Set(session_id),
         role: Set(role.to_string()),
         content: Set(serde_json::Value::Array(content.to_vec())),
-        role_id: Set(role_id),
+        step_id: Set(step_id),
+        action: Set(action.map(|s| s.to_string())),
         model_id: Set(model_id.map(|s| s.to_string())),
         branch: Set(branch),
         input_tokens: Set(usage.input_tokens as i64),
@@ -268,14 +347,23 @@ pub async fn list_compress_marked(
 /// - 否则沿 `fork_at` 回溯收集分支链「根 → 目标」，逐段拼接：
 ///   每段取该分支的消息，截断到下一段的 `fork_at`（即下一段的起点消息，
 ///   不含它自己——它已属于下一段）。
+///
+/// `include_scene` 决定要不要带 `scene` 场景记录：
+/// - **前端显示 → `true`**：那条记录要画成分隔线。
+/// - **喂 LLM → `false`**：Anthropic 的 Messages API 只认 `user` / `assistant`，
+///   带上 `scene` 直接被拒；场景记录对模型也没有任何意义。
 pub async fn find_path(
     db: &DatabaseConnection,
     session_id: Uuid,
     branch_id: Option<Uuid>,
+    include_scene: bool,
 ) -> Result<Vec<MessageDto>, sea_orm::DbErr> {
     // 全部消息（含 branch），按时间。
-    let all = Message::find()
-        .filter(entity::Column::SessionId.eq(session_id))
+    let mut q = Message::find().filter(entity::Column::SessionId.eq(session_id));
+    if !include_scene {
+        q = q.filter(entity::Column::Role.ne("scene"));
+    }
+    let all = q
         .order_by_asc(entity::Column::CreatedAt)
         .all(db)
         .await?;

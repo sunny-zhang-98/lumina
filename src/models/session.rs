@@ -42,9 +42,14 @@ pub struct SessionListItem {
 pub struct Message {
     pub id: Uuid,
     pub session_id: Uuid,
+    /// `user` / `assistant` / `scene`。`scene` 只做展示，不进 LLM 对话。
     pub role: String,
     pub content: Vec<serde_json::Value>,
-    pub role_id: Option<Uuid>,
+    /// 产生这条消息的流程节点 id（`switch_mode` 节点）。`None` = 不是流程节点产生的。
+    ///
+    /// 存节点不存模式 id：同一模式可能挂在多个节点上，只有节点区分得出
+    /// 「这一次在干什么」。要模式是谁，按它去 `sop.yaml` 反查 `config.mode_id`。
+    pub step_id: Option<Uuid>,
     pub model_id: Option<String>,
     pub created_at: DateTime<Utc>,
     /// 生成本条 assistant 消息那**一次** LLM 调用的 token 用量。

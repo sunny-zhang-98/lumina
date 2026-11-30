@@ -140,11 +140,6 @@ pub(crate) struct AppState {
     pub(crate) config_warning: Option<String>,
     /// 外部插件管理器（与 `registry` 共享同一份工具注册表）
     pub(crate) plugins: Arc<plugins::PluginManager>,
-    /// 会话角色切换广播（连到 `/api/ws` 就能收到）。
-    ///
-    /// 载荷是 `(session_id, role_id)`：流程里切角色发生在后端，前端必须靠它
-    /// 才能把选择器同步过来。连接级广播，前端按 `session_id` 自行过滤。
-    pub(crate) role_switch: tokio::sync::broadcast::Sender<(Uuid, Option<Uuid>)>,
     /// 流程运行态变更广播：`(session_id, flow_state_json)`。
     ///
     /// 节点切换 / 流程结束都推一次，前端直接替换本地 `flowState`，摆脱轮询。
@@ -184,8 +179,9 @@ pub struct UserMessageNotice {
 impl AppState {
     /// 切会话的工作模式。
     ///
-    /// 只写 `SessionLive.mode_id` 并落库到会话：工作模式只影响 `tool.invoke`
-    /// 这条路径的放行，不碰 prompt、不碰工具集，所以不需要广播给前端换角色选择器。
+    /// **只写数据库**，不存内存副本。工作模式只影响 `tool.invoke` 这条路径的放行，
+    /// 不碰 prompt、不碰工具集。以前内存里也存一份，重启后那份是空的 ——
+    /// 界面显示的「当前模式」就退回默认，跟库里实际的值对不上。
     pub(crate) async fn set_session_mode(
         &self,
         session_id: Uuid,
@@ -197,9 +193,7 @@ impl AppState {
             Some(mode_id),
         )
         .await
-        .map_err(|e| e.to_string())?;
-        *self.runs.live(&session_id).mode_id.write().unwrap() = Some(mode_id);
-        Ok(())
+        .map_err(|e| e.to_string())
     }
 
     /// 构造执行器运行时依赖（DB + run 能力 + 等待表）。
@@ -392,8 +386,6 @@ async fn main() {
             LlmClient::new(api_key, base_url, model)
         });
 
-    // 角色切换广播：小容量足够，语义是「最新值」。
-    let role_switch_tx = tokio::sync::broadcast::channel(64).0;
     // 流程状态广播：同上是「最新值」语义，容量小即可。
     let flow_state_tx = tokio::sync::broadcast::channel(64).0;
     // 用户消息广播：容量稍大，指令密集的流程别丢帧。
@@ -415,7 +407,6 @@ async fn main() {
         model_resolver,
         config_warning,
         plugins: plugin_manager,
-        role_switch: role_switch_tx,
         flow_state_tx,
         user_message_tx,
         plugin_register_token,

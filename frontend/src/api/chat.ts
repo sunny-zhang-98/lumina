@@ -2,7 +2,8 @@
 
 export interface Message {
   id: string
-  role: 'user' | 'assistant'
+  /** `scene` 是场景记录（模式在这里切换），只做展示，不进 LLM 对话。 */
+  role: 'user' | 'assistant' | 'scene'
   content: ContentBlock[]
   timestamp: number
   /** 标记：keep / compress / summarize / exclude；null/undefined = 没标记。 */
@@ -14,10 +15,12 @@ export interface Message {
   /** 属于哪条分支；null/undefined = 根分支。 */
   branch?: string | null
   /**
-   * 生成这条消息时用的角色 id。**每条各自带**，不能拿「当前选中的角色」顶替 ——
-   * 换角色之后旧消息的说话人没有变。
+   * 产生这条消息的流程节点 id（`switch_mode` 节点）。
+   *
+   * 存节点不存模式 id：同一个模式可能挂在多个节点上（前端编辑 / 后端编辑 /
+   * 用例编辑），只有节点才区分得出「这一次在干什么」。
    */
-  role_id?: string | null
+  step_id?: string | null
 }
 
 /**
@@ -101,6 +104,8 @@ export type ContentBlock =
    * 它和「继续」按钮都还在 —— 这是**耐久**的提示，不是一闪而过的 toast。
    */
   | { type: 'truncated'; level: number; maxTokens: number; reason: 'max_tokens' | 'unknown' }
+  /** 场景记录：流程切工作模式 / 走到某个节点时插的一条分隔标记。 */
+  | { type: 'scene'; step_id: string; step_name: string }
 
 /**
  * `ContentBlock` 里的工具调用块。
@@ -215,7 +220,6 @@ export interface SessionInfo {
 export interface SessionLive {
   thinking: boolean
   model_id: string | null
-  role_id: string | null
   /** 当前工作模式。`null` = 没配，元工具间接调用一律不放行。 */
   mode_id: string | null
 }
@@ -229,7 +233,6 @@ export interface SessionDetail {
    * （`id` 是它所在轮的锚点），前端渲染成一条只读卡片。
    */
   context_messages: ContextEntry[]
-  current_role_id: string | null
   /**
    * 会话级的状态勾选覆盖。**`null` 与 `[]` 意思相反，别合并**：
    * `null` = 还没覆盖，跟随角色默认；`[]` = 明确一个都不要。
@@ -326,7 +329,8 @@ export interface DbMessage {
   session_id: string
   role: string
   content: ContentBlock[]
-  role_id: string | null
+  /** 产生这条消息的流程节点 id；null = 用户手打的消息。 */
+  step_id: string | null
   created_at: string
   /**
    * 生成本条 assistant 消息那次调用的用量。其余 role 恒为 0。
@@ -1029,13 +1033,11 @@ export function startRun(sessionId: string, opts: StartRunOptions = {}): Promise
 export function openChatStream(
   sessionId: string,
   callbacks: ChatCallbacks,
-  roleId?: string,
   thinkingEnabled?: boolean,
   modelId?: string,
   trustLevel?: number,
 ): { close: () => void } {
   const params = new URLSearchParams({ session_id: sessionId })
-  if (roleId) params.set('role_id', roleId)
   if (thinkingEnabled !== undefined) params.set('thinking_enabled', String(thinkingEnabled))
   if (modelId) params.set('model_id', modelId)
   // 信任度**总是**发：新建会话时 DB 里还没有这一行，只靠落库会让首条消息

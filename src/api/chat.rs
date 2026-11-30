@@ -24,7 +24,6 @@ pub(crate) struct ChatQuery {
     /// 要跑的会话。**必填** —— 建会话与写用户消息在
     /// `POST /api/chat/message`，这里只负责「跑」。
     session_id: Option<String>,
-    role_id: Option<String>,
     /// 是否启用思考模式，默认 true
     thinking_enabled: Option<bool>,
     /// 模型 ID（如 "deepseek:deepseek-chat"），可选
@@ -201,7 +200,6 @@ pub(crate) async fn abort_run(
 #[derive(Deserialize)]
 pub(crate) struct PostMessageBody {
     session_id: Option<String>,
-    role_id: Option<String>,
     message: String,
     /// 新建会话时一并写入的实例绑定：`plugin_id` → `instance_id`。
     ///
@@ -229,13 +227,6 @@ pub(crate) async fn post_message(
     State(state): State<Arc<AppState>>,
     Json(body): Json<PostMessageBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let role_id = body
-        .role_id
-        .as_deref()
-        .map(Uuid::parse_str)
-        .transpose()
-        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid role_id".to_string()))?;
-
     let (session_id, is_new) = match body.session_id.as_deref() {
         Some(sid) => (
             Uuid::parse_str(sid)
@@ -277,7 +268,8 @@ pub(crate) async fn post_message(
         session_id,
         "user",
         &content_blocks,
-        role_id,
+        None,
+        None,
         None,
     )
     .await
@@ -344,6 +336,9 @@ pub(crate) async fn chat_stream(
             model_id: query.model_id.clone(),
             trust_level: query.trust_level,
             max_iterations: None,
+            // 用户手打的消息：不来自任何流程节点，也不打 keep。
+            step_id: None,
+            keep_turn: false,
             wait_for_idle: false,
         },
     )

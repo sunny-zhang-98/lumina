@@ -15,7 +15,7 @@ import PluginSandbox from '@/components/PluginSandbox.vue'
  */
 const props = defineProps<{
   msg: Message
-  /** 全角色表，按 `msg.role_id` 查出**这条消息**的说话人（不是当前选中的那个） */
+  /** 角色表。角色体系已由 SOP 取代，这里只为兼容旧数据保留。 */
   roles: Role[]
   /** 是否正在流式（决定思考块默认展开、末尾光标） */
   isStreaming: boolean
@@ -239,13 +239,18 @@ const actionOptions: { key: MessageAction; label: string; chip: string }[] = [
 ]
 
 /**
- * 这条消息的说话人。查不到（角色被删了）就显示「已删除角色」——
- * 绝不回落到当前选中的角色名，那会把整段历史改成同一个人说的。
+ * 这条消息所属的流程节点名。
+ *
+ * `scene` 记录自己就带着 `step_name`；其余消息按 `step_id` 去当前 SOP 的
+ * 节点表里查。查不到（节点被删、或消息本来就不来自流程）就不显示。
  */
-const roleName = computed(() => {
-  const id = props.msg.role_id
-  if (!id) return 'Agent'
-  return props.roles.find(r => r.id === id)?.name ?? '已删除角色'
+const stepName = computed(() => {
+  // content 是自由 JSON，`scene` 块不在 `ContentBlock` 联合里，读出来是宽类型。
+  // 显式收窄，而不是指望 TS 放行。
+  const scene = props.msg.content.find(b => b.type === 'scene') as
+    | { type: 'scene'; step_id?: string; step_name?: string }
+    | undefined
+  return scene?.step_name ?? ''
 })
 
 function toggleAction(key: MessageAction): void {
@@ -254,9 +259,27 @@ function toggleAction(key: MessageAction): void {
 </script>
 
 <template>
-  <div ref="rootEl" :class="['message', msg.role, { wide: hasTool }]" :data-message-id="msg.id">
+  <!-- 场景记录：模式在这里切换。只做展示，不进 LLM 对话。
+       连续两次切到同一个模式时，靠它区分成两次。 -->
+  <div
+    v-if="msg.role === 'scene'"
+    class="scene-divider"
+    :data-message-id="msg.id"
+  >
+    <span class="scene-line"></span>
+    <span class="scene-label">场景 · {{ stepName || '未知节点' }}</span>
+    <span class="scene-time">{{ formatTime() }}</span>
+    <span class="scene-line"></span>
+  </div>
+
+  <div
+    v-else
+    ref="rootEl"
+    :class="['message', msg.role, { wide: hasTool }]"
+    :data-message-id="msg.id"
+  >
     <div class="role-label">
-      {{ msg.role === 'user' ? '🧑 你' : `🤖 ${roleName}` }}
+      {{ msg.role === 'user' ? '🧑 你' : `🤖 ${stepName || 'Agent'}` }}
       <span class="time">{{ formatTime() }}</span>
 
       <!-- 消息标记：决定这条消息怎么进上下文（见 plan/多视图融合进消息轮.md）。
@@ -522,6 +545,40 @@ function toggleAction(key: MessageAction): void {
 }
 
 .time {
+  font-size: 0.7rem;
+  color: var(--ds-text-dim);
+}
+
+/* 场景记录：一条横贯整行的分隔线，标出「模式在这里换了」。
+   它不是气泡 —— 没有头像、没有内容、不可交互，只在视觉上切开前后两段。 */
+.scene-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  align-self: stretch;
+  margin: 12px 0;
+}
+
+/* 两侧的细线。用 flex:1 把中间的标签推到正中。 */
+.scene-line {
+  flex: 1;
+  height: 1px;
+  background: var(--ds-border, rgba(127, 127, 127, 0.25));
+}
+
+.scene-label {
+  flex: none;
+  font-size: 0.75rem;
+  color: var(--ds-text-dim);
+  white-space: nowrap;
+  padding: 2px 10px;
+  border: 1px solid var(--ds-border, rgba(127, 127, 127, 0.25));
+  border-radius: 999px;
+}
+
+.scene-time {
+  flex: none;
   font-size: 0.7rem;
   color: var(--ds-text-dim);
 }

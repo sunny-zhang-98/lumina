@@ -30,7 +30,10 @@ pub async fn run_agent_loop(
     sops: &crate::sop::SopRegistry,
     db: &DatabaseConnection,
     session_id: Uuid,
-    role_id: Option<Uuid>,
+    // 产生这一轮消息的流程节点 id。`None` = 用户手打的消息。
+    step_id: Option<Uuid>,
+    // 本轮落库的消息是否直接标成 `keep`（流程指令节点的 `keep_turn`）。
+    keep_turn: bool,
     role_config: Option<RoleConfig>,
     tx: crate::agent::hub::RunTx,
     pending_notifies: Arc<std::sync::Mutex<HashMap<String, Arc<Notify>>>>,
@@ -44,7 +47,6 @@ pub async fn run_agent_loop(
 ) -> Result<(), String> {
     // 根据角色配置决定使用哪些工具：有白名单则过滤，否则暴露全部工具
     let mut role_config = role_config;
-    let mut role_id = role_id;
     let mut tools = tool_list(registry, &role_config);
 
     // 会话级勾选只在这里读一次；角色默认值会在循环里随角色变化重算。
@@ -65,7 +67,8 @@ pub async fn run_agent_loop(
         .await
         .map_err(|e| format!("db: {e}"))?
         .ok_or_else(|| "session not found".to_string())?;
-    let msgs = MessageRepository::find_path(db, session_id, session.active_branch_id)
+    // 喂 LLM 的路径不带 scene —— Anthropic API 只认 user / assistant。
+    let msgs = MessageRepository::find_path(db, session_id, session.active_branch_id, false)
         .await
         .map_err(|e| format!("db: {e}"))?;
     let mut messages = apply_actions(&msgs, session.win_from, session.win_summarize);
@@ -114,7 +117,7 @@ pub async fn run_agent_loop(
             }
         }
         let call_ctx = super::tool_exec::CallCtx {
-            db, session_id, role_id, registry,
+            db, session_id, step_id, registry,
             pending_notifies: &pending_notifies, approvals: &approvals,
             tx: &tx, msg_id: &msg_id,
         };
@@ -335,7 +338,8 @@ pub async fn run_agent_loop(
             session_id,
             "assistant",
             &content_json,
-            role_id,
+            step_id,
+            if keep_turn { Some("keep") } else { None },
             None,
             &outcome.usage,
         )
@@ -401,7 +405,7 @@ pub async fn run_agent_loop(
         // ── 第六步：处理工具调用 ──
         let msg_id_str = message_id.to_string();
         let call_ctx = super::tool_exec::CallCtx {
-            db, session_id, role_id, registry,
+            db, session_id, step_id, registry,
             pending_notifies: &pending_notifies, approvals: &approvals,
             tx: &tx, msg_id: &msg_id_str,
         };

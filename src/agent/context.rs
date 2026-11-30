@@ -448,7 +448,7 @@ fn synthetic_text_message(anchor: &Message, text: String) -> Message {
         session_id: anchor.session_id,
         role: "user".to_string(),
         content: vec![serde_json::json!({ "type": "text", "text": text })],
-        role_id: anchor.role_id,
+        step_id: anchor.step_id,
         model_id: None,
         created_at: anchor.created_at,
         input_tokens: 0,
@@ -503,7 +503,8 @@ pub async fn context_token_estimate(
         .await
         .map_err(|e| format!("db: {e}"))?
         .ok_or_else(|| "session not found".to_string())?;
-    let msgs = MessageRepository::find_path(db, session_id, session.active_branch_id)
+    // 这里算的是喂 LLM 的上下文量，不带 scene（它不进上下文）。
+    let msgs = MessageRepository::find_path(db, session_id, session.active_branch_id, false)
         .await
         .map_err(|e| format!("db: {e}"))?;
     let rendered = render_messages(&msgs, session.win_from, session.win_summarize);
@@ -524,7 +525,7 @@ mod tests {
                 session_id: Uuid::nil(),
                 role: role.into(),
                 content: vec![serde_json::json!({ "type": kind, "text": "x" })],
-                role_id: None,
+                step_id: None,
                 model_id: None,
                 created_at: Utc::now(),
                 input_tokens: 0,
@@ -571,7 +572,7 @@ mod tests {
                 session_id: Uuid::nil(),
                 role: role.into(),
                 content: vec![serde_json::json!({ "type": "text", "text": text })],
-                role_id: None,
+                step_id: None,
                 model_id: None,
                 created_at: Utc::now(),
                 input_tokens: 0,

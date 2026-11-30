@@ -25,6 +25,12 @@ pub struct TurnRequest {
     pub trust_level: Option<u8>,
     /// 工具循环上限（= 流程的 max_loops）。`None` = 不限制。
     pub max_iterations: Option<u32>,
+    /// 产生这一轮消息的流程节点 id。`None` = 用户手打的消息，不来自任何节点。
+    pub step_id: Option<Uuid>,
+    /// 这一轮落库的消息是否直接标成 `keep`（= 流程指令节点的 `keep_turn`）。
+    ///
+    /// 插入时直接带上，不做事后补标。打了之后 prune 不会删它们。
+    pub keep_turn: bool,
     /// 起 run 前是否等会话里已有一轮跑完（流程发指令必须排队）。
     pub wait_for_idle: bool,
 }
@@ -84,14 +90,15 @@ pub async fn start_turn(
     if let Some(text) = req.content.clone() {
         use crate::repositories::session::MessageRepository;
         let blocks = vec![serde_json::json!({ "type": "text", "text": text })];
-        // `messages.role_id` 现在存的是工作模式 id（`work_modes.id`）。
-        let mode_now = *state.runs.live(&session_id).mode_id.read().unwrap();
+        // `step_id` 记产生这条消息的流程节点；用户手打的消息不是节点产生的，为 `None`。
+        // `keep_turn` 直接落成 `action = keep`：插入即带标记，不做后续补标。
         let msg = MessageRepository::create(
             &state.sea_db,
             session_id,
             "user",
             &blocks,
-            mode_now,
+            req.step_id,
+            if req.keep_turn { Some("keep") } else { None },
             None,
         )
         .await
@@ -186,8 +193,6 @@ pub async fn start_turn(
     let done = Arc::new(Notify::new());
     let done2 = Arc::clone(&done);
     let state2 = Arc::clone(state);
-    // 先把模式读出来：`RwLock` 的 guard 不能跨 await，拿进 spawn 里会不是 Send。
-    let mode_for_run = *state.runs.live(&session_id).mode_id.read().unwrap();
     tokio::spawn(async move {
         let _guard = guard;
         if let Err(e) = crate::agent::run_agent_loop(
@@ -197,7 +202,8 @@ pub async fn start_turn(
             &state2.sops,
             &state2.sea_db,
             session_id,
-            mode_for_run,
+            req.step_id,
+            req.keep_turn,
             role_config,
             tx,
             state2.pending_notifies.clone(),

@@ -16,7 +16,6 @@ export type ClientFrame = { type: 'ping' }
 export type ServerFrame =
   | { type: 'event'; session_id: string; seq: number; event: WsEvent }
   | { type: 'plugin_status'; event: PluginStatusEvent }
-  | { type: 'role_switch'; session_id: string; role_id: string | null }
   | { type: 'user_message'; session_id: string; message: unknown }
   | { type: 'flow_state'; session_id: string; state: unknown }
   | { type: 'pong' }

@@ -17,6 +17,7 @@ const DEFAULT_TITLE: Record<StepType, string> = {
   user_talk: '用户对话',
   send_command: '发指令',
   switch_mode: '切模式',
+  prune: '清理过程消息',
 }
 
 export function useSopDraft() {

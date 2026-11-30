@@ -12,11 +12,25 @@ pub struct Model {
     #[sea_orm(primary_key)]
     pub id: Uuid,
     pub session_id: Uuid,
-    /// `user` / `assistant`。
+    /// `user` / `assistant` / `scene`。
+    ///
+    /// `scene` 是**场景记录**：流程走到 `switch_mode` 节点时插一条，用来在消息
+    /// 列表里标出「模式在这里换了」。它不参与 LLM 对话 —— `split_turns` 只认
+    /// `role == "user"`，`scene` 天然进不去任何一轮。
+    ///
+    /// 有了它，**连续两次切到同一个模式**也能区分成两次（否则界面上看不出
+    /// 中间发生过切换）。
     pub role: String,
     /// 消息内容块数组（JSONB）。
     pub content: Json,
-    pub role_id: Option<Uuid>,
+    /// 产生这条消息的流程节点 id（`switch_mode` 节点的 UUID）。
+    ///
+    /// 存节点**不存模式 id**：同一个模式可以挂在多个节点上（前端编辑 / 后端编辑 /
+    /// 用例编辑），只有节点才区分得出「这一次在干什么」。要模式是谁，按这个
+    /// 节点 id 去 `sop.yaml` 查它的 `config.mode_id`。
+    ///
+    /// 无外键：节点只存在于文件里，库里没有对应的行。
+    pub step_id: Option<Uuid>,
     pub model_id: Option<String>,
     pub created_at: DateTimeUtc,
     /// 以下四条 token 列：仅 assistant 有意义，其余恒 0（`0` = 没拿到，非没消耗）。

@@ -20,6 +20,11 @@ pub enum StepType {
     SendCommand,
     /// 用户对话：推下游卡片，等用户点选
     UserTalk,
+    /// 清理当前场景段：把最后一条 `scene` 之后、未打标记的消息全部标成「删除」。
+    ///
+    /// 只标 `action='exclude'`，**不动物理数据**。已经标过 `keep` 的（自保持消息）
+    /// 不会被碰 —— 所以「摘要节点产出保持消息 + 本节点收尾」是一个天然的组合。
+    Prune,
 }
 
 impl StepType {
@@ -28,6 +33,7 @@ impl StepType {
             StepType::SwitchMode => "switch_mode",
             StepType::SendCommand => "send_command",
             StepType::UserTalk => "user_talk",
+            StepType::Prune => "prune",
         }
     }
 
@@ -36,6 +42,7 @@ impl StepType {
             "switch_mode" => Some(StepType::SwitchMode),
             "send_command" => Some(StepType::SendCommand),
             "user_talk" => Some(StepType::UserTalk),
+            "prune" => Some(StepType::Prune),
             _ => None,
         }
     }

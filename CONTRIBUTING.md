@@ -18,7 +18,8 @@ cd frontend && pnpm install && pnpm dev  # 前端 dev server
 
 ## 代码约定
 
-- **数据库访问一律使用 SeaORM，禁止新增 sqlx 代码。** 历史遗留的 sqlx 只允许修改（顺手迁到 SeaORM），不允许按它的样子新增。详见 README「数据访问」一节。
+- **数据库访问一律使用 SeaORM，禁止新增 sqlx 代码。** 历史遗留的 sqlx 只允许修改（顺手迁到 SeaORM），不允许按它的样子新增。详见 ARCHITECTURE「数据访问」一节。
+- **绝对禁止删库重建。** `data/lumina.db` 里是真实数据，删掉不可恢复。改表结构一律写增量迁移：加列用 `ADD COLUMN`、改列名用 `RENAME COLUMN`；确实要重建表（SQLite 不支持的类型/约束变更）必须先 `PRAGMA foreign_keys=OFF` 且放在事务外，否则 `DROP TABLE` 会顺着 `ON DELETE CASCADE` 清空子表。细节见 ARCHITECTURE「数据安全」一节。
 - 工具内部名用 `.` 分隔（如 `fs.read_file`），转 API 名时点变下划线。
 - 新增工具的实现方式见 README「添加工具」。
 
