@@ -37,9 +37,9 @@ pub trait RunRunner: Send + Sync {
     async fn record_scene(&self, session_id: Uuid, step: &crate::sop::StepNode)
         -> Result<(), String>;
 
-    /// 清理当前场景段：把最后一条 `scene` 之后、未打标记的消息标成 `exclude`。
+    /// 清理当前场景段：把最后一条 `scene` 之后、未打标记的**用户输入**标成 `exclude`。
     ///
-    /// 返回被标记的条数。只标删除，不动物理数据。
+    /// 只标锚点（`role = "user"`），助手消息跟随锚点自动消失；返回被标记的条数。
     async fn prune_scene(&self, session_id: Uuid) -> Result<u64, String>;
 }
 
@@ -152,9 +152,11 @@ impl StepExecutor for SendCommandExecutor {
 
 /// ── prune ──
 ///
-/// 把「当前场景段」里没打标记的消息全部标成删除。**只标，不删**。
+/// 把「当前场景段」里没打标记的**用户输入**标成删除。**只标，不删**。
 ///
 /// 场景段 = 会话里最后一条 `scene` 消息之后（含它自己）的全部消息。
+/// 只动 `role = "user"` 的锚点 —— 轮的处置由锚点决定，助手消息 `NULL` 自动跟随
+/// 锚点一起消失，所以不必逐条标助手。
 /// 已经标过 `keep` 的（例如摘要节点产出的自保持消息、`keep_turn` 那一轮）
 /// 不受影响 —— 所以典型的用法是：
 ///

@@ -87,11 +87,14 @@ pub async fn current_scene_span(
     Ok(rows[start..].iter().map(|m| m.id).collect())
 }
 
-/// prune 节点：把「当前场景段」里**没标记**的消息全部标成 `exclude`。
+/// prune 节点：把「当前场景段」里**没标记的用户输入**标成 `exclude`。
 ///
 /// 范围 = [`current_scene_span`]（最后一条 scene 之后，不含之前）。
-/// 只动 `action IS NULL` 的 —— 这正是「自保持消息」（`action='keep'`）能活下来的
-/// 原因，prune 不需要为它写任何特例。
+/// 只动 `role = "user"` 且 `action IS NULL` 的：
+/// - 轮的处置只看锚点（用户输入）的标记，助手消息 `NULL` 自动跟随锚点消失，
+///   所以不必也不能逐条标助手 —— 否则会破坏「助手 keep 对抗锚点 exclude」的语义。
+/// - 只动 `action IS NULL` 的，正是「自保持消息」（`action='keep'`）能活下来的原因，
+///   prune 不需要为它写任何特例。
 ///
 /// 返回被标记的条数。
 pub async fn prune_current_scene(
@@ -108,6 +111,7 @@ pub async fn prune_current_scene(
             sea_orm::sea_query::Expr::value(Some("exclude")),
         )
         .filter(entity::Column::Id.is_in(ids))
+        .filter(entity::Column::Role.eq("user"))
         .filter(entity::Column::Action.is_null())
         .exec(db)
         .await?;
