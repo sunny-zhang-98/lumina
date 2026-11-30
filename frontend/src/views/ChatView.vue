@@ -66,6 +66,7 @@ import InstructionPanel from '@/components/InstructionPanel.vue'
 import VoiceWave from '@/components/VoiceWave.vue'
 import {useInstructionMode} from '@/composables/useInstructionMode'
 import {useVoiceInput} from '@/composables/useVoiceInput'
+import {useChatScroll} from '@/composables/useChatScroll'
 import {createInstruction} from '@/api/instructions'
 import {ElMessage} from 'element-plus'
 import type {PaletteItem} from '@/components/CommandPalette.vue'
@@ -225,18 +226,17 @@ agentSocket.onFrame((frame) => {
   void refreshTools()
 })
 
-/** 「回到底部」浮标是否显示：用户往上翻、离底部一段距离时出现。 */
-const showScrollBtn = ref(false)
-/** 距底部多少像素以内算「在底部」。留余量，免得贴边时按钮反复闪。 */
-const BOTTOM_THRESHOLD = 80
-
-/** 滚动时判一次：离底部超过阈值就该给回到底部的入口。 */
-function onMessagesScroll(): void {
-  const el = messagesContainer.value
-  if (!el) return
-  const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-  showScrollBtn.value = distance > BOTTOM_THRESHOLD
-}
+// ── 滚动位置（吸底 / 锚点）───────────────────────────────────────────────────
+// 逻辑全在 composable 里：吸底与锚点互斥那条规则也在那儿解释。
+const {
+  showScrollBtn,
+  stickToBottom,
+  onScroll: onMessagesScroll,
+  scrollToBottom,
+  captureAnchor,
+  restoreScroll,
+  scrollToMessage,
+} = useChatScroll(messagesContainer)
 
 const roles = ref<Role[]>([])
 provide('roles', roles)
@@ -454,21 +454,6 @@ watch(showPluginModal, open => {
 // 搭车事件 —— 所以「没有对话在跑就收不到」这个老毛病没了。
 
 // ── Composable ──────────────────────────────────────────────────────────────
-
-// 只取 `scrollToBottom`：事件的搬运已经交给 `agentEvents` + `RunState`， TODO 抽出去
-function scrollToBottom(): void {
-  nextTick(() => {
-    const el = messagesContainer.value
-    if (!el) return
-    el.scrollTop = el.scrollHeight
-    // 再补一帧：刷新后首次渲染时布局还没定型（字体、卡片高度、flex 高度），
-    // 只滚一次会滚到「当时」的底部，内容随后撑高就又留在上面了。
-    requestAnimationFrame(() => {
-      if (!messagesContainer.value) return
-      messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
-    })
-  })
-}
 
 // ── Data loading ────────────────────────────────────────────────────────────
 
@@ -899,6 +884,10 @@ watch(isStreaming, streaming => {
  */
 async function handleSelectSession(sid: string): Promise<boolean> {
   if (isStreaming.value) return false
+  // 同一个会话的重载（标标记 / 切分支 / 外部落消息）不该把用户拽到底部，
+  // 也不该重置吸底开关 —— 换成别的会话才重新开始，直接吸底。
+  const sameSession = sessionId.value === sid
+  if (sameSession) captureAnchor()
   loadingSession.value = true
   try {
     const detail = await fetchSession(sid)
@@ -946,10 +935,16 @@ async function handleSelectSession(sid: string): Promise<boolean> {
     // 不能直接当 UI 用 —— 见 `toUiMessages` 的说明。归一后得到的形状与
     // `useChatStream` 实时流出的形状一致，审批状态也一并算好了。
     messages.value = toUiMessages(detail.messages, allTools.value)
-    // 历史一次性灌进来，列表通常直接撑满一屏。不主动滚一次的话，切过来看到的是
-    // 最早那条，下面的新内容全在视野外（`showScrollBtn` 也只在 scroll 事件里算，
-    // 这会连「回到底部」的入口都没有）。
-    scrollToBottom()
+    // 整份列表被换掉了，视口会跳回顶部。分两种情况收尾：
+    // - 切到别的会话：历史通常撑满一屏，直接吸底（`showScrollBtn` 只在 scroll
+    //   事件里算，不滚的话连「回到底部」的入口都没有）。
+    // - 同一会话重载（标标记等）：滚回用户原来看着的那条，别把人拽走。
+    if (sameSession) {
+      restoreScroll()
+    } else {
+      stickToBottom.value = true
+      scrollToBottom(true)
+    }
     contextMessages.value = detail.context_messages ?? []
     // 轮数本地就能数出来（每个用户消息 = 一轮），面板要立刻有数，不等接口
     totalTurns.value = messages.value.filter(m => m.role === 'user').length
@@ -1070,15 +1065,6 @@ function handleNewSession(): void {
 
 function uid(): string {
   return Math.random().toString(36).slice(2, 10)
-}
-
-function handleScrollTo(messageId: string): void {
-  nextTick(() => {
-    const el = messagesContainer.value?.querySelector(
-      `[data-message-id="${messageId}"]`,
-    )
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  })
 }
 
 // ── Tool approval ───────────────────────────────────────────────────────────
@@ -1203,7 +1189,8 @@ async function sendMessage(): Promise<void> {
     timestamp: Date.now(),
   })
 
-  scrollToBottom()
+  // 自己发的消息一定要看见 → 强制吸底，同时把开关打开
+  scrollToBottom(true)
 
   // 第一步：消息走 POST body 落库，换回 session_id。
   // 消息不能再进 URL —— 长消息会被 HTTP 层 431/414 拒掉（见 postMessage）。
@@ -1670,7 +1657,7 @@ onBeforeUnmount(() => {
           v-if="showScrollBtn"
           class="scroll-to-bottom"
           title="回到底部"
-          @click="scrollToBottom"
+          @click="scrollToBottom(true)"
         >↓</button>
       </div>
 
@@ -1880,7 +1867,7 @@ onBeforeUnmount(() => {
       :winSummarize="winSummarize"
       :onlyInContext="onlyInContext"
       :statuses="navStatuses"
-      @scrollTo="handleScrollTo"
+      @scrollTo="scrollToMessage"
       @setWindows="handleSetWindows"
       @bulkAction="handleBulkAction"
       @toggleOnlyInContext="onlyInContext = !onlyInContext"
