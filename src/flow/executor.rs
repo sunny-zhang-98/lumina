@@ -84,7 +84,7 @@ impl FlowCtx {
     /// 下游定义在节点自己身上（`sop.yaml` 的 `next`），不再查连线表。
     /// `jump_to` 是节点配置里的直达出口，一并算作下游去重。
     fn downstream(&self, node: &crate::sop::StepNode) -> Vec<Uuid> {
-        let mut out: Vec<Uuid> = node.next.iter().map(|e| e.target()).collect();
+        let mut out: Vec<Uuid> = node.next.clone();
         if let Some(j) = node
             .config
             .get("jump_to")

@@ -46,7 +46,6 @@ pub(crate) struct NodeItem {
 pub(crate) struct ConnectItem {
     source: Uuid,
     target: Uuid,
-    label: Option<String>,
 }
 
 /// GET /api/sops/{name} 的响应。
@@ -102,10 +101,9 @@ impl SopDetail {
             .iter()
             .filter_map(|id| s.node(*id))
             .flat_map(|n| {
-                n.next.iter().map(move |edge| ConnectItem {
+                n.next.iter().map(move |target| ConnectItem {
                     source: n.id,
-                    target: edge.target(),
-                    label: edge.label().map(str::to_string),
+                    target: *target,
                 })
             })
             .collect();

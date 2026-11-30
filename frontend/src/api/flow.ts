@@ -29,16 +29,14 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export type StepType = 'switch_mode' | 'send_command' | 'user_talk' | 'prune'
 
-/** 一条下游出口。后端允许两种写法，前端统一写 `Detailed` 形式。 */
-export type NextEdge = { target: string; label?: string | null }
-
 export interface StepNode {
   id: string
   type: StepType
   title: string
   /** 不透明配置。switch_mode 是 `{ mode_id }`，send_command 是一整套发送参数。 */
   config: Record<string, unknown>
-  next: NextEdge[]
+  /** 下游出口，就是目标节点的 id。连线不存名字，按钮文字取目标节点标题。 */
+  next: string[]
 }
 
 export interface PromptSpec {

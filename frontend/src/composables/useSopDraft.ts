@@ -10,7 +10,7 @@
  */
 import { computed, ref, shallowRef } from 'vue'
 import * as api from '@/api/flow'
-import type { NextEdge, SopSpec, StepNode, StepType } from '@/api/flow'
+import type { SopSpec, StepNode, StepType } from '@/api/flow'
 
 /** 新建节点时给的默认标题，和画布上的按钮文字对齐。 */
 const DEFAULT_TITLE: Record<StepType, string> = {
@@ -130,7 +130,7 @@ export function useSopDraft() {
   function removeNode(id: string): void {
     mutate(d => {
       d.nodes = d.nodes.filter(n => n.id !== id)
-      for (const n of d.nodes) n.next = n.next.filter(e => e.target !== id)
+      for (const n of d.nodes) n.next = n.next.filter(e => e !== id)
       // 删掉的正好是起点 → 必须换一个，否则整份 spec 不合法。
       // 这里退到第一个剩下的节点；没有节点了就留空，保存时会被校验拦下。
       if (d.entry === id) d.entry = d.nodes[0]?.id ?? ''
@@ -165,8 +165,8 @@ export function useSopDraft() {
       const n = d.nodes.find(x => x.id === source)
       if (!n) return
       // 已经���过就不重复加，否则会出现两条一模一样的出口。
-      if (n.next.some(e => e.target === target)) return
-      n.next.push({ target, label: null })
+      if (n.next.includes(target)) return
+      n.next.push(target)
     })
   }
 
@@ -174,21 +174,12 @@ export function useSopDraft() {
     mutate(d => {
       const n = d.nodes.find(x => x.id === source)
       if (!n) return
-      n.next = n.next.filter(e => e.target !== target)
-    })
-  }
-
-  function setEdgeLabel(source: string, target: string, label: string): void {
-    mutate(d => {
-      const n = d.nodes.find(x => x.id === source)
-      if (!n) return
-      const e = n.next.find(x => x.target === target)
-      if (e) e.label = label.trim() || null
+      n.next = n.next.filter(e => e !== target)
     })
   }
 
   /** 某节点的所有出口。 */
-  function edgesOf(id: string): NextEdge[] {
+  function edgesOf(id: string): string[] {
     return nodeMap.value.get(id)?.next ?? []
   }
 
@@ -278,7 +269,6 @@ export function useSopDraft() {
     setEntry,
     addEdge,
     removeEdge,
-    setEdgeLabel,
     edgesOf,
     addMode,
     updateMode,

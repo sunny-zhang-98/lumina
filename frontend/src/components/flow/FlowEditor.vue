@@ -101,13 +101,12 @@ async function render(): Promise<void> {
       isCurrent: props.currentStepId === n.id,
     },
   }))
+  // `next` 就是目标节点 id 的数组。过滤掉空值：elk 收到 id 为 null 会直接抛
+  // `Id must be a string or an integer`，整张画布就崩了。
   const rawEdges: Edge[] = s.nodes.flatMap(n =>
-    n.next.map(e => ({
-      id: edgeId(n.id, e.target),
-      source: n.id,
-      target: e.target,
-      label: e.label ?? undefined,
-    })),
+    n.next
+      .filter(Boolean)
+      .map(target => ({ id: edgeId(n.id, target), source: n.id, target })),
   )
   const pos = await layoutLR(
     rawNodes.map(n => ({ id: n.id, width: 200, height: 70 })),
@@ -163,17 +162,6 @@ function onNodesChange(changes: NodeChange[]): void {
     if (c.type !== 'remove' || !('id' in c)) continue
     draftApi.removeNode(String(c.id))
   }
-  void render()
-}
-
-/** 双击连线改显示名。留空 = 用下游节点标题。 */
-function onEdgeDblClick(e: { edge: { id: string; label?: unknown } }): void {
-  const p = parseEdgeId(e.edge.id)
-  if (!p) return
-  const cur = String(e.edge.label ?? '')
-  const next = window.prompt('这个出口的显示名（留空 = 用下游节点标题）', cur)
-  if (next === null) return
-  draftApi.setEdgeLabel(p.source, p.target, next)
   void render()
 }
 
@@ -324,7 +312,6 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
           @connect="onConnect"
           @edges-change="onEdgesChange"
           @nodes-change="onNodesChange"
-          @edge-double-click="onEdgeDblClick"
         >
           <template #node-flow-user="slotProps">
             <FlowUserNode

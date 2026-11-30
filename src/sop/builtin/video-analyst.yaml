@@ -44,8 +44,7 @@ nodes:
     title: 用户对话
     config: {}
     next:
-      - target: 4c6f3c94-f9b7-4a0e-8ec7-6c3cf7688ef1
-        label: 切换到分析
+      - 4c6f3c94-f9b7-4a0e-8ec7-6c3cf7688ef1
 
   - id: 4c6f3c94-f9b7-4a0e-8ec7-6c3cf7688ef1
     type: switch_mode

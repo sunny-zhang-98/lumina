@@ -174,7 +174,7 @@ impl FlowEngine {
         }
 
         // 合法出口有两种：①节点自己声明的 next ②jump_to 直达
-        let is_downstream = cur.next.iter().any(|e| e.target() == target_step_id);
+        let is_downstream = cur.next.iter().any(|e| *e == target_step_id);
         let is_jump = cur
             .config
             .get("jump_to")

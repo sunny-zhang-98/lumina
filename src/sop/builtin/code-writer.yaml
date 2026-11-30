@@ -1475,10 +1475,8 @@ nodes:
     title: 用户对话
     config: {}
     next:
-      - target: ae264ef6-fcd5-44a0-b9d2-43dc8cf2015d
-        label: 口语化逐个点说清
-      - target: 490d22c2-47ce-4297-9778-b5e77ca196a0
-        label: 摘要
+      - ae264ef6-fcd5-44a0-b9d2-43dc8cf2015d
+      - 490d22c2-47ce-4297-9778-b5e77ca196a0
 
   - id: ae264ef6-fcd5-44a0-b9d2-43dc8cf2015d
     type: send_command

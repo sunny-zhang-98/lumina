@@ -253,8 +253,7 @@ nodes:
     config:
       content: 你好
     next:
-      - target: 00000000-0000-0000-0000-000000000002
-        label: 继续
+      - 00000000-0000-0000-0000-000000000002
   - id: 00000000-0000-0000-0000-000000000002
     type: user_talk
     title: 结束
@@ -353,7 +352,7 @@ nodes:
         assert!(report.iter().all(|e| e.failure().is_none()), "不应失败: {:?}", report);
         let sop = report.iter().find_map(|e| e.loaded()).unwrap();
         assert_eq!(
-            sop.node(Uuid::from_u128(1)).unwrap().next[0].target(),
+            sop.node(Uuid::from_u128(1)).unwrap().next[0],
             Uuid::from_u128(2)
         );
     }

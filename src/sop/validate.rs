@@ -132,12 +132,11 @@ fn check_nodes<'a>(spec: &'a SopSpec, errs: &mut Vec<String>) -> HashMap<Uuid, &
 
 fn check_edges(spec: &SopSpec, by_id: &HashMap<Uuid, &StepNode>, errs: &mut Vec<String>) {
     for node in &spec.nodes {
-        for edge in &node.next {
-            if !by_id.contains_key(&edge.target()) {
+        for target in &node.next {
+            if !by_id.contains_key(target) {
                 errs.push(format!(
-                    "节点 {} 的连线指向不存在的节点: {}",
-                    node.id,
-                    edge.target()
+                    "节点 {} 的连线指向不存在的节点: {target}",
+                    node.id
                 ));
             }
         }
@@ -294,8 +293,8 @@ fn check_cycle(spec: &SopSpec, by_id: &HashMap<Uuid, &StepNode>, errs: &mut Vec<
             return None;
         }
 
-        for edge in &node.next {
-            let t = edge.target();
+        for t in &node.next {
+            let t = *t;
             match marks.get(&t).copied().unwrap_or(Mark::Black) {
                 Mark::Gray => {
                     // 找到环：从 path 里 to 第一次出现的位置切到末尾。
@@ -344,7 +343,7 @@ fn short(id: &Uuid) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sop::spec::{ModeDef, NextEdge, PolicyCase, PolicyDef, PromptSpec};
+    use crate::sop::spec::{ModeDef, PolicyCase, PolicyDef, PromptSpec};
 
     fn node(id: Uuid, ty: &str) -> StepNode {
         StepNode {
@@ -386,7 +385,7 @@ mod tests {
     #[test]
     fn ok_when_simple_flow() {
         let mut a = node(A, "user_talk");
-        a.next = vec![NextEdge::Bare(B)];
+        a.next = vec![B];
         let b = node(B, "user_talk");
         let spec = base_spec(vec![a, b], A);
         assert_eq!(validate(&spec, "demo"), Vec::<String>::new());
@@ -418,7 +417,7 @@ mod tests {
     #[test]
     fn detects_dangling_edge() {
         let mut a = node(A, "user_talk");
-        a.next = vec![NextEdge::Bare(Uuid::from_u128(99))];
+        a.next = vec![Uuid::from_u128(99)];
         let spec = base_spec(vec![a], A);
         let errs = validate(&spec, "demo");
         assert!(errs.iter().any(|e| e.contains("指向不存在的节点")), "实际: {errs:?}");
@@ -430,10 +429,10 @@ mod tests {
     fn detects_cycle_among_non_user_talk() {
         let mut a = node(A, "send_command");
         a.config = serde_json::json!({ "content": "hi" });
-        a.next = vec![NextEdge::Bare(B)];
+        a.next = vec![B];
         let mut b = node(B, "send_command");
         b.config = serde_json::json!({ "content": "yo" });
-        b.next = vec![NextEdge::Bare(A)];
+        b.next = vec![A];
         let spec = base_spec(vec![a, b], A);
         let errs = validate(&spec, "demo");
         assert!(errs.iter().any(|e| e.contains("存在环")), "实际: {errs:?}");
@@ -444,10 +443,10 @@ mod tests {
     #[test]
     fn cycle_through_user_talk_is_allowed() {
         let mut a = node(A, "user_talk");
-        a.next = vec![NextEdge::Bare(B)];
+        a.next = vec![B];
         let mut b = node(B, "send_command");
         b.config = serde_json::json!({ "content": "hi" });
-        b.next = vec![NextEdge::Bare(A)];
+        b.next = vec![A];
         let spec = base_spec(vec![a, b], A);
         assert_eq!(validate(&spec, "demo"), Vec::<String>::new());
     }

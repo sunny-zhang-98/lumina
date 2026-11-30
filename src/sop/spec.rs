@@ -169,9 +169,12 @@ pub struct StepNode {
     #[serde(default)]
     pub config: serde_json::Value,
 
-    /// 下游出口。空数组 = 没有下一步。
+    /// 下游出口，就是目标节点的 id。空数组 = 没有下一步。
+    ///
+    /// 连线没有自己的名字：用户看到的分支按钮文字一律取目标节点的 `title`。
+    /// 这里存一份名字就会出现「改了节点标题、按钮还写着旧名」。
     #[serde(default)]
-    pub next: Vec<NextEdge>,
+    pub next: Vec<Uuid>,
 }
 
 impl StepNode {
@@ -181,36 +184,3 @@ impl StepNode {
     }
 }
 
-/// 一条连线。
-///
-/// yaml 里允许两种写法：
-/// - `{ target: <uuid>, label: "新用户" }` —— 带用户可见的按钮文字
-/// - `<uuid>` —— 裸 id，单出口时写起来省事
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum NextEdge {
-    /// 带标签的完整形式。
-    Detailed {
-        target: Uuid,
-        #[serde(default)]
-        label: Option<String>,
-    },
-    /// 裸 id。
-    Bare(Uuid),
-}
-
-impl NextEdge {
-    pub fn target(&self) -> Uuid {
-        match self {
-            NextEdge::Detailed { target, .. } => *target,
-            NextEdge::Bare(id) => *id,
-        }
-    }
-
-    pub fn label(&self) -> Option<&str> {
-        match self {
-            NextEdge::Detailed { label, .. } => label.as_deref(),
-            NextEdge::Bare(_) => None,
-        }
-    }
-}

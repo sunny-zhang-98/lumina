@@ -152,30 +152,18 @@ nodes:
     title: 开始
     config: {}
     next:
-      - target: b9f318da-0903-453f-95f4-f65402fe49bd
-        label: 摘要
-      - target: 57da8036-39a3-49ef-88ef-5a94e8324918
-        label: 口语化
-      - target: f3764c1e-d0ca-452a-b799-adb2b5f5b73f
-        label: 审核式编辑
-      - target: 4d219348-3f14-4609-9b53-ffc8f164de4a
-        label: Auto
-      - target: f5ad7fa4-eb5d-449b-847c-295603e13c25
-        label: 只读
-      - target: ce8bff7d-89c0-4676-aeb2-184f571a55b8
-        label: vs code
-      - target: 9dbf249b-125c-4009-a700-ae9c8c63d9ce
-        label: 命令包装
-      - target: b71f02f3-97df-489b-bc56-f5df716b139b
-        label: 说清楚怎么改
-      - target: 39c1b9ca-311e-4c4c-9b01-18ecfda2a529
-        label: 简单摘要
-      - target: d57b9042-a988-45bb-be59-be4874f46d2d
-        label: 网络查询
-      - target: 8e6d5160-f594-445f-9518-2a06b894c3f2
-        label: 三角度·无术语表达
-      - target: c2b8f4d3-5e6a-4f9b-8c7d-8e9f0a1b2c3d
-        label: 只读探索
+      - b9f318da-0903-453f-95f4-f65402fe49bd
+      - 57da8036-39a3-49ef-88ef-5a94e8324918
+      - f3764c1e-d0ca-452a-b799-adb2b5f5b73f
+      - 4d219348-3f14-4609-9b53-ffc8f164de4a
+      - f5ad7fa4-eb5d-449b-847c-295603e13c25
+      - ce8bff7d-89c0-4676-aeb2-184f571a55b8
+      - 9dbf249b-125c-4009-a700-ae9c8c63d9ce
+      - b71f02f3-97df-489b-bc56-f5df716b139b
+      - 39c1b9ca-311e-4c4c-9b01-18ecfda2a529
+      - d57b9042-a988-45bb-be59-be4874f46d2d
+      - 8e6d5160-f594-445f-9518-2a06b894c3f2
+      - c2b8f4d3-5e6a-4f9b-8c7d-8e9f0a1b2c3d
 
   - id: b9f318da-0903-453f-95f4-f65402fe49bd
     type: send_command

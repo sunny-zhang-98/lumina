@@ -128,10 +128,11 @@ pub async fn flow_state(
         let mut out = Vec::new();
         let mut seen: Vec<Uuid> = Vec::new();
 
-        for edge in &cur.next {
-            let target_id = edge.target();
+        for target_id in &cur.next {
+            let target_id = *target_id;
             let Some(t) = ctx.sops.node(target_id) else { continue };
-            let mut label = edge.label().unwrap_or(&t.title).to_string();
+            // 分支按钮的文字就是目标节点的标题 —— 连线本身不存名字。
+            let mut label = t.title.clone();
             // 切工作模式节点：把目标模式名拼进 label，让流程条按钮上直接显示「切到谁」。
             if t.r#type == "switch_mode" {
                 if let Some(mid) = t
