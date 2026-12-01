@@ -54,9 +54,14 @@ pub struct SopChangedNotice {
 ///
 /// 调用点必须是「内置 SOP 已铺好、注册表已加载」之后 —— 否则启动时那批写盘
 /// 会先炸出一串事件，白跑几轮重载。
+///
+/// `on_reload` 在每份 SOP 被重新载入内存后调用，参数是它的名字。给工具注册表
+/// 用：`sop.yaml` 里的 `scripts` / `tools` / `policies` 改了，`lua.*` 那批工具
+/// 也得跟着重建 —— 内存索引换了但注册表没换，模型看到的仍是旧脚本。
 pub fn spawn(
     registry: Arc<SopRegistry>,
     tx: tokio::sync::broadcast::Sender<SopChangedNotice>,
+    on_reload: impl Fn(&str) + Send + 'static,
 ) -> std::io::Result<()> {
     let root = registry.root().to_path_buf();
     if !root.is_dir() {
@@ -104,6 +109,9 @@ pub fn spawn(
                     let Some(notice) = reload_one(&registry, &root, &name) else {
                         continue;
                     };
+                    // 内存索引已经换了，工具注册表也得跟上，否则模型手里的
+                    // `lua.*` 还是旧脚本（甚至是被删掉的那条）。
+                    on_reload(&name);
                     // 没有任何前端连着时 `send` 会返回 Err（无接收者）。这不是错误。
                     let _ = tx.send(notice);
                 }
@@ -311,7 +319,7 @@ nodes:
     fn spawn_broadcasts_on_external_write() {
         let (root, reg) = scaffold("spawn");
         let (tx, mut rx) = tokio::sync::broadcast::channel(8);
-        spawn(reg.clone(), tx).expect("监听应当能起来");
+        spawn(reg.clone(), tx, |_| {}).expect("监听应当能起来");
 
         // 给监听线程一点时间把 inotify 挂上。不等的话，紧接着的写入会漏。
         std::thread::sleep(Duration::from_millis(300));

@@ -78,6 +78,7 @@ pub use sea_orm_migration::prelude::*;
 
 mod m20261129_000001_initial;
 mod m20261201_000001_message_step_id;
+mod m20261205_000001_drop_legacy_policy_tables;
 
 /// 迁移集合。
 ///
@@ -90,6 +91,7 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m20261129_000001_initial::Migration),
             Box::new(m20261201_000001_message_step_id::Migration),
+            Box::new(m20261205_000001_drop_legacy_policy_tables::Migration),
         ]
     }
 }

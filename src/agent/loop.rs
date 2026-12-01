@@ -563,20 +563,14 @@ async fn load_mode(
         tool_policies.insert(tool.clone(), chains);
     }
 
-    // danger 是全局的，两条路径共用同一份。**两个来源叠加**：
-    //   - DB 的 `policies` 表（老的安全底线，仍然生效）
-    //   - 本 SOP 的 `spec.policies` 里 `kind: danger` 的条目
+    // danger **只来自本 SOP 文件**：`spec.policies` 里 `kind: danger` 的条目。
     //
-    // 为什么要叠加而不是二选一：SOP 是纯文件，用户随手新建一份 yaml 不该
-    // 把危险拦截整条抹掉。库里的那批是兜底，文件里的是叠加。
+    // 以前这里还叠加 DB 的 `policies` 表当兜底，现在没了 —— 策略的定义只有
+    // `sop.yaml` 一个来源，不再存在「库里有、文件里没有」这种第二真源。
+    // 代价是一份不写 danger 的 SOP 没有任何危险拦截，这是有意的：
+    // 拦截规则属于流程，跟着流程走，不该由一份看不见的全局表暗中生效。
     // danger 不需要在 `modes.*.policies` 里绑定 —— 按策略自身的 `tool` 匹配。
-    let mut global_danger: Vec<crate::agent::policy::Policy> =
-        crate::repositories::policy::find_by_kind(sea, "danger")
-            .await
-            .unwrap_or_default()
-            .iter()
-            .map(crate::agent::policy::Policy::from_row)
-            .collect();
+    let mut global_danger: Vec<crate::agent::policy::Policy> = Vec::new();
 
     for (key, def) in &sop.spec.policies {
         if def.kind != "danger" {

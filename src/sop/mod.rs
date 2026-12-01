@@ -36,12 +36,17 @@ use uuid::Uuid;
 /// 它和磁盘允许短暂不一致 —— 外部编辑器改了文件，要等文件监听（`watch`）
 /// 把新内容推上来才可见。这是设计：**接口（`api::sops`）永远现扫盘，
 /// 内存这份只服务运行中的流程，不该中途换掉它手上的 `Arc`**。
+///
+/// `Clone` 是**共享**而非复制：三个内部容器都装进 `Arc`，克隆出来的表
+/// 与原件指向同一份数据。工具（`policy.*` / `luamgr.*`）要把它塞进
+/// `Arc<dyn Tool>` 里长期持有，所以需要这个 `Clone`。
+#[derive(Clone)]
 pub struct SopRegistry {
     root: PathBuf,
-    sop_by_name: RwLock<HashMap<String, Arc<LoadedSop>>>,
+    sop_by_name: Arc<RwLock<HashMap<String, Arc<LoadedSop>>>>,
     /// `节点 id → SOP 名`。节点 id 全局唯一时才能直接反查；
     /// 不唯一时只保留第一个，并在加载报告里告警（见 `load_report`）。
-    step_index: RwLock<HashMap<Uuid, String>>,
+    step_index: Arc<RwLock<HashMap<Uuid, String>>>,
     /// 写盘串行化：一个 SOP 一根锁。
     ///
     /// 只锁磁盘写入（读盘 → 改 → 写 tmp → rename → 换索引），不锁内存索引 ——
@@ -53,7 +58,7 @@ pub struct SopRegistry {
     ///
     /// 用 `std::sync::Mutex` 而不是 tokio 的：写盘全程是同步 `std::fs`，
     /// 持锁期间没有任何 `await`，不需要异步锁。
-    write_locks: RwLock<HashMap<String, Arc<std::sync::Mutex<()>>>>,
+    write_locks: Arc<RwLock<HashMap<String, Arc<std::sync::Mutex<()>>>>>,
 }
 
 impl SopRegistry {
@@ -61,9 +66,9 @@ impl SopRegistry {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
-            sop_by_name: RwLock::new(HashMap::new()),
-            step_index: RwLock::new(HashMap::new()),
-            write_locks: RwLock::new(HashMap::new()),
+            sop_by_name: Arc::new(RwLock::new(HashMap::new())),
+            step_index: Arc::new(RwLock::new(HashMap::new())),
+            write_locks: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -100,9 +105,9 @@ impl SopRegistry {
         (
             Self {
                 root,
-                sop_by_name: RwLock::new(by_name),
-                step_index: RwLock::new(step_index),
-                write_locks: RwLock::new(HashMap::new()),
+                sop_by_name: Arc::new(RwLock::new(by_name)),
+                step_index: Arc::new(RwLock::new(step_index)),
+                write_locks: Arc::new(RwLock::new(HashMap::new())),
             },
             report,
         )

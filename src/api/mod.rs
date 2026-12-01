@@ -13,7 +13,6 @@ pub mod instructions;
 pub mod lua_tools;
 pub mod misc;
 pub mod plugins;
-pub mod policies;
 pub mod sessions;
 pub mod sops;
 pub mod tools;

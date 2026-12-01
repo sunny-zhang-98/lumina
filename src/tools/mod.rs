@@ -13,6 +13,7 @@ pub mod lua;
 pub mod luatool;
 pub mod meta;
 pub mod policy;
+pub mod sopctx;
 
 // ── 工具名称转换 ──────────────────────────────────────────────────────────
 // Anthropic API 要求工具名用下划线（fs_read_file），内部使用点号（fs.read_file）
@@ -231,7 +232,6 @@ pub trait Tool: Send + Sync {
     }
 
     /// 本工具来自谁：`(namespace, plugin_id)`。内置工具返回 `None`。
-    ///
     /// 两个值必须分开报，因为**它们不再是同一个东西**：一条连接可以同时拥有
     /// `fs.*` 和 `web.*`（一个本地环境客户端），而「谁在提供服务」始终只有那一个
     /// `plugin_id` —— 断线摘工具、会话绑定实例、状态快照，全都按 `plugin_id` 走。
@@ -239,6 +239,15 @@ pub trait Tool: Send + Sync {
     /// 注册表拿这个建「命名空间 → 提供者」的归属表，因此摘除可以按提供者做，
     /// 而不是按名字前缀猜。
     fn plugin_origin(&self) -> Option<(&str, &str)> {
+        None
+    }
+
+    /// 若这是一个 Lua 组合工具，返回它自己。
+    ///
+    /// 给 `luatool::sync_spec` 用：它得知道「registry 里哪些 `lua.*` 属于
+    /// 这份 SOP」，才能在脚本被删 / 改名后把陈旧的注册摘掉。用 downcast 而不是
+    /// 在注册表里另存一张归属表 —— 工具本来就该能说出自己是谁。
+    fn as_lua(&self) -> Option<&crate::tools::luatool::tool::LuaTool> {
         None
     }
 }
@@ -543,14 +552,18 @@ impl Default for ToolRegistry {
 /// 但**面向主系统自身数据**的内部工具仍注册在这里 —— 经验系统就是第一个：
 /// 它的表存在主系统的 PG 里，不该下发到客户端，所以是内置工具。
 /// 需要 `sea_db` 正是因为这些工具要读写主系统自己的库（经验系统已全走 SeaORM）。
-pub fn create_registry(sea_db: &sea_orm::DatabaseConnection) -> ToolRegistry {
+pub fn create_registry(
+    sea_db: &sea_orm::DatabaseConnection,
+    sops: &crate::sop::SopRegistry,
+) -> ToolRegistry {
     let registry = ToolRegistry::new();
     exp::register_all(&registry, sea_db);
     default::register_all(&registry, sea_db);
     meta::register_all(&registry, sea_db);
-    policy::register_all(&registry, sea_db);
-    // 组合工具：luamgr.* 先注册；已有的行由 main 启动时异步补注册
-    luatool::register_all(&registry, sea_db, &[]);
+    policy::register_all(&registry, sea_db, sops);
+    // 组合工具管理工具 + SOP 里已有的 scripts
+    luatool::register_all(&registry, sops, sea_db);
+    luatool::register_all_scripts(&registry, sops);
     registry
 }
 

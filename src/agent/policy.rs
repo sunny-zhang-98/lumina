@@ -25,18 +25,6 @@ pub struct Policy {
     pub script: String,
 }
 
-impl Policy {
-    /// 从库里的行转过来。
-    pub fn from_row(m: &crate::repositories::policy::Model) -> Self {
-        Self {
-            name: m.name.clone(),
-            tool: m.tool.clone(),
-            kind: m.kind.clone(),
-            script: m.script.clone(),
-        }
-    }
-}
-
 /// 一个工具挂的三条链，元素是策略脚本。
 #[derive(Debug, Clone, Default)]
 pub struct Chains {

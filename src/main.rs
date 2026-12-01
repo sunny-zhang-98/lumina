@@ -331,23 +331,9 @@ async fn main() {
         .unwrap_or_else(|_| "https://api.deepseek.com/anthropic".to_string());
     let model = std::env::var("LLM_MODEL").unwrap_or_else(|_| "deepseek-chat".to_string());
 
-    // 内置工具注册表。PluginManager 拿到它的克隆，二者共享同一份内部状态
-    let registry = tools::create_registry(&sea_db);
-
-    // 组合工具：库表里已有的行在启动时补注册（create_registry 是同步的，查库在这里做）
-    match repositories::lua_tool::list(&sea_db).await {
-        Ok(rows) => {
-            for row in &rows {
-                if let Err(e) = tools::luatool::register_row(&registry, row, &sea_db) {
-                    eprintln!("⚠️ 注册组合工具 `{}` 失败：{e}", row.name);
-                }
-            }
-            if !rows.is_empty() {
-                println!("✅ 已加载 {} 个组合工具", rows.len());
-            }
-        }
-        Err(e) => eprintln!("⚠️ 读取 lua_tools 失败：{e}"),
-    }
+    // 内置工具注册表。PluginManager 拿到它的克隆，二者共享同一份内部状态。
+    // 组合工具（`lua.*`）也在这步注册 —— 它们的脚本住在各份 SOP 的 `scripts` 里。
+    let registry = tools::create_registry(&sea_db, &sops);
 
     let plugin_manager = Arc::new(plugins::PluginManager::new(registry.clone(), sea_db.clone()));
 
@@ -421,7 +407,33 @@ async fn main() {
     //
     // 监听起不来不算致命：接口每次现扫盘，读写都不受影响，只是内存快照要等
     // 手动 `POST /api/sops/reload` 才更新。所以这里只告警，不中断启动。
-    if let Err(e) = sop::watch::spawn(state.sops.clone(), state.sop_changed_tx.clone()) {
+    if let Err(e) = sop::watch::spawn(
+        state.sops.clone(),
+        state.sop_changed_tx.clone(),
+        {
+            let registry = state.registry.clone();
+            let sops = state.sops.clone();
+            move |name: &str| {
+                // 脚本可能被删了：先摘掉这份 SOP 名下所有 `lua.*`，
+                // 再按新内容重新注册，避免删掉的工具留在 registry 里。
+                let gone: Vec<String> = registry
+                    .all_names()
+                    .into_iter()
+                    .filter(|n| n.starts_with("lua."))
+                    .filter(|n| {
+                        sops.get(name)
+                            .is_some_and(|s| !s.spec.scripts.contains_key(&n["lua.".len()..]))
+                    })
+                    .collect();
+                for n in gone {
+                    registry.unregister(&n);
+                }
+                if let Some(sop) = sops.get(name) {
+                    tools::luatool::sync_spec(&registry, &sops, &sop.spec);
+                }
+            }
+        },
+    ) {
         eprintln!("⚠️ SOP 文件监听未启用（外部改动需手动 POST /api/sops/reload）: {e}");
     }
 
@@ -455,18 +467,6 @@ async fn main() {
             axum::routing::post(api::plugins::probe_plugin_states),
         )
         .route("/api/plugin-ws", get(api::plugins::plugin_ws))
-        .route("/api/policies", get(api::policies::list_policies).post(api::policies::create_policy))
-        .route(
-            "/api/policies/{id}",
-            put(api::policies::update_policy).delete(api::policies::delete_policy),
-        )
-        .route("/api/policies/history-inputs", get(api::policies::history_inputs))
-        .route("/api/policies/{id}/cases", axum::routing::post(api::policies::create_case))
-        .route("/api/policies/{id}/test", axum::routing::post(api::policies::test_policy))
-        .route(
-            "/api/policies/cases/{case_id}",
-            put(api::policies::update_case).delete(api::policies::delete_case),
-        )
         .route("/api/instructions", get(api::instructions::list).post(api::instructions::create))
         .route("/api/instructions/suggest", get(api::instructions::suggest))
         .route(
@@ -493,7 +493,7 @@ async fn main() {
             get(api::lua_tools::list).post(api::lua_tools::create),
         )
         .route(
-            "/api/lua-tools/{id}",
+            "/api/lua-tools/{name}",
             put(api::lua_tools::update).delete(api::lua_tools::delete),
         )
         .route("/api/sessions", get(api::sessions::list_sessions).post(api::sessions::create_session))

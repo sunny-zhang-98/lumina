@@ -1,45 +1,107 @@
 //! `LuaTool`：一段 Lua 脚本编排既有工具，对外表现为一个工具。
 //!
-//! - `def` 在构造时从 DB 行拼死；元信息改了要「删旧注册新」，不是原地改。
-//! - `execute` 每次新建 Lua 实例、现读 DB 脚本，注入 `tool(name, args)` 宿主函数。
+//! - **脚本来源是 SOP 文件**：`sop.yaml` 的 `scripts` 表里，key 就是工具名
+//!   （注册为 `lua.<key>`）。DB 里没有组合工具了 —— 角色被 SOP 取代之后，
+//!   组合工具也跟着进了文件。
+//! - `def` 在构造时从 spec 里的定义拼死；改了元信息要「删旧注册新」。
+//! - `execute` 每次现读 SOP（内存快照），脚本改了下次调用即生效。
 
 use async_trait::async_trait;
 use serde_json::Value;
+use std::sync::Arc;
 
-use crate::repositories::lua_tool::Model;
+use crate::sop::SopRegistry;
 use crate::tools::{Tool, ToolDef, ToolRegistry};
 
 pub struct LuaTool {
     def: ToolDef,
-    /// 组合工具在 DB 里的 id，`execute` 时按它现读脚本。
-    id: uuid::Uuid,
-    db: sea_orm::DatabaseConnection,
+    /// 脚本在 `SopSpec.scripts` 里的 key（不带 `lua.` 前缀）。
+    key: String,
+    /// 脚本属于哪份 SOP。
+    sop_name: String,
+    sops: SopRegistry,
     registry: ToolRegistry,
-}
-
-impl LuaTool {
-    /// 从 DB 行拼出实例。`def` 在这里定死。
-    pub fn from_model(
-        row: &Model,
-        db: sea_orm::DatabaseConnection,
-        registry: ToolRegistry,
-    ) -> Self {
-        let def = ToolDef {
-            // DB 里只存 local 名，命名空间由这里统一加
-            name: format!("{NAMESPACE}.{}", row.name),
-            chinese_name: row.chinese_name.clone(),
-            group: row.group.clone(),
-            description: row.description.clone(),
-            parameters: row.parameters.clone(),
-            params_html: row.params_html.clone().unwrap_or_default(),
-            result_html: row.result_html.clone().unwrap_or_default(),
-        };
-        Self { def, id: row.id, db, registry }
-    }
 }
 
 /// 组合工具固定的命名空间。
 pub const NAMESPACE: &str = "lua";
+
+/// `SopSpec.scripts` 里一条定义的强类型视图。
+///
+/// 存成 `Value` 是为了让手写 `sop.yaml` 时不必凑齐所有字段；
+/// 这里反序列化时全部给默认值，只要求 `script` 有内容。
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, Default)]
+pub struct ScriptDef {
+    #[serde(default)]
+    pub chinese_name: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub parameters: Value,
+    #[serde(default)]
+    pub script: String,
+    #[serde(default)]
+    pub params_html: Option<String>,
+    #[serde(default)]
+    pub result_html: Option<String>,
+}
+
+impl ScriptDef {
+    /// 从一个 `Value` 解析。解析失败返回可读错误。
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        serde_json::from_value(v.clone())
+            .map_err(|e| format!("scripts 里的定义格式不对：{e}"))
+    }
+}
+
+impl LuaTool {
+    /// 从 SOP + key 拼出实例。`def` 在这里定死。
+    pub fn from_script(
+        sop_name: &str,
+        key: &str,
+        def: &ScriptDef,
+        sops: SopRegistry,
+        registry: ToolRegistry,
+    ) -> Self {
+        let parameters = if def.parameters.is_object() {
+            def.parameters.clone()
+        } else {
+            serde_json::json!({"type": "object", "properties": {}})
+        };
+        let tool_def = ToolDef {
+            name: format!("{NAMESPACE}.{key}"),
+            chinese_name: if def.chinese_name.is_empty() {
+                key.to_string()
+            } else {
+                def.chinese_name.clone()
+            },
+            group: def.group.clone(),
+            description: def.description.clone(),
+            parameters,
+            params_html: def.params_html.clone().unwrap_or_default(),
+            result_html: def.result_html.clone().unwrap_or_default(),
+        };
+        Self {
+            def: tool_def,
+            key: key.to_string(),
+            sop_name: sop_name.to_string(),
+            sops,
+            registry,
+        }
+    }
+
+    /// 脚本在 `SopSpec.scripts` 里的 key（不带 `lua.` 前缀）。
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// 脚本属于哪份 SOP。
+    pub fn sop_name(&self) -> &str {
+        &self.sop_name
+    }
+}
 
 #[async_trait]
 impl Tool for LuaTool {
@@ -47,13 +109,23 @@ impl Tool for LuaTool {
         &self.def
     }
 
+    fn as_lua(&self) -> Option<&LuaTool> {
+        Some(self)
+    }
+
     async fn execute(&self, input: Value) -> Result<String, String> {
-        // 现读脚本：DB 是唯一真源，改了就这次生效
-        let row = crate::repositories::lua_tool::find(&self.db, self.id)
-            .await
-            .map_err(|e| format!("读取组合工具失败: {e}"))?
-            .ok_or_else(|| format!("组合工具 `{}` 已不存在", self.def.name))?;
-        run_script(&row.script, input, self.registry.clone()).await
+        // 现读内存快照：SOP 改了（热加载 / 工具写入）这次就生效。
+        let sop = self
+            .sops
+            .get(&self.sop_name)
+            .ok_or_else(|| format!("组合工具所属的 SOP `{}` 已不存在", self.sop_name))?;
+        let raw = sop
+            .spec
+            .scripts
+            .get(&self.key)
+            .ok_or_else(|| format!("SOP `{}` 里已没有脚本 `{}`", self.sop_name, self.key))?;
+        let def = ScriptDef::parse(raw)?;
+        run_script(&def.script, input, self.registry.clone()).await
     }
 }
 
