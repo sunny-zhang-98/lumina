@@ -1,7 +1,13 @@
 //! SOP（作业规程）—— 纯文件定义。
 //!
-//! 本模块当前只做**加载**：扫描 `~/.lumina/sops/`，把每个子目录的 `sop.yaml`
-//! 解析、校验、放进内存。写文件 / 热重载 / 脚本工具注册 / 流程引擎接入都不在这里。
+//! 文件住 `~/.lumina/sops/<name>/sop.yaml`。本模块负责：
+//!
+//! - **加载**：[`SopRegistry`] 扫目录、解析、校验、建内存索引；
+//! - **写入**：`save` / `update` / `remove` 落盘并同步索引，每份 SOP 一把写锁；
+//! - **热加载**：[`watch`] 盯住目录，外部编辑器改了文件就把新内容推上来。
+//!
+//! 目录是**共享**的：不做跨进程独占锁，别人随时能改。冲突靠写前比指纹
+//! （`expect_hash`）挡，不靠锁挡。
 //!
 //! 入口是 [`SopRegistry::load_default`]。
 
@@ -10,10 +16,12 @@ pub mod load;
 pub mod spec;
 pub mod store;
 pub mod validate;
+pub mod watch;
 
 pub use load::{load_dir, LoadFailure, LoadReport, LoadedSop, SopEntry};
 pub use spec::{SopSpec, StepNode, ToolPerm};
-pub use store::{DirLock, StoreError};
+pub use store::StoreError;
+pub use watch::SopChangedNotice;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,14 +30,30 @@ use uuid::Uuid;
 
 /// 全部已加载 SOP 的内存索引。
 ///
-/// 设计点：读路径全部走内存，不碰磁盘。目前是只读的（加载一次），
-/// 写 / 重载留给后续阶段，所以这里只暴露 `load_*` 与只读查询。
+/// **定位是「运行时快照」**：读路径（流程引擎取节点）走内存，不碰磁盘；
+/// 写路径（`save` / `update` / `remove`）由这里统一落盘并同步索引。
+///
+/// 它和磁盘允许短暂不一致 —— 外部编辑器改了文件，要等文件监听（`watch`）
+/// 把新内容推上来才可见。这是设计：**接口（`api::sops`）永远现扫盘，
+/// 内存这份只服务运行中的流程，不该中途换掉它手上的 `Arc`**。
 pub struct SopRegistry {
     root: PathBuf,
     sop_by_name: RwLock<HashMap<String, Arc<LoadedSop>>>,
     /// `节点 id → SOP 名`。节点 id 全局唯一时才能直接反查；
     /// 不唯一时只保留第一个，并在加载报告里告警（见 `load_report`）。
     step_index: RwLock<HashMap<Uuid, String>>,
+    /// 写盘串行化：一个 SOP 一根锁。
+    ///
+    /// 只锁磁盘写入（读盘 → 改 → 写 tmp → rename → 换索引），不锁内存索引 ——
+    /// 那两把 `RwLock` 各管各的。粒度是每份 SOP 一根，不同 SOP 可并行写：
+    /// 唯一会撞的是同一份 SOP 的两个写请求，那时它们本来就该排队。
+    ///
+    /// 为什么必须有：`store::save` 是「读-改-写回整份」，两个请求交错跑就会
+    /// 各写各的 tmp、后 rename 的吃掉先 rename 的。
+    ///
+    /// 用 `std::sync::Mutex` 而不是 tokio 的：写盘全程是同步 `std::fs`，
+    /// 持锁期间没有任何 `await`，不需要异步锁。
+    write_locks: RwLock<HashMap<String, Arc<std::sync::Mutex<()>>>>,
 }
 
 impl SopRegistry {
@@ -39,6 +63,7 @@ impl SopRegistry {
             root: root.into(),
             sop_by_name: RwLock::new(HashMap::new()),
             step_index: RwLock::new(HashMap::new()),
+            write_locks: RwLock::new(HashMap::new()),
         }
     }
 
@@ -77,6 +102,7 @@ impl SopRegistry {
                 root,
                 sop_by_name: RwLock::new(by_name),
                 step_index: RwLock::new(step_index),
+                write_locks: RwLock::new(HashMap::new()),
             },
             report,
         )
@@ -126,16 +152,42 @@ impl SopRegistry {
         self.len() == 0
     }
 
+    /// 取某份 SOP 的写锁。所有「写盘」动作都必须先拿到它。
+    ///
+    /// **取锁顺序**：读锁表 → clone `Arc` → **释放锁表** → 再 lock 那把 `Arc`。
+    /// 绝不能持着锁表的锁去 lock `Arc`（锁表会被长期占用）。
+    ///
+    /// 锁项**只增不删**：`remove` 之后保留，重名新建时复用。数量就是出现过的
+    /// SOP 名字数（几十个），可忽略；换来的是「同一名字永远同一把锁」，
+    /// 避免删了再加时两个线程各拿一把新锁并发写。
+    ///
+    /// `pub(super)`：热加载（[`watch`]）也要拿它 —— 那边「读盘 → 换索引」
+    /// 同样不能和写盘交错。
+    pub(super) fn write_lock(&self, name: &str) -> Arc<std::sync::Mutex<()>> {
+        let mut m = self
+            .write_locks
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        m.entry(name.to_string())
+            .or_insert_with(|| Arc::new(std::sync::Mutex::new(())))
+            .clone()
+    }
+
     /// 写一份 SOP 到磁盘并重建索引。
     ///
     /// `expect_hash` 见 [`store::save`]。写盘成功但重建索引失败（理论上不会，
     /// 因为 save 内部已经重新解析过）时，内存保持旧状态 —— 宁可和磁盘短暂
     /// 不一致，也不要留一份半残的索引。
+    ///
+    /// 全程持本份 SOP 的写锁：`store::save` 是「读盘 → 比对指纹 → 写 tmp →
+    /// rename」，两个请求交错跑会各写各的 tmp，后 rename 的吃掉先的。
     pub fn save(
         &self,
         spec: &SopSpec,
         expect_hash: Option<&str>,
     ) -> Result<(), store::StoreError> {
+        let lock = self.write_lock(&spec.name);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let loaded = store::save(&self.root, spec, expect_hash)?;
         self.insert_loaded(loaded);
         Ok(())
@@ -147,6 +199,9 @@ impl SopRegistry {
     /// 写回都在 `store::update` 里完成。前端因此不需要把整份 spec 回传。
     ///
     /// `edit` 里顺手做校验，返回 `Err(错误列表)` 就整份不写盘。
+    ///
+    /// 「读盘 → 比指纹」和后面的「写回」必须在同一把锁里 —— 中间被别人插一脚
+    /// 就成了先比较、再覆盖别人的改动。
     pub fn update<F>(
         &self,
         name: &str,
@@ -156,6 +211,8 @@ impl SopRegistry {
     where
         F: FnOnce(&mut SopSpec) -> Result<(), Vec<String>>,
     {
+        let lock = self.write_lock(name);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let loaded = store::update(&self.root, name, expect_hash, edit)?;
         self.insert_loaded(loaded);
         Ok(())
@@ -164,6 +221,11 @@ impl SopRegistry {
     /// 重新扫一遍整个根目录，全量替换内存索引。
     ///
     /// 返回本次扫描的报告（含失败项），由调用方打日志或报给前端。
+    ///
+    /// **兜底接口**，正常路径由文件监听（[`watch`]）驱动。这里不逐份拿写锁：
+    /// 它要在一次扫描里覆盖所有 SOP，逐个加锁既慢又没法表达「整批原子」。
+    /// 代价是：和正在进行的写盘并发时，可能用刚读到的旧磁盘内容盖掉新索引。
+    /// 手动触发、且有监听兜底的场景下，这个窗口可以接受。
     pub fn reload(&self) -> LoadReport {
         let report = load_dir(&self.root);
         let mut by_name = HashMap::new();
@@ -185,7 +247,12 @@ impl SopRegistry {
     }
 
     /// 删一份 SOP：删目录 + 摘掉内存索引。
+    ///
+    /// 持本份 SOP 的写锁 —— 删目录和写文件是同一份资源的两种操作，
+    /// 交错跑会「写完才发现目录已被删掉」。
     pub fn remove(&self, name: &str) -> Result<(), store::StoreError> {
+        let lock = self.write_lock(name);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         store::remove(&self.root, name)?;
         if let Ok(mut m) = self.sop_by_name.write() {
             m.remove(name);
@@ -196,8 +263,24 @@ impl SopRegistry {
         Ok(())
     }
 
+    /// 从内存索引里摘掉一份 SOP（磁盘上的文件已经没了）。
+    ///
+    /// 只动索引，不碰磁盘 —— 删文件是 [`Self::remove`] 的事，这里处理的是
+    /// 「被别人删掉了」这种情况。
+    pub fn forget(&self, name: &str) {
+        if let Ok(mut m) = self.sop_by_name.write() {
+            m.remove(name);
+        }
+        if let Ok(mut idx) = self.step_index.write() {
+            idx.retain(|_, v| v != name);
+        }
+    }
+
     /// 往索引里塞一份已加载的 SOP（同名覆盖）。
-    fn insert_loaded(&self, sop: LoadedSop) {
+    ///
+    /// `pub(super)`：给 [`watch`] 用 —— 热加载绕过 `save` 的写锁，
+    /// 因为它本来就只是「把磁盘上已有的东西搬进内存」，不写盘。
+    pub(super) fn insert_loaded(&self, sop: LoadedSop) {
         let name = sop.spec.name.clone();
         let ids: Vec<Uuid> = sop.order.clone();
         if let Ok(mut idx) = self.step_index.write() {

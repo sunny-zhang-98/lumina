@@ -13,11 +13,26 @@ export type ClientFrame = { type: 'ping' }
  * `event` 帧里那个 `event` 字段**嵌了一层**（`frame.event`），跟后端故意的设计对齐 ——
  * 里面是原封不动的 `SseEvent`，和 SSE 时代那套类型一模一样，所以分派逻辑不用重写。
  */
+/** 一份 SOP 被外部改了 / 删了。字段与后端 `sop::SopChangedNotice` 一一对应。 */
+export interface SopChangedNotice {
+  /** SOP 名（等于目录名）。 */
+  name: string
+  /** 新内容的指纹。`ok: false` 时为空。 */
+  fingerprint: string
+  /** 内容是否可用。`false` = YAML 坏了（内存里仍是旧版）或文件被删了。 */
+  ok: boolean
+  /** 文件被删了（与「YAML 坏了」区分：一个是没了，一个是有人在改但改坏了）。 */
+  deleted: boolean
+  /** `ok: false` 时的逐条原因。 */
+  errors: string[]
+}
+
 export type ServerFrame =
   | { type: 'event'; session_id: string; seq: number; event: WsEvent }
   | { type: 'plugin_status'; event: PluginStatusEvent }
   | { type: 'user_message'; session_id: string; message: unknown }
   | { type: 'flow_state'; session_id: string; state: unknown }
+  | { type: 'sop_changed'; notice: SopChangedNotice }
   | { type: 'pong' }
   | { type: 'error'; message: string }
 

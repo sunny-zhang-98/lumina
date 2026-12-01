@@ -115,9 +115,6 @@ pub(crate) struct AppState {
     pub(crate) sea_db: sea_orm::DatabaseConnection,
     /// 已加载的 SOP。启动时扫一次 `~/.lumina/sops/`，之后只读内存。
     pub(crate) sops: Arc<sop::SopRegistry>,
-    /// SOP 目录的独占锁。`None` = 没抢到（另一个实例在跑），写接口会拒绝。
-    /// 只在进程存活期间有效，drop 时自动删锁文件。
-    pub(crate) sop_lock: Option<sop::DirLock>,
     /// key=tool_use_id, 审批完成后 approve_tool 通过它唤醒 agent loop
     pub(crate) pending_notifies: Arc<std::sync::Mutex<HashMap<String, Arc<Notify>>>>,
     /// **审批决定表**：key = tool_use_id → 用户决定。
@@ -149,6 +146,12 @@ pub(crate) struct AppState {
     /// 前端自己发消息时会乐观插入气泡，但**流程发指令**没有点击动作 ——
     /// 后端直接以 user 身份落库，前端只能靠这条事件才知道冒出了一句用户话。
     pub(crate) user_message_tx: tokio::sync::broadcast::Sender<UserMessageNotice>,
+    /// SOP 文件被外部改动 / 删除的广播。
+    ///
+    /// 目录是共享的，外部编辑器随时能改 `sop.yaml`。改了之后由 `sop::watch`
+    /// 把新内容推进内存索引，同时发这条，前端据此决定是「自动同步」还是
+    /// 「弹三选一」（正改着、有未保存改动时不能替用户选）。
+    pub(crate) sop_changed_tx: tokio::sync::broadcast::Sender<sop::SopChangedNotice>,
     /// 插件注册接口的 Bearer 令牌。为 None 时注册接口整体禁用。
     pub(crate) plugin_register_token: Option<String>,
     /// provider 允许的输出上限，用来钳制信任度档位（`LLM_MAX_OUTPUT_TOKENS`）。
@@ -268,7 +271,11 @@ async fn main() {
     println!("✅ 数据库已连接，migration 完成");
 
     // 内置 SOP：首次启动铺样例到 ~/.lumina/sops/。只补缺，不覆盖用户改动。
-    let (sops, sop_lock) = {
+    //
+    // 根目录**只算一次**：`load::default_root()` 每次都读 HOME/USERPROFILE，
+    // 取不到退回 "."。多处各算一次，一旦环境不同就会「锁在 A 目录、读写落在
+    // B 目录」。这里算出唯一的那个，之后一律用 `state.sops.root()`。
+    let sops = {
         let root = sop::load::default_root();
         let installed = sop::builtin::ensure_seeded(&root);
         if installed.is_empty() {
@@ -282,19 +289,8 @@ async fn main() {
             );
         }
 
-        // 先抢 SOP 目录的独占锁：同一时刻只允许一个实例管理这些文件，
-        // 否则两个进程各写各的，指纹比对也拦不住互相覆盖。
-        // 锁存进 AppState，活到进程结束才释放。
-        let sop_lock = match sop::DirLock::acquire(&sop::load::default_root()) {
-            Ok(l) => Some(l),
-            Err(e) => {
-                eprintln!("⚠️ SOP 目录未加锁，本次不提供写入能力: {e}");
-                None
-            }
-        };
-
         // 扫一遍装进内存，之后读路径不再碰磁盘。
-        let (reg, report) = sop::SopRegistry::load_default();
+        let (reg, report) = sop::SopRegistry::load_from(&root);
         let mut ok = 0;
         for entry in &report {
             match entry.loaded() {
@@ -306,7 +302,7 @@ async fn main() {
             }
         }
         println!("✅ 已加载 {ok} 份 SOP");
-        (Arc::new(reg), sop_lock)
+        Arc::new(reg)
     };
 
     // 加载模型提供商配置：从数据目录的 providers.yaml 读，不存在则用内置模板展开。
@@ -390,6 +386,8 @@ async fn main() {
     let flow_state_tx = tokio::sync::broadcast::channel(64).0;
     // 用户消息广播：容量稍大，指令密集的流程别丢帧。
     let user_message_tx = tokio::sync::broadcast::channel(128).0;
+    // SOP 变更广播。改动频率极低，64 绰绰有余。
+    let sop_changed_tx = tokio::sync::broadcast::channel(64).0;
 
     // 全进程唯一一份会话运行时状态表：run 和 flow 都挂在同一个 Holder 上。
     let sessions = agent::hub::SessionTable::new();
@@ -399,7 +397,6 @@ async fn main() {
         registry,
         sea_db,
         sops,
-        sop_lock,
         pending_notifies: Arc::new(std::sync::Mutex::new(HashMap::new())),
         approvals: Arc::new(std::sync::Mutex::new(HashMap::new())),
         runs: agent::hub::RunManager::with_sessions(sessions.clone()),
@@ -409,12 +406,24 @@ async fn main() {
         plugins: plugin_manager,
         flow_state_tx,
         user_message_tx,
+        sop_changed_tx,
         plugin_register_token,
         max_output_ceiling,
         compress_llm,
         role_cache: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
         flow_engine: flow::FlowEngine::new(),
     });
+
+    // 盯住 SOP 目录：外部编辑器改了 `sop.yaml`，把新内容推回内存并通知前端。
+    //
+    // 必须放在「内置 SOP 已铺好、注册表已加载」之后 —— 否则启动时 `ensure_seeded`
+    // 那批写盘会先炸出一串事件，白跑几轮重载。
+    //
+    // 监听起不来不算致命：接口每次现扫盘，读写都不受影响，只是内存快照要等
+    // 手动 `POST /api/sops/reload` 才更新。所以这里只告警，不中断启动。
+    if let Err(e) = sop::watch::spawn(state.sops.clone(), state.sop_changed_tx.clone()) {
+        eprintln!("⚠️ SOP 文件监听未启用（外部改动需手动 POST /api/sops/reload）: {e}");
+    }
 
     let cors = CorsLayer::new()
         .allow_origin(Any)

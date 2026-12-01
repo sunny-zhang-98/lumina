@@ -44,7 +44,8 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; changed: [] }>()
 
 const draftApi = useSopDraft()
-const { draft, dirty, loading, saving, error, loadErrors, nodeMap } = draftApi
+const { draft, dirty, loading, saving, error, loadErrors, nodeMap, externalChange, resolveExternalChange } =
+  draftApi
 
 const FLOW_ID = 'flow-editor'
 const { fitView } = useVueFlow(FLOW_ID)
@@ -297,6 +298,36 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
     <ul v-if="loadErrors.length > 1" class="err-list">
       <li v-for="(e, i) in loadErrors" :key="i">{{ e }}</li>
     </ul>
+
+    <!--
+      磁盘被外面改了，而这边还有没保存的改动。
+      **必须让用户自己选** —— 两边都是他的东西，自动选哪边都是丢数据。
+    -->
+    <div v-if="externalChange" class="ext-banner">
+      <span class="ext-text">
+        <template v-if="externalChange.deleted">
+          <b>{{ externalChange.name }}</b> 的文件已被外部删除。
+        </template>
+        <template v-else-if="!externalChange.ok">
+          <b>{{ externalChange.name }}</b> 的文件被外部改坏了（{{ externalChange.errors.join('；') }}），
+          当前显示的是内存里的旧版本。
+        </template>
+        <template v-else>
+          <b>{{ externalChange.name }}</b> 的文件被外部修改过，而你这边还有未保存的改动。
+        </template>
+      </span>
+      <span class="ext-actions">
+        <button type="button" class="btn primary" @click="resolveExternalChange('keep-mine')">
+          保留我的
+        </button>
+        <button type="button" class="btn" @click="resolveExternalChange('reload')">
+          加载新的
+        </button>
+        <button type="button" class="btn" @click="resolveExternalChange('later')">
+          稍后再说
+        </button>
+      </span>
+    </div>
 
     <div class="canvas-row">
       <div class="stage">
@@ -687,6 +718,27 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
   font-size: 12px;
   line-height: 1.6;
   color: #ef4444;
+}
+/* 外部改动的裁决条：浮在画布上方，不占布局高度，避免一动就重排画布。 */
+.ext-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  border: 1px solid #f0a020;
+  border-radius: 6px;
+  background: rgba(240, 160, 32, 0.1);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ds-text);
+}
+.ext-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .modal-mask {
   position: fixed;

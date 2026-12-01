@@ -113,8 +113,8 @@ watch(
   ([open, , m]) => {
     if (!open || !m) return
     name.value = m.name
-    autoRun.value = { ...(m.auto_run ?? {}) }
-    toolPolicies.value = { ...(m.policies ?? {}) }
+    autoRun.value = { ...m.auto_run }
+    toolPolicies.value = { ...m.policies }
   },
   { immediate: true },
 )

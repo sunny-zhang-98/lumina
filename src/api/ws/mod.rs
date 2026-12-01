@@ -173,6 +173,29 @@ async fn run_connection(socket: WebSocket, state: Arc<AppState>) {
         }
     });
 
+    // SOP 文件被外部改动：目录是共享的，改了要让人知道，否则前端会拿着旧内容
+    // 覆盖掉别人刚写的东西。
+    let mut sop_changed_rx = state.sop_changed_tx.subscribe();
+    let sop_changed_tx2 = up_tx.clone();
+    tokio::spawn(async move {
+        loop {
+            match sop_changed_rx.recv().await {
+                Ok(notice) => {
+                    if sop_changed_tx2
+                        .send(ServerFrame::SopChanged { notice })
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                // 跟不上广播节奏就丢。SOP 变更极少，真丢了前端下次保存会撞 409。
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
     let mut ping_timer = interval(PING_INTERVAL);
     ping_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_seen = Instant::now();

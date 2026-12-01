@@ -37,3 +37,5 @@ mime_guess = "2.0.5"
 mlua = { version = "0.10", features = ["lua54", "vendored", "async", "send"] }
 log = "0.4.35"
 env_logger = "0.11.12"
+# SOP 目录的文件监听：外部编辑器改了 sop.yaml，靠它把新内容推回内存索引。
+notify = "6"

@@ -8,8 +8,10 @@
  * 副作用：`modes` / `policies` / `scripts` / `prompt` 也在这份草稿里。
  * 模式弹窗、策略弹窗改的其实是同一个对象 —— 它们不再直接发请求。
  */
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import * as api from '@/api/flow'
+import { bus } from '@/api/bus'
+import type { SopChangedNotice } from '@/api/socket/frames'
 import type { SopSpec, StepNode, StepType } from '@/api/flow'
 
 /** 新建节点时给的默认标题，和画布上的按钮文字对齐。 */
@@ -35,6 +37,22 @@ export function useSopDraft() {
   /** 加载失败时后端的逐条原因。 */
   const loadErrors = ref<string[]>([])
 
+  /**
+   * 外部改了磁盘、而本地正有未保存改动 —— 待用户裁决。
+   *
+   * 非 `null` 时由组件弹三选一（保留我的 / 加载新的 / 稍后再说）。
+   * **绝不替用户选**：两边都是他的东西，自动选哪边都是丢数据。
+   */
+  const externalChange = ref<SopChangedNotice | null>(null)
+
+  /**
+   * 用户选了「稍后再说」的那份 SOP 名。
+   *
+   * 之后它的变更事件不再弹窗 —— 否则用户每改一行代码、编辑器保存一次，
+   * 就往他脸上糊一个弹窗。用户下次动草稿（`mutate`）时解除。
+   */
+  let mutedFor = ''
+
   /** 节点 id → 节点，供画布事件回调查。 */
   const nodeMap = computed(() => {
     const m = new Map<string, StepNode>()
@@ -51,6 +69,8 @@ export function useSopDraft() {
   function mutate(fn: (s: SopSpec) => void): void {
     const cur = draft.value
     if (!cur) return
+    // 用户又动手了 —— 之前「稍后再说」压下去的通知可以重新提醒了。
+    mutedFor = ''
     // 深拷贝一层再改，避免直接把画布上的对象改掉（vue-flow 还引用着它）
     const next: SopSpec = JSON.parse(JSON.stringify(cur))
     fn(next)
@@ -250,6 +270,80 @@ export function useSopDraft() {
     return !dirty.value || window.confirm('这份 SOP 有未保存的改动，确定放弃吗？')
   }
 
+  // ── 外部改动（磁盘是共享的，别人随时能改）────────────────────────────
+
+  /**
+   * `~/.lumina/sops/` 被人从外面改了。
+   *
+   * 三种情况必须分开处理，混成一种就会出人命：
+   *
+   * 1. 没打开这份 / 指纹没变 → 什么都不做；
+   * 2. 打开了、**没有**未保存改动 → 直接换成新内容，不打扰用户；
+   * 3. 打开了、**有**未保存改动 → 交给用户选（`externalChange`）。
+   *
+   * 第 3 种是重点：自动选哪边都是在丢用户的东西，必须他自己决定。
+   */
+  function onSopChangedNotice(n: SopChangedNotice): void {
+    if (n.name !== sopName.value) return
+    // 指纹相同 = 这就是手上这份（也挡掉自己保存触发的回声）。
+    if (n.ok && n.fingerprint && n.fingerprint === baseHash.value) return
+    if (mutedFor === n.name) return
+
+    if (dirty.value) {
+      externalChange.value = n
+      return
+    }
+
+    if (!n.ok) {
+      // 没在改，磁盘却坏了 / 被删了。记下来但不弹窗 —— 用户没准备处理它。
+      error.value = n.deleted
+        ? `${n.name} 已被删除`
+        : `${n.name} 的磁盘内容暂时不可用：${n.errors.join('；')}`
+      return
+    }
+
+    // 没改动 + 内容有效 → 直接同步，不需要用户点任何东西。
+    void load(n.name)
+  }
+  bus.on('sop_changed', onSopChangedNotice)
+
+  // 组件作用域结束就退订，否则热更新会把事件投给已经销毁的草稿。
+  onScopeDispose(() => bus.off('sop_changed', onSopChangedNotice))
+
+  /** 用户对「磁盘变了我这边也有改动」的裁决。 */
+  async function resolveExternalChange(choice: 'keep-mine' | 'reload' | 'later'): Promise<void> {
+    const n = externalChange.value
+    if (!n) return
+    externalChange.value = null
+
+    if (choice === 'later') {
+      // 先压住，别再弹。下次用户动草稿时自动解除（见 `mutate`）。
+      mutedFor = n.name
+      return
+    }
+    if (choice === 'reload') {
+      await load(n.name)
+      return
+    }
+
+    // 保留我的：用当前草稿覆盖磁盘。
+    //
+    // `expect_hash` 传 `null` 是**有意跳过指纹比对** —— 用户已经明说「我知道
+    // 磁盘上有别人的改动，还是要我这份」。这时候再比一次指纹只会又撞 409。
+    const s = draft.value
+    if (!s) return
+    saving.value = true
+    error.value = ''
+    try {
+      await api.saveSop(n.name, s, null)
+      await load(n.name)
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      saving.value = false
+    }
+  }
+
   return {
     sopName,
     draft,
@@ -259,10 +353,12 @@ export function useSopDraft() {
     saving,
     error,
     loadErrors,
+    externalChange,
     nodeMap,
     load,
     save,
     mutate,
+    resolveExternalChange,
     addNode,
     removeNode,
     updateNode,

@@ -42,6 +42,14 @@ pub enum ServerFrame {
         session_id: Uuid,
         state: serde_json::Value,
     },
+    /// 一份 SOP 被外部改了 / 删了。
+    ///
+    /// `~/.lumina/sops/` 是共享目录，用户或编辑器随时可能改它。前端收到后
+    /// 按自己的状态决定行为：没打开 = 忽略；打开但没改动 = 直接换新的；
+    /// 打开且有未保存改动 = 弹三选一，**绝不替用户选**。
+    SopChanged {
+        notice: crate::sop::SopChangedNotice,
+    },
     Pong,
     /// 订阅失败之类的连接内错误。不影响其他订阅 —— 单帧坏了不踢人。
     Error { message: String },

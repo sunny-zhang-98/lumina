@@ -40,6 +40,7 @@ cd frontend && pnpm install && pnpm dev   # frontend
 | Doc | Contents |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Architecture and internals: data conventions, layout, API, tool system, plugin protocol |
+| [doc/开发指南.md](doc/开发指南.md) | Developer guide: layering, adding a tool / API / WS event, pitfalls, self-check |
 | [doc/工具系统.md](doc/工具系统.md) | Tools / Registry / naming / rendering |
 | [doc/经验系统.md](doc/经验系统.md) | Experience system design |
 | [plugin/README.md](plugin/README.md) | External plugins: protocol spec, JS / Python SDKs |

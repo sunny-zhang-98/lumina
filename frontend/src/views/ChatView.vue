@@ -47,6 +47,7 @@ import {plainBlock} from '@/utils/markdown'
 import {toUiMessages} from '@/utils/messageShape'
 import {AgentSocket} from '@/api/socket/connection'
 import {agentEvents} from '@/api/socket/agentEvents'
+import {bus} from '@/api/bus'
 import {ChatSessions} from '@/api/chatSessions'
 import {runStateToMessages} from '@/api/runStateToMessage'
 import {useCommands} from '@/composables/useCommands'
@@ -188,14 +189,42 @@ agentEvents({
 // 所以放在模块级调用一次就够。
 agentSocket.connect()
 
+// ── WS 帧 → 总线的唯一转换点 ────────────────────────────────────────────────
+//
+// 所有连接级帧在这里**原样转发**到 `bus`，谁也不在这里写业务逻辑。
+// 为什么：以前每个事件都要在这里抄一遍 `if (frame.type !== 'xxx') return`，
+// 四段一模一样的代码，再加事件就得再抄一遍，清理也全靠自觉。
+// 现在这一处只管投递，谁关心谁 `bus.on`，卸载时自己退订。
+//
+// `event` / `pong` / `error` 不走总线：
+// - `event` 归 `agentEvents` 按会话归约，顺序（`seq`）必须严格，进总线会乱序；
+// - `pong` 是连接层心跳，`error` 是连接内错误，都在 `connection.ts` 里处理。
+agentSocket.onFrame((frame) => {
+  switch (frame.type) {
+    case 'plugin_status':
+      bus.emit('plugin_status', frame.event)
+      break
+    case 'user_message':
+      bus.emit('user_message', { session_id: frame.session_id, message: frame.message })
+      break
+    case 'flow_state':
+      bus.emit('flow_state', { session_id: frame.session_id, state: frame.state })
+      break
+    case 'sop_changed':
+      bus.emit('sop_changed', frame.notice)
+      break
+    default:
+      break
+  }
+})
+
 // 后端流程状态变了（走到新节点 / 结束）→ 重拉完整状态。
 // 广播只当「有变化」的信号：choices 等字段还得从接口取全。
-agentSocket.onFrame((frame) => {
-  if (frame.type !== 'flow_state') return
-  if (frame.session_id !== sessionId.value) return
+function onFlowState(f: { session_id: string; state: unknown }): void {
+  if (f.session_id !== sessionId.value) return
   // 后端推进失败也会通过这条帧发出来（`{ running: false, error: "..." }`）。
   // 不弹出来的话，用户只会看到「界面卡住不动」，完全不知道为什么。
-  const err = (frame.state as { error?: string } | null)?.error
+  const err = (f.state as { error?: string } | null)?.error
   if (err) {
     ElMessage.error(`流程推进失败：${err}`)
     return
@@ -204,27 +233,31 @@ agentSocket.onFrame((frame) => {
   // 流程里的「切模式」节点改的是后端的会话模式，前端那份 `modeId` 不会自己变。
   // 借这个「有变化」的信号顺带同步一次 —— 否则界面上模式名一直停着不动。
   void syncLiveMode(sessionId.value)
-})
+}
+bus.on('flow_state', onFlowState)
 
 // 后端以 user 身份落了新消息（典型是流程发的指令）→ 重拉会话。
 // 自己打字发消息时前端已乐观插入，这里按「当前会话 + 非流式」才拉，
 // 避免和正在跑的一轮抢消息列表。归一走 toUiMessages，不另写一份解析。
-agentSocket.onFrame((frame) => {
-  if (frame.type !== 'user_message') return
-  if (frame.session_id !== sessionId.value) return
+function onUserMessage(f: { session_id: string; message: unknown }): void {
+  if (f.session_id !== sessionId.value) return
   if (isStreaming.value) return
   void handleSelectSession(sessionId.value)
-})
+}
+bus.on('user_message', onUserMessage)
 
 // 插件上下线是连接级推送 → 重拉工具表。
 //
 // `allTools` 只在这两处更新：挂载时、以及插件面板打开时。插件一断线，后端就把
 // 它的工具从注册表摘掉，可前端手里的 `allTools` 还是旧的 —— 「当前模式有工具
 // 离线」的提示因此永远不会亮。这里把它接到推送上来。
-agentSocket.onFrame((frame) => {
-  if (frame.type !== 'plugin_status') return
+function onPluginStatus(): void {
   void refreshTools()
-})
+}
+bus.on('plugin_status', onPluginStatus)
+
+// `sop_changed` 不在这里订阅：它只跟 SOP 编辑器有关，由 `useSopDraft` 自己
+// 按作用域订阅 / 退订。这里多接一手只会让聊天页白白依赖 SOP 的逻辑。
 
 // ── 滚动位置（吸底 / 锚点）───────────────────────────────────────────────────
 // 逻辑全在 composable 里：吸底与锚点互斥那条规则也在那儿解释。
@@ -1511,6 +1544,10 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  // 总线订阅要退 —— 否则组件销毁后事件还会投给已失效的闭包。
+  bus.off('flow_state', onFlowState)
+  bus.off('user_message', onUserMessage)
+  bus.off('plugin_status', onPluginStatus)
   agentSocket.close()
 })
 </script>

@@ -9,7 +9,7 @@ use super::load::{load_one_in, LoadedSop};
 use super::spec::SopSpec;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// 写入失败。
 #[derive(Debug)]
@@ -147,47 +147,4 @@ pub fn remove(root: &Path, name: &str) -> Result<(), StoreError> {
     }
     std::fs::remove_dir_all(&dir)
         .map_err(|e| StoreError::Other(format!("删目录失败: {e}")))
-}
-
-/// SOP 根目录的独占锁。
-///
-/// 进程内用一把 `Mutex` 串行化写入；跨进程靠 `.lumina.lock` 文件。
-/// 目前的做法是「谁拿到锁文件谁写，退出就删」，不做 pid 存活探测 ——
-/// 崩溃留下的锁文件需要人工删，这是有意的取舍：
-/// 宁可让人发现「写不了」，也不要自动接管一个可能还活着的进程。
-pub struct DirLock {
-    path: PathBuf,
-}
-
-impl DirLock {
-    /// 拿锁。已存在就返回错误（说明另一个实例正占着）。
-    pub fn acquire(root: &Path) -> Result<Self, StoreError> {
-        std::fs::create_dir_all(root)
-            .map_err(|e| StoreError::Other(format!("建目录失败: {e}")))?;
-        let path = root.join(".lumina.lock");
-
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut f) => {
-                let _ = write!(f, "{}", std::process::id());
-                Ok(Self { path })
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(StoreError::Other(
-                format!(
-                    "SOP 目录已被占用（{} 存在）。若确认没有别的实例在跑，删掉它再试。",
-                    path.display()
-                ),
-            )),
-            Err(e) => Err(StoreError::Other(format!("建锁文件失败: {e}"))),
-        }
-    }
-}
-
-impl Drop for DirLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
 }

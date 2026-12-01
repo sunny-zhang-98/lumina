@@ -156,10 +156,13 @@ impl SopDetail {
 /// 名字找不到返回 404；找到了但加载失败返回 200 + `ok=false` + `errors`，
 /// 这样前端能显示「这份 SOP 为什么坏了」，而不是只有一句 404。
 pub(crate) async fn get_sop(
+    axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::AppState>>,
     axum::extract::Path(name): axum::extract::Path<String>,
 ) -> Result<Json<SopDetail>, axum::http::StatusCode> {
-    let root = sop::load::default_root();
-    for entry in sop::load_dir(&root) {
+    // 用注册表记下的那个根目录，不重新算 `default_root()` —— 它每次都读
+    // HOME/USERPROFILE，算出来的可能和写入侧不是同一个目录。
+    let root = state.sops.root();
+    for entry in sop::load_dir(root) {
         match entry {
             sop::SopEntry::Ok(s) if s.spec.name == name => {
                 return Ok(Json(SopDetail::from_loaded(&s)));
@@ -177,9 +180,10 @@ pub(crate) async fn get_sop(
 ///
 /// 返回全部 SOP：能加载的 + 加载失败的，一个列表。
 /// 目录不存在 = 还没有任何 SOP，返回空数组。
-pub(crate) async fn list_sops() -> Json<Vec<SopItem>> {
-    let root = sop::load::default_root();
-    let entries = sop::load_dir(&root);
+pub(crate) async fn list_sops(
+    axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::AppState>>,
+) -> Json<Vec<SopItem>> {
+    let entries = sop::load_dir(state.sops.root());
 
     let items = entries
         .into_iter()
@@ -242,14 +246,6 @@ pub(crate) async fn save_sop(
         ));
     }
 
-    // 没抢到目录锁说明可能有另一个实例在管这些文件，写进去会互相覆盖。
-    if state.sop_lock.is_none() {
-        return Err((
-            StatusCode::CONFLICT,
-            "SOP 目录未加锁（可能有另一个实例在运行），本次不提供写入".to_string(),
-        ));
-    }
-
     // 先校验，不合格的绝不落盘 —— 免得磁盘上出现一份读不回来的文件。
     let errs = sop::validate::validate(&body.spec, &name);
     if !errs.is_empty() {
@@ -302,13 +298,6 @@ pub(crate) async fn patch_meta(
     Json(patch): Json<MetaPatch>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
     use axum::http::StatusCode;
-
-    if state.sop_lock.is_none() {
-        return Err((
-            StatusCode::CONFLICT,
-            "SOP 目录未加锁（可能有另一个实例在运行），本次不提供写入".to_string(),
-        ));
-    }
 
     // 两个字符串字段要转成 UUID。空 = 不指定。非法值当场报 400，
     // 别让 `unwrap_or_default` 把错的东西悄悄写进文件。
@@ -407,13 +396,6 @@ pub(crate) async fn patch_mode(
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
     use axum::http::StatusCode;
 
-    if state.sop_lock.is_none() {
-        return Err((
-            StatusCode::CONFLICT,
-            "SOP 目录未加锁（可能有另一个实例在运行），本次不提供写入".to_string(),
-        ));
-    }
-
     // 模式 id 是 `spec.modes` 的 key，本身就是 UUID。非法值当场 400，
     // 别让它变成一次「找不到这个模式」的 404 掩盖真正的错。
     let mode_id = match Uuid::parse_str(&mode_id) {
@@ -506,13 +488,6 @@ pub(crate) async fn delete_sop(
     axum::extract::Path(name): axum::extract::Path<String>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
     use axum::http::StatusCode;
-
-    if state.sop_lock.is_none() {
-        return Err((
-            StatusCode::CONFLICT,
-            "SOP 目录未加锁（可能有另一个实例在运行），本次不提供删除".to_string(),
-        ));
-    }
 
     match state.sops.remove(&name) {
         Ok(()) => Ok(Json(serde_json::json!({ "deleted": true, "name": name }))),
