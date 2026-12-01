@@ -13,6 +13,7 @@ pub mod lua;
 pub mod luatool;
 pub mod meta;
 pub mod policy;
+pub mod shell;
 pub mod sopctx;
 
 // ── 工具名称转换 ──────────────────────────────────────────────────────────
@@ -97,10 +98,44 @@ pub struct ToolOutcome {
 
 /// 调用上下文。让工具知道自己在哪个会话、哪次调用里执行，
 /// 外部插件会把它透传给插件进程。
-#[derive(Debug, Clone, Default)]
+/// 构造一个调用的上下文。
+///
+/// 三个字段里只有 `session_id` 和 `tool_use_id` 是调用方决定的，另外两个
+/// （工作目录、暂存区）都是「现取」：工作目录随用户在界面上改目录而变，
+/// 所以不能在流程入口缓存；暂存区是全进程一份。
+///
+/// 收成一个构造函数，是因为**四处调用点必须填得完全一样** —— 少填一处，
+/// 那个入口的工具就会报「没有设置工作目录」，而错误现场离漏填的地方很远。
+impl ToolContext {
+    pub fn new(
+        session_id: impl Into<String>,
+        tool_use_id: impl Into<String>,
+        live: &crate::agent::hub::SessionLive,
+        staging: std::sync::Arc<crate::tools::shell::Staging>,
+    ) -> Self {
+        Self {
+            session_id: session_id.into(),
+            tool_use_id: tool_use_id.into(),
+            workspace_root: live.workspace_root(),
+            staging,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
 pub struct ToolContext {
     pub session_id: String,
     pub tool_use_id: String,
+    /// 本会话的工作目录（绝对路径）。`None` = 没设，本机工具一律不可用。
+    ///
+    /// 从 `SessionLive.workspace_root` 现读一次填进来。工具只读它，不自己去查
+    /// 全局状态 —— 那样工具就得知道 `SessionTable` 在哪，而它本来只该知道自己
+    /// 「在哪个目录里干活」。
+    pub workspace_root: Option<String>,
+    /// 预览暂存区。全进程共用一张表（键是 `tool_use_id`，全局唯一），
+    /// 所以是 `Arc` 而不是每个上下文一份 —— 写工具的 `plan` 存进去，
+    /// `execute` 得取回同一份。
+    pub staging: std::sync::Arc<crate::tools::shell::Staging>,
 }
 
 impl ToolOutcome {
@@ -305,13 +340,24 @@ struct RegistryInner {
     tools: HashMap<String, Arc<dyn Tool>>,
     /// 反向映射：API 名称（"fs_read_file"）→ 内部名称（"fs.read_file"）
     api_to_internal: HashMap<String, String>,
-    /// 命名空间 → 提供它的 `plugin_id`。内置工具不入表。
+    /// 命名空间 → 提供它的 `plugin_id`。**内置工具也入表**，用 [`BUILTIN_OWNER`] 占位。
     ///
     /// 存在的理由：**工具名里的点和提供者不再是同一个东西**。一条连接可以同时
     /// 提供 `fs.*` 和 `web.*`，于是「`fs.read_file` 归谁」没法再从名字里读出来
     /// —— 只能记。摘除、以及判定「这个工具是不是插件提供的」，都要问它。
+    ///
+    /// **内置工具必须占位**：`fs` / `web` 这些命名空间一旦被内置工具拿下，
+    /// 后来的插件就不能再注册同名命名空间 —— 否则插件的 `register` 会以
+    /// 「同名幂等覆盖」的方式把内置工具静默顶掉，而日志里只看到插件注册成功，
+    /// 完全看不出主力工具已经换了一份实现。
     namespace_owners: HashMap<String, String>,
 }
+
+/// 内置工具在 [`RegistryInner::namespace_owners`] 里的占位名。
+///
+/// 用 `/` 开头是刻意的：插件 id 的命名约束（`is_valid_namespace` / `plugin_id`
+/// 的校验）不允许这个字符，所以它永远不会和一个真实插件 id 撞上。
+const BUILTIN_OWNER: &str = "/builtin";
 
 /// 工具注册表。内部持锁，因此可以在运行期（插件注册时）增删工具，
 /// 而 `AppState` 里存的仍然是值类型、各处仍以 `&ToolRegistry` 借用。
@@ -345,22 +391,33 @@ impl ToolRegistry {
 
         // 先登记命名空间归属。这一步**必须在插入工具之前**：归属冲突就不该留下
         // 半个已注册的工具。
-        if let Some((namespace, plugin_id)) = tool.plugin_origin() {
-            match inner.namespace_owners.get(namespace) {
-                // 同一个提供者重新报备自己的命名空间 = 重连后的重新注册，放行
-                Some(owner) if owner == plugin_id => {}
-                Some(owner) => {
-                    return Err(RegisterError::NamespaceConflict {
-                        namespace: namespace.to_string(),
-                        existing: owner.clone(),
-                        incoming: plugin_id.to_string(),
-                    })
-                }
-                None => {
-                    inner
-                        .namespace_owners
-                        .insert(namespace.to_string(), plugin_id.to_string());
-                }
+        //
+        // 内置工具（`plugin_origin()` 为 `None`）也要占位，用 [`BUILTIN_OWNER`]：
+        // 不占的话，插件注册同名命名空间时会走「同名幂等覆盖」那条路，把内置的
+        // `fs.*` 静默换掉 —— 而日志里只有插件注册成功，看不出任何异常。
+        let origin = tool.plugin_origin();
+        let (namespace, owner): (String, &str) = match origin {
+            Some((ns, pid)) => (ns.to_string(), pid),
+            None => {
+                let ns = name
+                    .split_once('.')
+                    .map(|(ns, _)| ns)
+                    .ok_or_else(|| RegisterError::InvalidName(name.clone()))?;
+                (ns.to_string(), BUILTIN_OWNER)
+            }
+        };
+        match inner.namespace_owners.get(&namespace) {
+            // 同一个提供者重新报备自己的命名空间 = 重连后的重新注册，放行
+            Some(existing) if existing == owner => {}
+            Some(existing) => {
+                return Err(RegisterError::NamespaceConflict {
+                    namespace,
+                    existing: existing.clone(),
+                    incoming: owner.to_string(),
+                })
+            }
+            None => {
+                inner.namespace_owners.insert(namespace, owner.to_string());
             }
         }
 
@@ -439,6 +496,11 @@ impl ToolRegistry {
     /// 拥有的是 `fs.*` 和 `web.*`，`host.` 这个前缀**匹配不到任何东西** ——
     /// 断线时工具会留在注册表里，模型继续看到一个已经没人能执行的工具。
     pub fn unregister_plugin(&self, plugin_id: &str) -> usize {
+        // 内置工具的命名空间用 `BUILTIN_OWNER` 占位，它不是一个插件 ——
+        // 传进来必须直接拒掉，否则「插件下线」会把内置工具整片摘走。
+        if plugin_id == BUILTIN_OWNER {
+            return 0;
+        }
         let namespaces: Vec<String> = {
             let inner = self.inner.read().unwrap();
             inner
@@ -457,7 +519,8 @@ impl ToolRegistry {
     /// 提供某个工具（内部名）的 `plugin_id`；内置工具返回 `None`。
     ///
     /// 以前这是个静态规则 ——「工具名里第一个点之前就是插件」。多命名空间之后
-    /// 那条规则不成立了，只能查表。
+    /// 那条规则不成立了，只能查表。内置工具的命名空间用 [`BUILTIN_OWNER`]
+    /// 占位，所以查到的可能是它 —— 那是内置，不是插件，要翻成 `None`。
     pub fn plugin_id_of(&self, name: &str) -> Option<String> {
         let namespace = name.split('.').next()?;
         self.inner
@@ -465,6 +528,7 @@ impl ToolRegistry {
             .unwrap()
             .namespace_owners
             .get(namespace)
+            .filter(|owner| owner.as_str() != BUILTIN_OWNER)
             .cloned()
     }
 
@@ -541,28 +605,25 @@ impl Default for ToolRegistry {
 
 // ── 注册表工厂 ────────────────────────────────────────────────────────────
 
-/// 创建一个**空的**注册表。
+/// 创建注册表并装入全部内置工具。
 ///
-/// 它曾经在这里注册 `fs.*` / `web.*` 这些内置工具，现在没有了 —— 那些工具
-/// 全部下沉到了客户端（`clients/host-tools`），由它作为 `host` 插件注册进来。
+/// 分两类：
 ///
-/// 保留这个函数而不是删掉：调用点（`main.rs`）拿到的仍然是一个可用的注册表，
-/// 只是启动时是空的，工具随客户端上线而出现。将来面向角色、聊天记录等内容
-/// 的**内部**工具会注册在这里 —— 那些工具作用于主系统自己的数据，不该下发到
-/// 客户端，所以这个入口还有用。
-/// 创建一个注册表，并把经验系统内置工具装进去。
+/// - **本机工具**（`shell`）：读写文件、跑命令、搜索。它们曾经被下沉到一个独立
+///   客户端（`clients/host-tools`）以支持「一个服务端接多个客户端」，现在整个项目
+///   定位成个人桌面版 agent，那层多进程就没必要了 —— 默认就该同一个进程里什么都能干。
+///   工作目录来自会话的实时开关，所以同一个进程仍能同时服务多个会话、各干各的目录。
+/// - **面向主系统自身数据的工具**（经验系统、策略、组合工具、通用查询）：这些作用于
+///   本系统自己的库和 SOP 文件，跟用户的工作目录无关，因此不需要会话上下文。
 ///
-/// 它曾经在这里注册 `fs.*` / `web.*` 这些内置工具，现在没有了 —— 那些工具
-/// 全部下沉到了客户端（`clients/host-tools`），由它作为 `host` 插件注册进来。
-///
-/// 但**面向主系统自身数据**的内部工具仍注册在这里 —— 经验系统就是第一个：
-/// 它的表存在主系统的 PG 里，不该下发到客户端，所以是内置工具。
-/// 需要 `sea_db` 正是因为这些工具要读写主系统自己的库（经验系统已全走 SeaORM）。
+/// 需要 `sea_db` 是因为前一类之外的工具要读写主系统自己的库（已全走 SeaORM）。
 pub fn create_registry(
     sea_db: &sea_orm::DatabaseConnection,
     sops: &crate::sop::SopRegistry,
 ) -> ToolRegistry {
     let registry = ToolRegistry::new();
+    // 本机工具排在最前：它们是这个 agent 的主力，面板顺序也该体现这一点。
+    shell::register_all(&registry);
     exp::register_all(&registry, sea_db);
     default::register_all(&registry, sea_db);
     meta::register_all(&registry, sea_db);
@@ -795,9 +856,57 @@ mod tests {
         // 两个不同的命名空间 → 同一个提供者
         assert_eq!(r.plugin_id_of("fs.read_file").as_deref(), Some("host"));
         assert_eq!(r.plugin_id_of("web.search").as_deref(), Some("host"));
-        // 内置工具（不入归属表）→ 没有人
+        // 内置工具（用 `BUILTIN_OWNER` 占位）→ 不是插件，返回 None
         reg(&r, "internal.recall").unwrap();
         assert_eq!(r.plugin_id_of("internal.recall"), None);
         assert_eq!(r.plugin_id_of("nobody.knows"), None);
+    }
+
+    /// **内置工具不能被插件静默顶掉。**
+    ///
+    /// 这是真出过的事故：`fs.*` 搬进 hub 之后，`host` 客户端连上来又注册了一遍
+    /// 同名的 `fs.*`。因为 `register` 对同名是幂等覆盖，插件版本把内置版本**换掉**，
+    /// 而日志里只看到「插件注册成功」，完全看不出主力工具已经换了一份实现。
+    ///
+    /// 修法是让内置工具也占命名空间归属。这条测试钉住它。
+    #[test]
+    fn builtin_namespace_cannot_be_taken_over_by_a_plugin() {
+        let r = ToolRegistry::new();
+        // 内置：`fs.read_file`
+        reg(&r, "fs.read_file").unwrap();
+        assert_eq!(r.plugin_id_of("fs.read_file"), None, "内置工具不属于任何插件");
+
+        // 插件来抢 `fs` → 必须拒绝，而不是静默覆盖
+        let err = reg_owned(&r, "fs", "write_file", "host").unwrap_err();
+        assert!(
+            matches!(
+                err,
+                RegisterError::NamespaceConflict { ref namespace, .. } if namespace == "fs"
+            ),
+            "插件抢内置命名空间必须报冲突，得到 {err:?}"
+        );
+
+        // 内置那份原封不动
+        assert!(r.get("fs.read_file").is_some());
+        assert!(r.get("fs.write_file").is_none(), "插件工具不该被塞进来");
+        assert_eq!(r.len(), 1);
+    }
+
+    /// 「插件下线」不能把内置工具一起摘走 —— 内置命名空间用 `BUILTIN_OWNER`
+    /// 占位，它跟真实的插件 id 长得不一样，但仍要从这条入口上挡住。
+    #[test]
+    fn unregister_plugin_never_touches_builtins() {
+        let r = ToolRegistry::new();
+        reg(&r, "fs.read_file").unwrap();
+        reg_owned(&r, "web", "search", "host").unwrap();
+
+        // 摘下 `host`：只该带走 `web.*`
+        assert_eq!(r.unregister_plugin("host"), 1);
+        assert!(r.get("fs.read_file").is_some(), "内置工具必须留下");
+        assert!(r.get("web.search").is_none());
+
+        // 就算有人把内置占位名当插件 id 传进来，也什么都摘不掉
+        assert_eq!(r.unregister_plugin(BUILTIN_OWNER), 0);
+        assert!(r.get("fs.read_file").is_some());
     }
 }

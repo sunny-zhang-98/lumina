@@ -212,6 +212,7 @@ pub async fn start_turn(
             trust,
             req.max_iterations,
             state2.runs.live(&session_id),
+            state2.staging.clone(),
             &state2.model_resolver,
             &state2.role_cache,
         )

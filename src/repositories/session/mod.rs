@@ -375,6 +375,37 @@ impl SessionRepository {
             .and_then(|m| m.trust_level))
     }
 
+    /// 会话的工作目录。`Ok(None)` = 没设 → 本机工具不可用；会话不存在时同样 `None`。
+    ///
+    /// `None` 是「用户还没选目录」，不是「空路径」，不能抹平。
+    pub async fn workspace_root(
+        db: &DatabaseConnection,
+        id: Uuid,
+    ) -> Result<Option<String>, sea_orm::DbErr> {
+        Ok(entity::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .and_then(|m| m.workspace_root))
+    }
+
+    /// 设置会话的工作目录。传 `None` 即「清空，本机工具不可用」。
+    pub async fn set_workspace_root(
+        db: &DatabaseConnection,
+        id: Uuid,
+        root: Option<String>,
+    ) -> Result<(), sea_orm::DbErr> {
+        entity::Entity::update_many()
+            .col_expr(entity::Column::WorkspaceRoot, sea_orm::sea_query::Expr::value(root).into())
+            .col_expr(
+                entity::Column::UpdatedAt,
+                sea_orm::sea_query::Expr::value(chrono::Utc::now()),
+            )
+            .filter(entity::Column::Id.eq(id))
+            .exec(db)
+            .await?;
+        Ok(())
+    }
+
     /// 设置会话级信任度。传 `None` 即「恢复默认档」。
     pub async fn set_trust_level(
         db: &DatabaseConnection,

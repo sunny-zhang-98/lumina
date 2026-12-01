@@ -219,11 +219,47 @@ pub struct SessionLive {
     pub model_id: std::sync::RwLock<Option<String>>,
     /// 会话绑定的 SOP 名。角色这套已经被 SOP 取代。
     pub sop_name: std::sync::RwLock<Option<String>>,
+    /// 本会话的工作目录（绝对路径）。`None` = 没设 → 本机工具一律不可用。
+    ///
+    /// 与 `model_id` 同一套写法：loop 里每次用到时现读，绝不缓存到入口。
+    /// 这样用户在界面上改完目录，下一次工具调用立即就在新目录里干活。
+    pub workspace_root: std::sync::RwLock<Option<String>>,
+    /// `workspace_root` 是否已经与数据库对齐过。
+    ///
+    /// **必需**：`SessionLive` 是进程内状态，重启后是空的；而 `workspace_root`
+    /// 是**落库**的。没有这个标志就分不清「用户没设目录」和「还没来得及从库里读」
+    /// —— 前者要让工具报 `NO_WORKSPACE`，后者必须先去查库。
+    pub workspace_loaded: std::sync::atomic::AtomicBool,
 }
 
 impl SessionLive {
     pub fn thinking(&self) -> bool {
         self.thinking.load(Ordering::Relaxed)
+    }
+
+    /// 当前工作目录。没设返回 `None`。
+    pub fn workspace_root(&self) -> Option<String> {
+        self.workspace_root.read().unwrap().clone()
+    }
+
+    /// 若内存里还没有值，就从库里读一次并回填。
+    ///
+    /// **只在 `workspace_root` 为 `None` 且还没加载过时查库**：已经设过目录的
+    /// 会话不必每次工具调用都查一遍 —— 那是热路径（一次对话里几十次工具调用）。
+    ///
+    /// 查库失败时静默当作「没设」：拿不到工作目录的后果是工具报 `NO_WORKSPACE`，
+    /// 一个能看懂的错；而如果因此让整次工具调用失败，错误会变成一个面向数据库的
+    /// 技术细节，对模型毫无用处。
+    pub async fn ensure_workspace_root(&self, db: &sea_orm::DatabaseConnection, id: Uuid) {
+        use std::sync::atomic::Ordering;
+        if self.workspace_loaded.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let from_db = crate::repositories::session::SessionRepository::workspace_root(db, id)
+            .await
+            .ok()
+            .flatten();
+        *self.workspace_root.write().unwrap() = from_db;
     }
 }
 

@@ -103,10 +103,15 @@ impl RunRunner for AppRunRunner {
             return Err(format!("tool_call 节点要调的工具没注册: {tool}"));
         };
 
-        let tctx = crate::tools::ToolContext {
-            session_id: session_id.to_string(),
-            tool_use_id: Uuid::new_v4().to_string(),
-        };
+        let live = self.state.runs.live(&session_id);
+        // 工作目录落库，内存里的可能还没对齐（进程重启后），先跟库对齐一次。
+        live.ensure_workspace_root(&self.state.sea_db, session_id).await;
+        let tctx = crate::tools::ToolContext::new(
+            session_id.to_string(),
+            Uuid::new_v4().to_string(),
+            &live,
+            self.state.staging.clone(),
+        );
 
         // 失败也落消息：这条记录是用户唯一能看见「节点到底跑出了什么」的地方，
         // 只报错不落库，刷新后现场就没了。

@@ -613,8 +613,7 @@ M0 一次性导出器：
 | **M1** | `src/sop/` 解析 + 校验（纯函数） | 一份坏 SOP 报出**全部**错误 |
 | **M2** | `SopRegistry` + `.lumina.lock` + 启动加载 + `/api/sops/reload` | 目录里放一份 SOP，启动就能读；第二个进程被拒 |
 | **M3** | 流程引擎切换到 registry | 完整跑完一条流；`flow_frames` 一条不少 |
-| **M3.5a** | 抽 `crates/host-tools-core`（§13.2） | hub 和 client 都编译通过，行为零变化 |
-| **M3.5b** | hub 内置接入：适配层 + `ToolRender::Diff` + `Staging` + 沙箱分离 | 不启动任何插件，`fs.read_file` / `fs.write_file` 能跑；写文件有 diff 预览；`sops/` 不可写 |
+| **M3.5** | `fs.*` 内置（§13） | 不启动任何插件，`fs.read_file` / `fs.write_file` 能跑；写文件有 diff 预览；工作目录跟会话走 |
 | **M4** | 写文件路径（画布增删改） | 界面上改一个节点，`sop.yaml` 真的变了；并发第二个请求拿 409 |
 | **M5** | 提示词数据源切换 + 脚本工具 | `roles.system_prompt` 改从 `sop.yaml` 的 `prompt.layout` 取，装配结果与改前一致；`onboarding.fetch_price` 能调 |
 | **M6** | 删表 + `roles` 瘦身 | 删列迁移能 down 回来 |
@@ -635,7 +634,7 @@ M0、M1 可并行；M3.5 不依赖 SOP，可以和 M1/M2 并行；M6 必须最�
 | R4 | SOP 内脚本重名 | 加载时查本 SOP 内 `scripts.*` 名字唯一，冲突则该 SOP 整体加载失败 |
 | R5 | 删列丢失存量数据 | M0 导出器 + 校验通过才允许删 |
 | R6 | `prompt.layout` 缺失或为空 | 加载期校验必填；空串报错，不允许导出 |
-| R7 | 模型改坏 `sops/` | 两个沙箱分离，`fs.*` 的根是 `WORKSPACE_ROOT`，`sops/` 在它之外（§13.4） |
+| R7 | 模型改坏 `sops/` | `sops/` 在工作目录之外，模型的 `fs.*` 够不到它（§13.3） |
 | R8 | 外部脚本成为命令注入面 | 参数走 stdin、禁 `sh -c`、`run` 路径 canonicalize、env 白名单（§4.5.3） |
 | R9 | 外部脚本缺运行时，模型跑到一半无路可走 | 加载期探测，缺失则不注册 + 警告，不阻断整个 SOP（§4.5.5） |
 | R10 | 应用级同名 SOP 静默盖住全局，用户改了全局不生效 | 加载日志记 `shadowed global`；UI 列出每个 SOP 的生效来源 |
@@ -644,155 +643,65 @@ M0、M1 可并行；M3.5 不依赖 SOP，可以和 M1/M2 并行；M6 必须最�
 
 ## 13. 内置 `fs.*` 工具
 
-一句话看懂：读写文件这几个工具，以前要靠一个外部插件提供；现在直接做进主程序里，不用再启动插件。
+一句话看懂：文件 / 命令 / 搜索工具现在就住在主程序里，不用再启动任何外部客户端。
 
-### 13.1 为什么现在做
+### 13.1 曾经有过一层客户端，已经删了
 
-`clients/host-tools/src/tools/mod.rs` 头注释写着：
+这些工具最早是 hub 的内置工具，后来为了支持「一个服务端能被多个客户端接入」，
+整份下沉到一个独立进程（`clients/host-tools`），通过 WebSocket 连回来注册成
+`host` 插件 —— 工具名一个都没改。
 
-> 它们原本是 hub 的内置工具（`src/tools/fs/`、`src/tools/web/`），只能操作 hub 所在机器的文件系统。
-> 搬到客户端之后**名字一个都没改**。
+项目定位改成**个人桌面版 agent** 之后那条理由消失了：hub 和工具本来就在同一台
+机器上，不该要求用户先开一个客户端才能读文件。所以 `clients/` 整个删除，
+代码搬回 `src/tools/shell/`。
 
-所以这次是**搬回去**，不是新写。当初下沉的实质理由只有一条：工具要跑在**另一台**机器上。
-面向个人用户时 hub 和工具在同一台机器，这条理由消失。
+**工具名仍然一个都没改**（`fs.read_file`、`fs.run_command`……），
+所以 `roles.tools` 里存的白名单、policy 用例，一个字都不用动。
 
-**真正的动机是 SOP 的自包含性**：SOP 带脚本，脚本调 `tool["fs.read_file"]`。
-如果 `fs.*` 还得靠插件进程提供，跑一条 SOP 前要先把 host-tools 客户端启动起来——
-SOP 就不成其为「一个目录丢进去就能跑」的分发包。
-
-### 13.2 抽成共用 crate，不搬进 hub
-
-客户端还要用（跑远端机器 / 编辑器集成），所以**不是把代码搬进 hub，而是搬到一个两边都依赖的 crate**：
+### 13.2 现在长什么样
 
 ```
-crates/host-tools-core/          ← 新增，工具实现只此一份
-├── sandbox.rs
-├── diff.rs
-├── staging.rs                   ← plan/invoke 的两阶段暂存
+src/tools/shell/
+├── sandbox.rs                  ← 路径边界
+├── diff.rs                     ← 行级 diff，自包含 HTML
+├── mod.rs                      ← Sandbox 缓存、预览包装、register_all
 └── tools/{read,gaze,write,search,run,split,move_lines}.rs
-
-clients/host-tools/              ← 只剩协议壳（WS + 帧 + 鉴权）
-src/tools/fs/                    ← hub 侧薄适配层（LocalTool → Tool）
 ```
 
-`clients/host-tools` 继续留在 workspace 里，不删。
+每个工具**只实现 `Tool`**（hub 那一个 trait）。没有适配层，没有第二套 trait，
+也没有 `crates/host-tools-core` —— 那是「两边都要用」时代的方案，现在不成立。
 
-### 13.2.1 crate 依赖边界（硬性）
+### 13.3 工作目录来自会话
 
-`crates/host-tools-core` **只允许依赖**：`async-trait` / `serde_json` / `tokio` / 平台相关。
+不再有「启动目录」这个进程级概念。沙箱根取自会话的实时开关
+`SessionLive.workspace_root`（`PATCH /api/sessions/{id}/live` 可改）：
 
-**禁止依赖**：`sea-orm` / `axum` / `sqlx` / `mlua` / 任何 `crate::AppState`。
+- 存**用户原样输入的路径**，不 canonicalize —— 目录可能是符号链接，也可能稍后才建出来；
+- **落库**（`sessions.workspace_root`），重启不丢；
+- `None` = 没设 = 所有本机工具报 `NO_WORKSPACE`。
 
-否则客户端会被拖进一个数据库和半个服务器。这条比什么都重要——破了它，
-「两边共用」立刻变成「客户端被迫跟着 hub 一起升级依赖」。
+这让同一个进程能同时服务多个会话，各干各的目录。界面上在输入框那一行有目录选择器
+（`WorkspacePicker.vue`），后端走 `GET /api/fs/list`（只列目录，不受沙箱限制 ——
+选目录的时候恰恰还没有目录）。
 
-### 13.2.2 两侧适配层
+### 13.4 两阶段审批没丢
 
-| 侧 | 做什么 | 改动量 |
-|---|---|---|
-| client | 已经直接用 `LocalTool` | 几乎为零，只改 `use` 路径 |
-| hub | `src/tools/fs/mod.rs` 把 `LocalTool` 包成 `Tool` | 一个文件 |
+写操作仍是 `preview()` → 用户看 diff → `execute()` 落盘，`Staging` 按
+`tool_use_id` 暂存，挂在 `AppState` 上全进程一份。
 
-```rust
-// hub 侧适配（示意）
-impl Tool for LocalToolAdapter {
-    fn def(&self) -> &ToolDef { /* ToolMeta → ToolDef */ }
-    async fn execute(&self, input: Value) -> Result<String, String> {
-        self.inner.invoke(&self.env, &ToolCtx::default(), input).await
-            .map_err(|e| e.to_string())
-    }
-}
-```
+取不到暂存（进程重启过 / `auto_run` 从没预览过）就按当前磁盘重新推导 ——
+那是安全的，因为没有「之前给人看过什么」需要对齐。取到但基线变了则报错，**不盲写**。
 
-### 13.2.3 hub 侧写文件的 diff 放哪
+### 13.5 内置命名空间不可被插件抢占
 
-`Tool` trait 上有 `preview(&self, input, ctx) -> Option<ToolOutcome>`（默认返回 `None`），
-`agent/tool_exec.rs` 在 `auto_run: false` 时调用它，把返回的 `content` 当摘要发
-`ToolApprovalRequired` 并落库，`GET /api/preview` 可重取。
+内置工具也占 `namespace_owners`（用 `BUILTIN_OWNER` 占位）。插件再来注册同名
+命名空间会拿到 `NamespaceConflict`，而不是把内置工具静默覆盖掉。
 
-链路：crate 返回结构化 diff → 两侧各自格式化成纯文本塞进 `content` → 走现有审批流。
-用现有 `ToolRender::View`。
+这条是真出过的事故：`host` 客户端连上来注册了一遍同名的 `fs.*`，因为 `register`
+对同名是幂等覆盖，插件版本把内置版本**换掉**了，而日志里只看到「插件注册成功」，
+完全看不出主力工具已经换了一份实现。
 
-### 13.2.4 共享代码 ≠ 共享名字
-
-内置的 `fs.*` 和远端客户端的 `fs.*` 会撞。**客户端 namespace 金改 `remote`**。
-
-### 13.2.5 额外的好处
-
-工具定义（`description` / `parameters`）从此只有一份，不再两端各存一份。
-代价是改了共用 crate 后两个二进制都要重编译——这本来就是现状（工具清单编译进客户端二进制）。
-
-**工具名、`description`、`parameters` 一个字都不改。**
-`description` 会直接进模型上下文，改了模型行为就变；policy 测试用例也是照参数写的。
-
-### 13.3 两阶段审批不能丢
-
-客户端侧写操作是 `plan()` → 用户看 diff → `invoke()` 落盘，`Staging` 按 `tool_use_id` 暂存。
-**只搬 `invoke` 的话，写文件的 diff 预览就没了**，退化成「执行完才知道写了什么」。
-
-于是：`Staging` 从客户端内存搬到 hub 内存，语义不变——
-「客户端重启过」变成「hub 重启过」，取不到 staging 就按当前磁盘重新 plan，同样安全。
-
-这是 §13 里工作量最大、也最值得的一块。
-
-### 13.4 两个沙箱必须分开
-
-| 沙箱 | 根 | 谁能写 |
-|---|---|---|
-| **工作区** | `WORKSPACE_ROOT`（默认 `./workspace`） | 模型的 `fs.*` |
-| **SOP 目录** | `sops/`（默认同级） | 只走 §7 的写文件路径 |
-
-**模型的 `fs.write_file` 必须够不到 `sops/`**，否则一次手滑就把整份 SOP 写坏，
-而且下一次 reload 会让所有会话回落。实现上二选一：
-
-- `sops/` 放在 `WORKSPACE_ROOT` **之外**（推荐，零代码）
-- 或 `Sandbox` 加一个 `exclude: Vec<PathBuf>`，canonicalize 后命中即拒
-
-### 13.5 命名：两端各用一个命名空间
-
-内置占 `fs.*`。host-tools 客户端全部改到 `remote.*`。
-
-理由：两端是两类不同的东西，不该共用一个名字。
-- hub 内置的 `fs.*` 操作 `WORKSPACE_ROOT` 之下的文件，是模型干正事的工具。
-- 客户端的 `remote.*` 操作**用户实际那台机器**上的目录，是「帮我改我手边这份代码」。
-
-命名空间按定义就是「工具归哪一类」，它们本来就不是一类。两套名字同时存在，
-用户想用哪个就勾哪个，不涉及优先级或退化。
-
-改动点：
-
-| 位置 | 改什么 |
-|---|---|
-| `clients/host-tools/src/tools/*.rs` | 所有 `ToolMeta.namespace`：`"fs"` → `"remote"` |
-| `clients/host-tools/src/tools/web.rs` | 整个文件删掉（见 §13.8） |
-| `clients/host-tools/src/tools/mod.rs` | `all()` 去掉 `web::WebSearch`；单测里的 `fs.` 断言改 `remote.` |
-| `clients/host-tools/src/client.rs` | `PLUGIN_ID` 仍为 `host`（这是连接标识，与命名空间无关）；启动日志改打 `remote.` |
-
-`plugin_id` 不变。协议里 `namespace` 和 `plugin_id` 本来就是两个键
-（`plugin-protocol-v2.md` 第 291 行），这里只是把 namespace 从 `fs` 换成 `remote`，
-连接、会话绑定、状态快照全部不受影响。
-
-**需同步修改的地方**：存量 `roles.tools` 里的 `fs.*` 白名单、policy 用例。
-roles 本来就要迁到 SOP 文件（§9），一起改。
-
-### 13.5.1 模型看到的名字
-
-`remote.read_file` → API 名 `remote_read_file`。
-namespace 正则 `^[a-z0-9][a-z0-9-]*$` 允许 `remote`，单射转换不受影响。
-
-### 13.5.2 如果用户又接了个老版本客户端
-
-它会用 `fs.*` 注册，与内置撞名，那几个工具注册失败，在 `rejected` 里回给它。
-客户端已经会把 `rejected` 逐条打到 stderr（`client.rs` 的 `handshake`），
-文案改成「`fs.*` 已被内置工具占用，请升级客户端以使用 `remote.*`」。
-
-### 13.6 内置后 `fs.*` 得到的额外保障
-
-客户端侧没有策略引擎。搬回 hub 后 `fs.*` 直接吃现有的
-`policies`（danger / blacklist / whitelist）+ `roles.tools.auto_run`。
-`remote.*` 仍然只有客户端的审批，没有策略链——这是保留它的原因之一，不是缺陷。
-
-### 13.7 默认 `auto_run`
+### 13.6 默认 `auto_run`
 
 | 工具 | 默认 | 理由 |
 |---|---|---|
@@ -800,27 +709,13 @@ namespace 正则 `^[a-z0-9][a-z0-9-]*$` 允许 `remote`，单射转换不受影�
 | `write_file` / `edit_file` / `create_file` / `delete_file` / `move_lines` / `split_file` | `false` | 要人看 diff |
 | `run_command` | `false` | 唯一能绕过路径校验的工具 |
 
-### 13.8 `web.search` 从客户端移除
+### 13.7 沙箱是什么、不是什么
 
-`clients/host-tools/src/tools/web.rs` 删掉。
+路径校验（`sandbox.rs`）是**护栏**，不是安全边界。同一条链上还挂着 `run_command`，
+它可以 `cat /etc/passwd`、可以 `ln -s / out`。把文件工具的路径校验做到无懈可击
+在这里买不到任何东西 —— 绕过它的成本比用它低。
 
-它本来就是个占位：`invoke()` 直接返回「网络搜索暂未实现」。hub 已有可用的
-`web.tavily_search` / `web.tavily_extract` / `web.tavily_map` / `web.tavily_crawl`
-（`src/tools/default/tavily.rs`）。
-
-保留它只会让模型多一个注水的选项。
-
-需改：
-
-| 位置 | 改什么 |
-|---|---|
-| `tools/web.rs` | 删文件 |
-| `tools/mod.rs` | `pub mod web;` 删掉；`all()` 里 `Arc::new(web::WebSearch)` 删掉；`full_name_matches_hub_convention` 里那两行断言删掉 |
-| `main.rs` 文件头注释 | 「文件 / 命令 / 搜索工具」改成「文件 / 命令工具」 |
-
-**存量数据不受影响**：`web.search` 从未真正能用，把它从 `roles.tools` 里抹掉是修正。
-但如果直接删，已有 white-list 里带着 `web.search` 的角色会少一个工具（写消失，不报错）。
-趁 §9 迁到 SOP 文件时一并过滤掉 `web.search`。
+真正的控制手段是**审批**：角色的 `run_command` 设成 `auto_run: false`。
 
 ---
 

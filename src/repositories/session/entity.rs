@@ -28,6 +28,11 @@ pub struct Model {
     pub win_summarize: i32,
     /// 会话绑定的 SOP 名字；NULL = 纯对话会话，没绑任何 SOP。
     pub sop_name: Option<String>,
+    /// 会话的工作目录。NULL = 没设 → 本机工具（`fs.*` / `fs.run_command`）不可用。
+    ///
+    /// 存**用户原样输入的路径**，不是 canonicalize 后的值 —— 目录可能是符号链接，
+    /// 也可能还没建出来。沙箱每次调用时自己 canonicalize。
+    pub workspace_root: Option<String>,
     /// 当前所在节点 id；NULL = 还没开始推进（起点由 SOP 的 entry 决定）。
     pub step_id: Option<Uuid>,
 }

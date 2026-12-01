@@ -42,6 +42,8 @@ pub async fn run_agent_loop(
     trust: TrustSpec,
     max_iterations: Option<u32>,
     live: Arc<crate::agent::hub::SessionLive>,
+    // 文件工具的预览暂存区（全进程一份，见 `AppState::staging`）。
+    staging: Arc<crate::tools::shell::Staging>,
     resolver: &tokio::sync::RwLock<crate::config::ModelResolver>,
     role_cache: &Arc<tokio::sync::RwLock<HashMap<Uuid, Arc<RoleConfig>>>>,
 ) -> Result<(), String> {
@@ -120,6 +122,7 @@ pub async fn run_agent_loop(
             db, session_id, step_id, registry,
             pending_notifies: &pending_notifies, approvals: &approvals,
             tx: &tx, msg_id: &msg_id,
+            live: &live, staging: &staging,
         };
         let (results, _) = super::tool_exec::resolve_tool_uses(
             &pending, &call_ctx, &resume_effective, resume_mode.as_ref(),
@@ -408,6 +411,7 @@ pub async fn run_agent_loop(
             db, session_id, step_id, registry,
             pending_notifies: &pending_notifies, approvals: &approvals,
             tx: &tx, msg_id: &msg_id_str,
+            live: &live, staging: &staging,
         };
         let (tool_results, interrupted) = super::tool_exec::resolve_tool_uses(
             &tool_uses, &call_ctx, &effective, mode,

@@ -756,11 +756,20 @@ function toggleAction(key: MessageAction): void {
   align-items: baseline;
   gap: 0;
   min-width: 0;
+  /* 三段的宽度分配在这里定死：徽章和工具名不缩（`flex-shrink: 0`），
+     摘要吃剩余空间（`flex: 1 1 0`）。容器本身也要能缩，否则整卡会被
+     长摘要撑宽、横向溢出。 */
+  overflow: hidden;
 }
 
 .status-badge {
   display: inline-block;
   font-weight: 500;
+  /* 状态词（已确认 / 已拒绝 / 需要确认）必须始终单行、完整可见。
+     不写这条的话，后面那段长摘要会把它压成两行 —— flex 项默认
+     `flex-shrink: 1`，空间不够就先缩小件。 */
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .status-badge.pending { color: var(--ds-warning); }
@@ -770,6 +779,12 @@ function toggleAction(key: MessageAction): void {
 .status-badge.executing { color: var(--ds-accent); }
 
 .tool-name-inline {
+  /* 工具名不该被摘要挤到换行，但**可以**被截断（长工具名本身就该省略） */
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.75rem;
   font-family: var(--ds-font-mono);
   color: var(--ds-text-soft);
@@ -840,8 +855,9 @@ function toggleAction(key: MessageAction): void {
 .tool-call-card.approved-foldable:hover { background: var(--ds-surface-3); }
 /* 收起态那一行短描述：和工具名同一行，太长就省略，不撑高卡片 */
 .tool-collapse-text {
-  margin-left: 8px;
+  flex: 1 1 0;
   min-width: 0;
+  margin-left: 8px;
   font-size: 0.75rem;
   color: var(--ds-text-dim);
   white-space: nowrap;

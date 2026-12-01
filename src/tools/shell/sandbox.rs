@@ -37,11 +37,11 @@ impl std::fmt::Display for Denied {
             Denied::Empty => write!(f, "路径不能为空"),
             Denied::ParentEscape(p) => write!(
                 f,
-                "路径 `{p}` 含 `..`，不允许。所有路径都是相对启动目录的，直接用相对路径即可。"
+                "路径 `{p}` 含 `..`，不允许。所有路径都是相对工作目录的，直接用相对路径即可。"
             ),
             Denied::AbsoluteOutside(p) => write!(
                 f,
-                "绝对路径 `{p}` 不在本客户端的工作目录内，无法访问。"
+                "绝对路径 `{p}` 不在本会话的工作目录内，无法访问。"
             ),
             Denied::SymlinkEscape(p) => write!(
                 f,
@@ -49,6 +49,17 @@ impl std::fmt::Display for Denied {
             ),
             Denied::Io(msg) => write!(f, "{msg}"),
         }
+    }
+}
+
+/// 让 `?` 能把路径拒绝直接变成工具的错误文案。
+///
+/// 工具的返回是 `Result<_, String>`，而路径解析失败是 [`Denied`] —— 它带着
+/// 结构化原因，只是给模型看的时候只需要那句话。加这一层就不用每个调用点写
+/// `.map_err(|e| e.to_string())`。
+impl From<Denied> for String {
+    fn from(d: Denied) -> Self {
+        d.to_string()
     }
 }
 
@@ -238,7 +249,7 @@ mod tests {
 
     /// 每个测试自己造一个临时目录树，互不干扰。
     fn tmpdir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("host-tools-sbx-{}-{}", tag, std::process::id()));
+        let d = std::env::temp_dir().join(format!("lumina-sbx-{}-{}", tag, std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         // 两个测试可能同名跑（不同 tag），这里再消一次竞态

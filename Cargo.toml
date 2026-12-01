@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/plugin-protocol", "clients/host-tools"]
+members = ["crates/plugin-protocol"]
 
 [package]
 name = "lumina"

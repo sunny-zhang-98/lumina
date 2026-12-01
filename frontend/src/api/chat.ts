@@ -222,6 +222,14 @@ export interface SessionLive {
   model_id: string | null
   /** 当前工作模式。`null` = 没配，元工具间接调用一律不放行。 */
   mode_id: string | null
+  /**
+   * 本会话的工作目录。`null` = 没设 → **本机工具（`fs.*` / `fs.run_command`）
+   * 全部不可用**，模型调用它们会收到 `NO_WORKSPACE`。
+   *
+   * 存的是用户原样输入的路径，不是 canonicalize 之后的值 ——
+   * 目录可能是符号链接，改了指向下次就跟着变。
+   */
+  workspace_root: string | null
 }
 
 export interface SessionDetail {

@@ -366,65 +366,6 @@ pip install agent-plugin && python3 plugin/python/examples/plugin-echo/echo_plug
 只在 `sandbox="allow-scripts"` 的 iframe 里渲染（**不加 `allow-same-origin`**，
 CSP 含 `connect-src 'none'`），绝不进主文档。
 
-## host-tools 客户端发布
-
-`clients/host-tools` 是把文件 / 命令 / 搜索工具跑在**你本机**的命令行客户端
-（详见该 crate 的 `src/main.rs` 头注释）。它不随主工程一起启动，需单独编译、部署、运行。
-
-> 下文命令里的 `$INSTALL_DIR` 指你自己选定的部署目录（仅作示例，请按需替换），
-> 例如 `~/app/host-tools`。
-
-**关键点**：工具清单是**编译进二进制**的 —— hub 上看到的工具来自客户端进程
-连上时上报的那份。所以**改了工具（新增 / 删除 / 改签名）后，必须重新编译并
-替换正在跑的二进制、再重启进程**，否则 hub 侧看到的还是旧工具集。
-
-### 发布步骤
-
-核心思路：**先在不停进程的情况下把新二进制拷成 `.new`，再停进程、用 `.new` 覆盖。**
-这样拷贝（可能耗时、占 IO）和停机解耦，停机窗口只剩一次 `mv` —— 停机时
-间最短，而且不会因为「以为停了其实没停」而在 `cp` 上卡住。
-
-```bash
-# 1. 编译（在仓库根目录）
-cargo build --manifest-path clients/host-tools/Cargo.toml
-#    产出：target/debug/host-tools   （发布用 --release，产出 target/release/host-tools）
-
-# 2. 拷成 .new 中转（**不停进程**也能做；覆盖 .new 不影响正在跑的旧二进制）
-cp target/debug/host-tools $INSTALL_DIR/host-tools.new
-
-# 3.（可选）先校验 .new 里确实带上了新工具，别等覆盖完才发现拷错文件
-grep -c "move_lines" $INSTALL_DIR/host-tools.new   # 期望非 0
-
-# 4. 停掉正在运行的客户端
-pkill -f '$INSTALL_DIR/host-tools'
-#    或手动在跑着它的那个终端按 Ctrl-C
-
-# 5. 用 .new 覆盖（进程已停，这一步不会遇到“文本文件忙”）
-cp $INSTALL_DIR/host-tools.new $INSTALL_DIR/host-tools
-#    想留个回滚点就先备份旧的：
-#    cp $INSTALL_DIR/host-tools $INSTALL_DIR/host-tools.bak-$(date +%Y%m%d)
-
-# 6. 重新启动（用原来的命令 / 原来的 token，见 README「外部插件」）
-$INSTALL_DIR/host-tools --token <PLUGIN_REGISTER_TOKEN>
-```
-
-> **为什么先拷 `.new` 而不是直接覆盖。** 正在运行的进程会占住二进制文件，
-> 直接 `cp` 覆盖会报 `文本文件忙 / Text file busy`。拷到 `.new` 是另写一个新
-> 文件，不碰被占用的旧文件，所以**停机前就能完成**。真正需要停机的只剩
-> 「把 `.new` 改名 / 覆盖成正式名字」那一下。
-
-### 验证工具已更新
-
-```bash
-# 二进制的最后修改时间应是刚覆盖的时间
-ls -la $INSTALL_DIR/host-tools
-
-# 直接确认字符串在不在（例如新加的工具名）
-grep -c "move_lines" $INSTALL_DIR/host-tools   # 期望非 0
-
-# 更可靠：重启客户端后看它的启动日志里列出的工具，或在 hub 前端工具面板里确认
-```
-
 ## 许可证
 
 本项目采用 [MIT License](LICENSE) 开源。

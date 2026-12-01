@@ -114,10 +114,18 @@ pub(crate) async fn tool_preview(
         return Ok(none);
     };
 
-    let ctx = tools::ToolContext {
-        session_id: q.session_id.clone(),
-        tool_use_id: q.tool_use_id.clone(),
-    };
+    let live = state.runs.live(&uuid::Uuid::parse_str(&q.session_id).unwrap_or_default());
+    // 工作目录落库，`SessionLive` 是进程内状态 —— 刷新页面后补取预览时，
+    // 内存里可能还没有值（进程重启过），先跟库对齐一次。
+    if let Ok(sid) = uuid::Uuid::parse_str(&q.session_id) {
+        live.ensure_workspace_root(&state.sea_db, sid).await;
+    }
+    let ctx = tools::ToolContext::new(
+        q.session_id.clone(),
+        q.tool_use_id.clone(),
+        &live,
+        state.staging.clone(),
+    );
     let Some(outcome) = tool.preview(input, &ctx).await else {
         return Ok(none);
     };

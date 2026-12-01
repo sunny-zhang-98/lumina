@@ -131,6 +131,12 @@ pub(crate) struct AppState {
     pub(crate) runs: agent::hub::RunManager,
     /// 会话运行时状态表 —— 全进程唯一一份，`runs` / `flow_engine` 共用。
     pub(crate) sessions: agent::hub::SessionTable,
+    /// 文件工具的预览暂存区：`tool_use_id` → 当时算出的变更。
+    ///
+    /// **全进程一份**：`tool_use_id` 本来就全局唯一（uuid），按会话分表只会多一层
+    /// 查找键。写工具的 `plan` 存进去，审批通过后 `execute` 取回同一份 —— 中间隔着
+    /// 一次用户点击，所以它不能是「每次执行新建一个」。
+    pub(crate) staging: Arc<tools::shell::Staging>,
     /// 模型提供商解析器。可热替换：设置页保存后直接换里面的值，不必重启。
     pub(crate) model_resolver: Arc<tokio::sync::RwLock<config::ModelResolver>>,
     /// 启动时配置文件的告警（格式错、已备份重建等），前端顶部弹一提示。
@@ -334,6 +340,9 @@ async fn main() {
     // 内置工具注册表。PluginManager 拿到它的克隆，二者共享同一份内部状态。
     // 组合工具（`lua.*`）也在这步注册 —— 它们的脚本住在各份 SOP 的 `scripts` 里。
     let registry = tools::create_registry(&sea_db, &sops);
+    // 启动时把装进来的工具数打出来 —— 内置工具**不该**是 0，
+    // 之前排查「本机工具不见了」时最费时间的一步就是要先确定这一点。
+    println!("🔧 内置工具 {} 个", registry.len());
 
     let plugin_manager = Arc::new(plugins::PluginManager::new(registry.clone(), sea_db.clone()));
 
@@ -387,6 +396,7 @@ async fn main() {
         approvals: Arc::new(std::sync::Mutex::new(HashMap::new())),
         runs: agent::hub::RunManager::with_sessions(sessions.clone()),
         sessions: sessions.clone(),
+        staging: Arc::new(tools::shell::Staging::default()),
         model_resolver,
         config_warning,
         plugins: plugin_manager,
@@ -501,6 +511,9 @@ async fn main() {
         .route("/api/sessions/{id}/state-selection", put(api::sessions::set_state_selection))
         .route("/api/sessions/{id}/trust-level", put(api::sessions::set_trust_level))
         .route("/api/sessions/{id}/live", patch(api::sessions::set_live))
+        // 选工作目录用的只读目录浏览。**不受会话沙箱限制** —— 选目录的时候
+        // 恰恰还没有目录。详见 `api/fs.rs` 的模块头。
+        .route("/api/fs/list", get(api::fs::list_dirs))
         .route("/api/sessions/{id}/turns", get(api::sessions::list_session_turns))
         .route("/api/sessions/{id}/context-tokens", get(api::actions::session_context_tokens))
         .route("/api/messages/actions", put(api::actions::set_message_actions))

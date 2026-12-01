@@ -36,6 +36,11 @@ pub(crate) struct CallCtx<'a> {
     pub approvals: &'a Arc<std::sync::Mutex<HashMap<String, crate::agent::ApprovalDecision>>>,
     pub tx: &'a crate::agent::hub::RunTx,
     pub msg_id: &'a str,
+    /// 会话运行时表。工具需要从这里取「本会话的工作目录」——
+    /// 用户在界面上改完目录后，下一次工具调用就该在新目录里干活。
+    pub live: &'a Arc<crate::agent::hub::SessionLive>,
+    /// 文件工具的预览暂存区（全进程一份）。
+    pub staging: &'a Arc<crate::tools::shell::Staging>,
 }
 
 /// 裁决结论。审批和执行只看这个，不关心它是谁判出来的。
@@ -199,10 +204,20 @@ impl<'a> InCall<'a> {
             return Flow::Next;
         }
 
-        let tctx = ToolContext {
-            session_id: self.ctx.session_id.to_string(),
-            tool_use_id: self.id.to_string(),
-        };
+        // 工作目录是**落库**的，而 `SessionLive` 是进程内状态 —— 进程重启后
+        // 内存是空的，得先跟库对齐一次，否则工具会误报「没有工作目录」。
+        // 已经加载过的话这一步是空操作，不查库。
+        self.ctx
+            .live
+            .ensure_workspace_root(self.ctx.db, self.ctx.session_id)
+            .await;
+
+        let tctx = ToolContext::new(
+            self.ctx.session_id.to_string(),
+            self.id.to_string(),
+            self.ctx.live,
+            self.ctx.staging.clone(),
+        );
 
         let (auto_run, ask_reason, ask_danger) = match &verdict {
             Verdict::Allow => (true, None, false),

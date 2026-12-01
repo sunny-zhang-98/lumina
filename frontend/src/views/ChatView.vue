@@ -62,6 +62,7 @@ import MessageItem from '@/components/MessageItem.vue'
 import BranchSwitcher from '@/components/BranchSwitcher.vue'
 import ContextDigestItem from '@/components/ContextDigestItem.vue'
 import ModelSelector from '@/components/ModelSelector.vue'
+import WorkspacePicker from '@/components/WorkspacePicker.vue'
 import ToolPreviewModal from '@/components/ToolPreviewModal.vue'
 import InstructionPanel from '@/components/InstructionPanel.vue'
 import VoiceWave from '@/components/VoiceWave.vue'
@@ -305,6 +306,13 @@ const sopMetaTools = ref(false)
 
 const providers = ref<Provider[]>([])
 const selectedModelId = ref<string>('')
+
+/**
+ * 本会话的工作目录。`null` = 没设 → 本机工具全部不可用。
+ *
+ * 与 `selectedModelId` 同一套：改了立刻 `pushLive`，下一次工具调用就在新目录里干活。
+ */
+const workspaceRoot = ref<string | null>(null)
 
 // ── 信任度 ──────────────────────────────────────────────────────────────────
 //
@@ -783,6 +791,10 @@ async function pushLive(patch: Partial<SessionLive>): Promise<void> {
 
 watch(showThinking, (v) => { void pushLive({ thinking: v }) })
 watch(selectedModelId, (v) => { if (v) void pushLive({ model_id: v }) })
+// 工作目录：`null` 也要推（那是「清空」），所以不能像 model_id 那样判空。
+// 用 `workspaceRoot.value` 而不是形参 `v` —— `Partial<SessionLive>` 里 `null`
+// 和 `undefined` 一个意思，容易误判成「没改」。
+watch(workspaceRoot, () => { void pushLive({ workspace_root: workspaceRoot.value }) })
 // 模式只能由流程推（用户的切换走 `onModePick` 自己推），所以这里不挂 watch。
 
 // ── Session management ──────────────────────────────────────────────────────
@@ -946,6 +958,8 @@ async function handleSelectSession(sid: string): Promise<boolean> {
     modeId.value = detail.live?.mode_id ?? null
     showThinking.value = detail.live?.thinking ?? showThinking.value
     if (detail.live?.model_id) selectedModelId.value = detail.live.model_id
+    // 工作目录同样不能抹平 null：`null` 就是「没设」，工具要因此不可用。
+    workspaceRoot.value = detail.live?.workspace_root ?? null
     // 头部标题和「元工具是否开启」都要从 SOP 本体拿。
     // 列表接口（`/api/sops`）只给了 title，没有 meta_tools —— 得读一次详情。
     // 读失败就不改这两项，界面退回「用名字显示 / 当作没开元工具」，
@@ -1858,6 +1872,13 @@ onBeforeUnmount(() => {
               :modelId="selectedModelId"
               @update:modelId="selectedModelId = $event"
             />
+
+            <!--
+              工作目录：本机工具（读写文件、跑命令）的作用范围。
+              没设的时候所有这类工具都不可用，所以它和模型一样摆在输入框这一行 ——
+              要让「为什么读不了文件」一眼能自己找到答案。
+            -->
+            <WorkspacePicker v-model="workspaceRoot" :disabled="!sessionId" />
           </div>
 
           <div class="input-actions">

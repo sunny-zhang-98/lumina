@@ -447,7 +447,7 @@ pub struct PluginError {
 
 /// `invoke` 的参数。
 ///
-/// 实现 `Deserialize` 是为了让**同一个语言的另一端**（`clients/host-tools`）能直接
+/// 实现 `Deserialize` 是为了让**同一个语言的另一端**（外部插件）能直接
 /// 用它解析下行帧。JS/Python 两个 SDK 各自重实现这套类型是因为跨语言；Rust 这一侧
 /// 再抄一份必然漂移。
 #[derive(Debug, Clone, Serialize, Deserialize)]
