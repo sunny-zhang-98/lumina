@@ -52,6 +52,7 @@ impl ExecutorRegistry {
         r.register(StepType::SendCommand, Arc::new(executor::SendCommandExecutor));
         r.register(StepType::UserTalk, Arc::new(executor::UserTalkExecutor));
         r.register(StepType::Prune, Arc::new(executor::PruneExecutor));
+        r.register(StepType::ToolCall, Arc::new(executor::ToolCallExecutor));
         r
     }
 

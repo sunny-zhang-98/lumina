@@ -23,6 +23,9 @@ import FlowUserNode from '@/components/flow/FlowUserNode.vue'
 import FlowSwitchRoleNode from '@/components/flow/FlowSwitchRoleNode.vue'
 import FlowCommandNode from '@/components/flow/FlowCommandNode.vue'
 import FlowPruneNode from '@/components/flow/FlowPruneNode.vue'
+import FlowToolNode from '@/components/flow/FlowToolNode.vue'
+import ToolSchemaHint from '@/components/flow/ToolSchemaHint.vue'
+import CodeEditor from '@/components/CodeEditor.vue'
 import WorkModeEditorDialog from '@/components/WorkModeEditorDialog.vue'
 import { useSopDraft } from '@/composables/useSopDraft'
 import type { StepNode, StepType } from '@/api/flow'
@@ -92,7 +95,7 @@ async function render(): Promise<void> {
   }
   const rawNodes: Node[] = s.nodes.map(n => ({
     id: n.id,
-    type: n.type === 'switch_mode' ? 'flow-role' : n.type === 'send_command' ? 'flow-command' : n.type === 'prune' ? 'flow-prune' : 'flow-user',
+    type: n.type === 'switch_mode' ? 'flow-role' : n.type === 'send_command' ? 'flow-command' : n.type === 'prune' ? 'flow-prune' : n.type === 'tool_call' ? 'flow-tool' : 'flow-user',
     position: { x: 0, y: 0 },
     data: {
       type: n.type,
@@ -187,6 +190,47 @@ const otherUserTalkSteps = computed(() =>
 /** 会话默认值。 */
 const sd = computed(() => props.sessionDefaults)
 
+// ── 调工具节点：工具下拉 + 参数 JSON 文本 ────────────────────────────────
+//
+// 参数在 `config.params` 里是对象，但编辑时只能是文本 —— 中间态（`{` 这种
+// 半个 JSON）必须能存住，不能每敲一个键就解析失败并把它扔掉。所以文本单独
+// 放一个 ref，只在解析成功时才写回 `form.config.params`。
+
+const sortedTools = computed(() =>
+  [...(props.allTools ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
+)
+const paramsText = ref('{}')
+const paramsError = ref('')
+
+/** 选中的工具定义 —— 参数框旁边的 schema 速查面板用它。 */
+const pickedTool = computed(
+  () => sortedTools.value.find(t => t.name === String(form.value.config?.tool ?? '')) ?? null,
+)
+
+function onParamsInput(raw: string): void {
+  paramsText.value = raw
+  const t = raw.trim()
+  if (!t) {
+    // 空 = 无参数。清掉字段而不是写一个空串进去，保存时会按空对象处理。
+    paramsError.value = ''
+    const c = { ...form.value.config }
+    delete c.params
+    form.value = { ...form.value, config: c }
+    return
+  }
+  try {
+    const v = JSON.parse(t)
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+      paramsError.value = '参数必须是 JSON 对象，如 { "path": "a.txt" }'
+      return
+    }
+    paramsError.value = ''
+    form.value = { ...form.value, config: { ...form.value.config, params: v } }
+  } catch {
+    paramsError.value = 'JSON 还没写完整（点保存前必须能解析）'
+  }
+}
+
 // ── 节点编辑弹窗 ────────────────────────────────────────────────────────
 //
 // 弹窗里改的是本地副本，点「保存」才写回草稿 —— 取消不该留下痕迹。
@@ -198,6 +242,11 @@ function openEditor(id: string): void {
   if (!n) return
   editingId.value = id
   form.value = { title: n.title, config: JSON.parse(JSON.stringify(n.config ?? {})) }
+  // 调工具节点：把参数对象摊成文本，供编辑框显示。
+  paramsText.value = n.config?.params
+    ? JSON.stringify(n.config.params, null, 2)
+    : '{}'
+  paramsError.value = ''
 }
 
 function saveStep(): void {
@@ -284,6 +333,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
       <button type="button" class="btn add" :disabled="loading" @click="addStep('switch_mode')">＋ 切模式</button>
       <button type="button" class="btn add" :disabled="loading" @click="addStep('send_command')">＋ 发指令</button>
       <button type="button" class="btn add" :disabled="loading" @click="addStep('prune')">＋ 清理</button>
+      <button type="button" class="btn add" :disabled="loading" @click="addStep('tool_call')">＋ 调工具</button>
       <span class="sep" />
       <button type="button" class="btn" @click="fitView({ padding: 0.2 })">适配视图</button>
       <button
@@ -360,6 +410,9 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
           <template #node-flow-prune="slotProps">
             <FlowPruneNode v-bind="slotProps" @edit="openEditor(slotProps.id)" />
           </template>
+          <template #node-flow-tool="slotProps">
+            <FlowToolNode v-bind="slotProps" @edit="openEditor(slotProps.id)" />
+          </template>
           <MiniMap />
         </VueFlow>
 
@@ -390,7 +443,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
     <!-- 节点编辑弹窗：三种类型各一套表单，靠 editing.type 切换 -->
     <div v-if="editing && editingId" class="modal-mask" @click.self="editingId = null">
       <div class="modal">
-        <h3>{{ editing.type === 'user_talk' ? '用户对话' : editing.type === 'switch_mode' ? '切模式' : editing.type === 'prune' ? '清理过程消息' : '发指令' }}</h3>
+        <h3>{{ editing.type === 'user_talk' ? '用户对话' : editing.type === 'switch_mode' ? '切模式' : editing.type === 'prune' ? '清理过程消息' : editing.type === 'tool_call' ? '调用工具' : '发指令' }}</h3>
         <label>标题
           <input v-model="form.title" />
         </label>
@@ -438,6 +491,44 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
             </option>
           </select>
         </label>
+
+        <!--
+          工具调用节点：工具名 + 固定参数（JSON）。
+          参数是写死的，不做模板渲染 —— 这个节点跑什么，由流程作者决定，
+          不由上游输出或模型决定。所以也不问审批：没有模型参与的那一下，
+          没有「拦住乱来」的需求。
+        -->
+        <template v-if="editing.type === 'tool_call'">
+          <label>工具
+            <select
+              :value="String(form.config.tool ?? '')"
+              @change="form.config = { ...form.config, tool: ($event.target as HTMLSelectElement).value || undefined }"
+            >
+              <option value="">选择工具</option>
+              <option v-for="t in sortedTools" :key="t.name" :value="t.name">
+                {{ t.name }} — {{ t.chinese_name }}
+              </option>
+            </select>
+          </label>
+          <!-- 左看 schema 参考、右写参数：参数是要动手写的地方，放在右边更顺手 -->
+          <div class="tool-call-row">
+            <ToolSchemaHint class="tool-call-schema" :tool="pickedTool" />
+            <div class="tool-call-params">
+              <span class="tool-call-label">参数（JSON 对象）</span>
+              <CodeEditor
+                :model-value="paramsText"
+                lang="json"
+                :max-height="360"
+                :min-height="260"
+                @update:model-value="onParamsInput"
+              />
+            </div>
+          </div>
+          <p v-if="paramsError" class="modes-hint" style="color: #ef4444">{{ paramsError }}</p>
+          <p v-else class="modes-hint">
+            参数写死在节点里，不做模板渲染。节点执行不过工作模式、不问审批，结果落一条消息后继续往下走。
+          </p>
+        </template>
 
         <template v-if="editing.type === 'send_command'">
           <label>指令内容
@@ -513,6 +604,26 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
 </template>
 
 <style scoped>
+/* 调工具节点：schema 速查与参数框并排。
+   左 2 右 3 —— schema 只是瞟一眼的参考，参数才是要动手写的地方。 */
+.tool-call-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px;
+  align-items: stretch;
+}
+.tool-call-schema {
+  /* 和左边的编辑器等高，随参数框一起长 —— 否则右边矮一截，看着像没加载完 */
+  max-height: none;
+  height: 100%;
+}
+.tool-call-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ds-text-dim);
+  font-size: 12px;
+}
+
 .flow-editor {
   display: flex;
   flex-direction: column;
@@ -750,8 +861,12 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
   background: rgba(0, 0, 0, 0.4);
 }
 .modal {
-  width: 420px;
-  max-height: 80vh;
+  /* 弹窗里有要动手写的 JSON 编辑器，420px 太窄 —— 参数和 schema 并排放不下。
+     宽一点，但两边留出遮罩，窄屏（<900px）时退化成 96vw。 */
+  width: min(960px, 96vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   padding: 16px 20px;
   border-radius: var(--ds-r-lg);
@@ -796,6 +911,11 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 12px;
+  /* 内容再长，按钮也始终贴在底部可见处 */
+  position: sticky;
+  bottom: -16px;
+  padding: 10px 0 4px;
+  background: var(--ds-surface);
 }
 .btn {
   padding: 5px 12px;

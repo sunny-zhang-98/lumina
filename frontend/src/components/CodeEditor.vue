@@ -12,8 +12,14 @@ import { json, javascript } from '@codemirror/legacy-modes/mode/javascript'
 import { html } from '@codemirror/legacy-modes/mode/xml'
 
 const props = withDefaults(
-  defineProps<{ modelValue: string; lang?: 'lua' | 'json' | 'js' | 'html'; maxHeight?: number }>(),
-  { lang: 'lua', maxHeight: 320 },
+  defineProps<{
+    modelValue: string
+    lang?: 'lua' | 'json' | 'js' | 'html'
+    maxHeight?: number
+    /** 编辑器最小高度。默认 360 适合整块编辑；嵌在弹窗左右布局里时传小一点。 */
+    minHeight?: number
+  }>(),
+  { lang: 'lua', maxHeight: 320, minHeight: 360 },
 )
 const emit = defineEmits<{ 'update:modelValue': [v: string] }>()
 
@@ -66,7 +72,11 @@ onBeforeUnmount(() => view?.destroy())
 </script>
 
 <template>
-  <div ref="host" class="code-editor" :style="{ '--cm-max-height': maxHeight + 'px' }"></div>
+  <div
+    ref="host"
+    class="code-editor"
+    :style="{ '--cm-max-height': maxHeight + 'px', '--cm-min-height': minHeight + 'px' }"
+  ></div>
 </template>
 
 <style scoped>
@@ -87,7 +97,7 @@ onBeforeUnmount(() => view?.destroy())
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   line-height: 1.55;
   max-height: var(--cm-max-height);
-  min-height: 360px;
+  min-height: var(--cm-min-height);
 }
 .code-editor :deep(.cm-content) {
   color: var(--ds-text);

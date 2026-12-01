@@ -27,13 +27,13 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 // 字段名、大小写、可选性必须与 `src/sop/spec.rs` 完全一致，否则
 // `PUT` 会被后端拒掉（`deny_unknown_fields` 没开，但缺必填字段会失败）。
 
-export type StepType = 'switch_mode' | 'send_command' | 'user_talk' | 'prune'
+export type StepType = 'switch_mode' | 'send_command' | 'user_talk' | 'prune' | 'tool_call'
 
 export interface StepNode {
   id: string
   type: StepType
   title: string
-  /** 不透明配置。switch_mode 是 `{ mode_id }`，send_command 是一整套发送参数。 */
+  /** 不透明配置。switch_mode 是 `{ mode_id }`，send_command 是一整套发送参数，tool_call 是 `{ tool, params }`。 */
   config: Record<string, unknown>
   /** 下游出口，就是目标节点的 id。连线不存名字，按钮文字取目标节点标题。 */
   next: string[]

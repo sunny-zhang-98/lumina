@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// 已知的节点类型。与 `models::flow::StepType` 保持一致。
-const KNOWN_TYPES: [&str; 4] = ["user_talk", "send_command", "switch_mode", "prune"];
+const KNOWN_TYPES: [&str; 5] = ["user_talk", "send_command", "switch_mode", "prune", "tool_call"];
 
 /// 校验一份 spec。`dir_name` 是它所在的目录名，用来比对 `name`。
 ///
@@ -123,13 +123,51 @@ fn check_nodes<'a>(spec: &'a SopSpec, errs: &mut Vec<String>) -> HashMap<Uuid, &
                 }
             }
         }
+
+        // tool_call 必须真指向一个工具，参数必须是对象。
+        if node.r#type == "tool_call" {
+            check_tool_call(node, errs);
+        }
     }
 
     by_id
 }
 
-// ── 连线与模式引用 ──
+/// `tool_call` 节点的配置检查。
+///
+/// **不在这里查工具是否已注册**：SOP 是磁盘上的文件，可以离线编辑，而工具集合是
+/// 运行期才完整的（`fs.*` / `web.*` 由 host 客户端连上才出现）。加载期就拦「工具没
+/// 注册过」会让一份完全正确的 SOP 在客户端没上线时被判定为坏文件。工具名查存在性
+/// 走 API 侧（`check_tool`），加载期只管形状。
+fn check_tool_call(node: &StepNode, errs: &mut Vec<String>) {
+    let tool = node
+        .config
+        .get("tool")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if tool.trim().is_empty() {
+        errs.push(format!(
+            "tool_call 节点 {} 缺 tool（要调哪个工具，写内部名，如 fs.read_file）",
+            node.id
+        ));
+    } else if !tool.trim().contains('.') {
+        errs.push(format!(
+            "tool_call 节点 {} 的工具名不合法: `{tool}`（内部名用点分隔，如 fs.read_file）",
+            node.id
+        ));
+    }
 
+    match node.config.get("params") {
+        None | Some(serde_json::Value::Null) => {} // 没参数 = 空对象，合法
+        Some(serde_json::Value::Object(_)) => {}
+        Some(_) => errs.push(format!(
+            "tool_call 节点 {} 的 params 必须是对象（如 {{ path: a.txt }}）",
+            node.id
+        )),
+    }
+}
+
+// ── 连线与模式引用 ──
 fn check_edges(spec: &SopSpec, by_id: &HashMap<Uuid, &StepNode>, errs: &mut Vec<String>) {
     for node in &spec.nodes {
         for target in &node.next {
@@ -533,6 +571,41 @@ mod tests {
                 policies: Default::default(),
             },
         );
+        assert_eq!(validate(&spec, "demo"), Vec::<String>::new());
+    }
+
+    // 测什么：`tool_call` 节点写了工具名，但参数写成了数组（不是对象）。
+    // 期望：报 params 必须是对象。工具入参一律按对象处理，写数组是典型的「以为能通」。
+    #[test]
+    fn tool_call_requires_object_params() {
+        let mut n = node(A, "tool_call");
+        n.config = serde_json::json!({ "tool": "fs.read_file", "params": [1, 2] });
+        let spec = base_spec(vec![n], A);
+        let errs = validate(&spec, "demo");
+        assert!(errs.iter().any(|e| e.contains("params 必须是对象")), "实际: {errs:?}");
+    }
+
+    // 测什么：`tool_call` 节点没写 tool；另一个写了不带点的名字。
+    // 期望：两条错都报出来，且都点名是 tool_call 的问题。
+    #[test]
+    fn tool_call_requires_dotted_tool_name() {
+        let bare = node(A, "tool_call");
+        let mut nodot = node(B, "tool_call");
+        nodot.config = serde_json::json!({ "tool": "read_file" });
+        let spec = base_spec(vec![bare, nodot], A);
+        let errs = validate(&spec, "demo");
+        assert!(errs.iter().any(|e| e.contains("缺 tool")), "实际: {errs:?}");
+        assert!(errs.iter().any(|e| e.contains("工具名不合法")), "实际: {errs:?}");
+    }
+
+    // 测什么：一份正常的 tool_call 节点（工具名带点、params 是对象）。
+    // 期望：不报错。同时验证「工具有没有真注册」**不在加载期**查 ——
+    // 离线编辑 SOP 时工具集合还不完整，加载期拦会让好文件被判坏。
+    #[test]
+    fn tool_call_ok_with_valid_shape() {
+        let mut n = node(A, "tool_call");
+        n.config = serde_json::json!({ "tool": "fs.read_file", "params": { "path": "a.txt" } });
+        let spec = base_spec(vec![n], A);
         assert_eq!(validate(&spec, "demo"), Vec::<String>::new());
     }
 

@@ -20,6 +20,7 @@ const DEFAULT_TITLE: Record<StepType, string> = {
   send_command: '发指令',
   switch_mode: '切模式',
   prune: '清理过程消息',
+  tool_call: '调用工具',
 }
 
 export function useSopDraft() {

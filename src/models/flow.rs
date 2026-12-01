@@ -25,6 +25,11 @@ pub enum StepType {
     /// 只标 `action='exclude'`，**不动物理数据**。已经标过 `keep` 的（自保持消息）
     /// 不会被碰 —— 所以「摘要节点产出保持消息 + 本节点收尾」是一个天然的组合。
     Prune,
+    /// 直接调一个工具：固定参数、不问审批、不起 LLM 循环，结果落一条消息后往下推进。
+    ///
+    /// 与 `send_command` 的分水岭：后者要跑一整轮消息循环（有 LLM、有工具、有 token），
+    /// 本节点只是「按流程规定机械地跑一次工具」，确定性、可预期、不花钱。
+    ToolCall,
 }
 
 impl StepType {
@@ -34,6 +39,7 @@ impl StepType {
             StepType::SendCommand => "send_command",
             StepType::UserTalk => "user_talk",
             StepType::Prune => "prune",
+            StepType::ToolCall => "tool_call",
         }
     }
 
@@ -43,6 +49,7 @@ impl StepType {
             "send_command" => Some(StepType::SendCommand),
             "user_talk" => Some(StepType::UserTalk),
             "prune" => Some(StepType::Prune),
+            "tool_call" => Some(StepType::ToolCall),
             _ => None,
         }
     }

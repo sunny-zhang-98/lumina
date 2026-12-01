@@ -39,6 +39,81 @@ fn to_dto(m: entity::Model) -> MessageDto {
     }
 }
 
+/// 插入一条 `tool_call` 节点的执行记录 —— **两条消息成对写**。
+///
+/// 为什么是两条：LLM 跑工具时，`tool_use` 在 assistant 消息里、`tool_result` 在
+/// user 消息里，API 要求它们严格配对（一条 `tool_result` 找不到对应的 `tool_use`
+/// 就会被拒）。`tool_call` 节点没有模型参与，可一旦要让它进上下文，就必须把这一对
+/// 都补出来 —— 只写 `tool_result` 会留下悬空引用。
+///
+/// - assistant 那条承载 `tool_use`：`input` 就是节点配置里的固定参数，模型看到的
+///   调用与实际执行的完全一致。
+/// - user 那条承载 `tool_result`：内容就是工具的真实产物。
+///
+/// `tool_use_id` 由调用方生成并复用，两条消息靠它配对。
+/// `action` 一律 `None`：处置交给轮的锚点（`split_turns` 不把纯 tool_result
+/// 当锚点，所以这两条会归进当前轮）。
+#[allow(clippy::too_many_arguments)]
+pub async fn create_tool_call_pair(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+    step_id: Uuid,
+    tool_use_id: &str,
+    tool: &str,
+    params: &serde_json::Value,
+    result_content: &str,
+    render: Option<&crate::tools::ToolRender>,
+    is_error: bool,
+    display_name: Option<&str>,
+) -> Result<Vec<MessageDto>, sea_orm::DbErr> {
+    let branch = crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
+
+    let use_block = serde_json::json!({
+        "type": "tool_use",
+        "id": tool_use_id,
+        "name": tool,
+        "input": params,
+    });
+    let assistant = create(
+        db,
+        session_id,
+        "assistant",
+        &[use_block],
+        Some(step_id),
+        None,
+        None,
+        branch,
+    )
+    .await?;
+
+    let mut result_block = serde_json::json!({
+        "type": "tool_result",
+        "tool_use_id": tool_use_id,
+        "content": result_content,
+        "is_error": is_error,
+    });
+    if let Some(render) = render {
+        result_block["render"] = serde_json::to_value(render)
+            .unwrap_or(serde_json::Value::Null);
+    }
+    if let Some(name) = display_name {
+        result_block["display_name"] = serde_json::json!(name);
+    }
+    let user = create(
+        db,
+        session_id,
+        "user",
+        &[result_block],
+        Some(step_id),
+        None,
+        None,
+        branch,
+    )
+    .await?;
+
+    Ok(vec![assistant, user])
+}
+
 /// 插入一条 `scene` 场景记录（流程走到 `switch_mode` 节点时调）。
 ///
 /// content 只放 `{type:"scene", step_id, step_name}` —— 关键是**节点 id + 节点名**，
