@@ -12,6 +12,26 @@ use crate::flow::executor::{RunRunner, SendCommandConfig};
 use crate::AppState;
 use std::sync::Arc;
 use uuid::Uuid;
+struct NoRunner;
+
+#[async_trait::async_trait]
+impl crate::tools::ToolRunner for NoRunner {
+    async fn list(&self) -> Vec<(String, String, String)> {
+        Vec::new()
+    }
+
+    async fn detail(&self, _name: &str) -> Option<serde_json::Value> {
+        None
+    }
+
+    async fn invoke(
+        &self,
+        name: &str,
+        _params: serde_json::Value,
+    ) -> Result<crate::tools::ToolOutcome, String> {
+        Err(format!("tool_call 节点不能通过元工具调用 {name}"))
+    }
+}
 
 pub struct AppRunRunner {
     pub state: Arc<AppState>,
@@ -88,10 +108,9 @@ impl RunRunner for AppRunRunner {
     ///
     /// 为什么可以绕过审批：`tool_call` 节点的参数是**流程作者写死在 sop.yaml 里**的，
     /// 不是模型临时生成的。审批存在的意义是「拦住模型乱来的那一下」，而这里根本没有
-    /// 模型参与 —— 节点能跑什么工具，在文件里就审查过了。
-    ///
-    /// 仍然走 `execute_rich` 而不是 `execute`：结果可能带富渲染描述符（插件自定义
-    /// 视图、预览模板），压成字符串前端就只剩一坨文字。
+    /// 走 execute_with 而不是 execute_rich：后者的默认实现会退回不带上下文的
+    /// execute，而本机工具（fs.*）的工作目录只从 ToolContext 里来，
+    /// 那样节点一跑就报「需要会话上下文」。
     async fn call_tool(
         &self,
         session_id: Uuid,
@@ -119,7 +138,7 @@ impl RunRunner for AppRunRunner {
         // `params` 既是被执行的那份，也是 `tool_use` 里要记的那份 —— 模型看到的
         // 调用与实际执行的必须完全一致，所以先克隆一份，别让 execute 拿走它。
         let params_for_use = params.clone();
-        let (outcome, is_error) = match t.execute_rich(params, &tctx).await {
+        let (outcome, is_error) = match t.execute_with(params, &tctx, &NoRunner).await {
             Ok(o) => (o, false),
             Err(e) => (
                 crate::tools::ToolOutcome::text(format!("工具执行错误: {e}")),
