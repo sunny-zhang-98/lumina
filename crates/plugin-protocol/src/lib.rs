@@ -310,6 +310,11 @@ pub struct PluginToolDef {
     /// 注入，在沙箱 iframe 内渲染。未提供时前端回退到通用 JSON 展示。
     #[serde(default)]
     pub view_html: Option<String>,
+    /// 可选：工具参数的**单行纯文本**模板（`{{ path }}` 插值），用在消息历史里
+    /// 工具卡收起时显示一句摘要。与 `view_html` 不同，它是纯文本、前端按文本渲染
+    /// （自动转义），因此可以安全地由插件提供。未提供时前端只显示工具名。
+    #[serde(default)]
+    pub params_text: Option<String>,
     /// 可选：声明本工具支持 `preview` 方法，即「执行前先算出会发生什么」。
     ///
     /// 只有需要审批的工具才有意义 —— 系统**只对 `auto_run: false` 且声明了预览的

@@ -46,6 +46,42 @@ export function renderToolTemplate(
   return result
 }
 
+/**
+ * 纯文本模板渲染：语法与 [`renderToolTemplate`] 完全一致（`{% if %}` / `{{ x }}`），
+ * 但**不做 HTML 转义** —— 产物交给 Vue 的文本插值展示，转义那一步由 Vue 做。
+ * 这里再转一遍的话，用户会看到 `&lt;` 这种字面量。
+ */
+export function renderToolText(
+  template: string,
+  data: Record<string, unknown>,
+): string {
+  if (!template) return ''
+
+  let result = template.replace(
+    /\{%\s*if\s+(\w+)\s*%\}([\s\S]*?)\{%\s*endif\s*%\}/g,
+    (_: string, varName: string, content: string) => {
+      const val = data[varName]
+      return val !== undefined && val !== null && val !== '' && val !== false && val !== 0
+        ? renderToolText(content, data)
+        : ''
+    },
+  )
+
+  result = result.replace(/\{\{\s*(\w+)\s*\}\}/g, (_: string, varName: string) => {
+    const val = data[varName]
+    if (val === undefined || val === null) return ''
+    return typeof val === 'object' ? JSON.stringify(val) : String(val)
+  })
+
+  return result
+}
+
+/** 工具卡收起时的单行短描述模板。空串 = 没有。 */
+export function getToolParamsText(allTools: ToolDef[], toolName: string): string {
+  const tool = allTools.find(t => t.name === toolName)
+  return tool?.params_text ?? ''
+}
+
 export function getToolTemplate(
   allTools: ToolDef[],
   toolName: string,

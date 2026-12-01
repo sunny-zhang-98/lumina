@@ -487,6 +487,11 @@ export interface ToolDef {
    */
   parameters?: ToolSchema
   params_html: string
+  /**
+   * 工具卡**收起**时的单行纯文本模板，插值语法同 `params_html`。
+   * 纯文本展示（Vue 自动转义），不走 `v-html`。空串 = 没有，前端只显示工具名。
+   */
+  params_text: string
   result_html: string
   /**
    * **仅供面板分组**，形如 `"文件.读取"`。空串 = 未声明。

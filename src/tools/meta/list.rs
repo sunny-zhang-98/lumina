@@ -26,6 +26,7 @@ fn def() -> ToolDef {
             }
         }),
         params_html: String::new(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }

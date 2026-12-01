@@ -164,6 +164,12 @@ pub struct ToolDef {
     pub parameters: Value,
     /// 前端渲染工具调用参数的 HTML 模板
     pub params_html: String,
+    /// 前端渲染工具调用参数的**单行纯文本**模板，插值语法与 `params_html` 相同。
+    ///
+    /// 用在消息历史里工具卡**收起**时：一行灰色小字，让人不展开也知道这次干了什么。
+    /// 与 `params_html` 的分工是「一句话 vs 完整参数」—— 因此它是纯文本，前端用
+    /// 文本插值展示（Vue 自动转义），不走 `v-html`。空串 = 未声明，前端只显示工具名。
+    pub params_text: String,
     /// 前端渲染工具结果的 HTML 模板（未提供 ToolRender 时的默认渲染）
     pub result_html: String,
 }
@@ -579,6 +585,7 @@ mod tests {
             description: String::new(),
             parameters: serde_json::json!({"type": "object"}),
             params_html: String::new(),
+            params_text: String::new(),
             result_html: String::new(),
         }
     }

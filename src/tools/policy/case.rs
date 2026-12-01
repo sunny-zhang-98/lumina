@@ -44,6 +44,7 @@ fn list_def() -> ToolDef {
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">策略</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
             .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }
@@ -119,6 +120,7 @@ blacklist / whitelist 的 expect 是 pass/ask/deny，danger 是 safe/risky。".i
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ params }}</pre>
 </div>"#
         .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }
@@ -201,6 +203,7 @@ expect 必须符合策略 kind：blacklist / whitelist 是 pass/ask/deny，dange
   {% if params %}<pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ params }}</pre>{% endif %}
 </div>"#
         .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }
@@ -282,6 +285,7 @@ fn delete_def() -> ToolDef {
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">删除用例</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }} #{{ index }}</code></div>"#
             .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }

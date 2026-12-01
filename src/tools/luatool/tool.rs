@@ -45,6 +45,8 @@ pub struct ScriptDef {
     #[serde(default)]
     pub params_html: Option<String>,
     #[serde(default)]
+    pub params_text: Option<String>,
+    #[serde(default)]
     pub result_html: Option<String>,
 }
 
@@ -81,6 +83,7 @@ impl LuaTool {
             description: def.description.clone(),
             parameters,
             params_html: def.params_html.clone().unwrap_or_default(),
+            params_text: def.params_text.clone().unwrap_or_default(),
             result_html: def.result_html.clone().unwrap_or_default(),
         };
         Self {

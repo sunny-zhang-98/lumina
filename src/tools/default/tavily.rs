@@ -76,6 +76,7 @@ fn search_def() -> ToolDef {
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">搜索</span><span>{{ query }}</span></div>"#
             .into(),
+        params_text: "搜索 {{ query }}".into(),
         result_html: String::new(),
     }
 }
@@ -147,6 +148,7 @@ fn extract_def() -> ToolDef {
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">抓取</span><span>{{ urls }}</span></div>"#
             .into(),
+        params_text: "抓取 {{ urls }}".into(),
         result_html: String::new(),
     }
 }
@@ -231,6 +233,7 @@ fn crawl_def() -> ToolDef {
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">爬取</span><span>{{ url }}</span></div>"#
             .into(),
+        params_text: "爬取 {{ url }}".into(),
         result_html: String::new(),
     }
 }
@@ -304,6 +307,7 @@ fn map_def() -> ToolDef {
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">地图</span><span>{{ url }}</span></div>"#
             .into(),
+        params_text: "获取 {{ url }} 的站点地图".into(),
         result_html: String::new(),
     }
 }

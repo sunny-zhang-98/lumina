@@ -28,6 +28,7 @@ fn list_def() -> ToolDef {
         parameters: serde_json::json!({"type": "object", "properties": {}}),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">范围</span><span>当前 SOP 的全部策略</span></div>"#
             .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }
@@ -139,6 +140,7 @@ fn create_def() -> ToolDef {
   {% if script %}<pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ script }}</pre>{% endif %}
 </div>"#
         .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }
@@ -239,6 +241,7 @@ fn update_def() -> ToolDef {
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ script }}</pre>
 </div>"#
         .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }
@@ -384,6 +387,7 @@ danger 类型不需要挂载，定义即生效。"
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">挂载</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code>{% if mode_id %}<span style="font-size:.7rem;color:var(--ds-text-soft);margin-left:auto">{{ mode_id }}</span>{% endif %}</div>"#
             .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }
@@ -469,6 +473,7 @@ fn unbind_def() -> ToolDef {
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">卸载</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
             .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }
@@ -535,6 +540,7 @@ fn delete_def() -> ToolDef {
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">删除</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
             .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }

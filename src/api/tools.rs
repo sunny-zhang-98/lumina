@@ -33,6 +33,7 @@ pub(crate) async fn list_tools(State(state): State<Arc<AppState>>) -> Json<Vec<s
                 "description": def.description,
                 "parameters": def.parameters,
                 "params_html": def.params_html,
+                "params_text": def.params_text,
                 "result_html": def.result_html,
                 // 插件提供的参数视图模板，前端在沙箱 iframe 内渲染
                 "view_html": tool.view_html(),

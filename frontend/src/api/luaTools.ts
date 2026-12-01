@@ -17,6 +17,8 @@ export interface LuaTool {
   parameters: unknown
   script: string
   params_html: string | null
+  /** 工具卡收起时的单行纯文本摘要模板，空串归一成 null */
+  params_text: string | null
   result_html: string | null
   /** 在不在该 SOP 的 `tools` 白名单里。不在 = 模型看不见它。 */
   granted: boolean
@@ -33,6 +35,7 @@ export interface LuaToolBody {
   parameters: unknown
   script: string
   params_html?: string | null
+  params_text?: string | null
   result_html?: string | null
 }
 

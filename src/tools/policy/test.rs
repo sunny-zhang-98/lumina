@@ -21,6 +21,7 @@ fn def() -> ToolDef {
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">跑测试</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
             .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }

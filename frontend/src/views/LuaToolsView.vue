@@ -39,6 +39,8 @@ const paramsText = ref('')
 const paramsError = ref('')
 /** 两个可选的渲染模板，空串在保存时归一成 null */
 const paramHtmlText = ref('')
+/** 收起态单行摘要模板（纯文本） */
+const paramsTextTpl = ref('')
 const resultHtmlText = ref('')
 /** 右侧 tab：参数 Schema / 参数模板 / Lua 脚本 / 结果模板 */
 const activeTab = ref('script')
@@ -53,6 +55,7 @@ function blankForm(): LuaToolBody {
     parameters: { type: 'object', properties: {} },
     script: 'function run(input)\n  -- local r = tool["fs.list_dir"]({ path = input.path })\n  return "ok"\nend\n',
     params_html: null,
+    params_text: null,
     result_html: null,
   }
 }
@@ -77,6 +80,7 @@ function startNew(): void {
   paramsText.value = JSON.stringify(form.value.parameters, null, 2)
   paramsError.value = ''
   paramHtmlText.value = ''
+  paramsTextTpl.value = ''
   resultHtmlText.value = ''
   activeTab.value = 'script'
 }
@@ -97,6 +101,7 @@ function startEdit(row: LuaTool): void {
   paramsText.value = JSON.stringify(row.parameters ?? {}, null, 2)
   paramsError.value = ''
   paramHtmlText.value = row.params_html ?? ''
+  paramsTextTpl.value = row.params_text ?? ''
   resultHtmlText.value = row.result_html ?? ''
 }
 
@@ -129,12 +134,16 @@ async function save(): Promise<void> {
   }
   // 空串归一成 null，避免存一堆空模板
   form.value.params_html = paramHtmlText.value.trim() || null
+  form.value.params_text = paramsTextTpl.value.trim() || null
   form.value.result_html = resultHtmlText.value.trim() || null
   try {
     if (editingKey.value) {
       // 路径上是**旧名**，body 里的 name 是新名 —— 改名也走这条。
-      const oldName = editingKey.value.split('\u0000')[1]
-      await updateLuaTool(form.value.sop, oldName, form.value)
+      // `[1]` 在 noUncheckedIndexedAccess 下是 `string | undefined`，但
+      // editingKey 一定是 `rowKey()` 拼出来的 `sop\0name`，第二段必然存在。
+      const oldName = editingKey.value.split('\u0000')[1] ?? ''
+      // sop 上面已经校验过非空，这里断言只为消掉类型上的 `string | undefined`
+      await updateLuaTool(form.value.sop!, oldName, form.value)
       ElMessage.success('已保存，即时生效')
     } else {
       await createLuaTool(form.value)
@@ -237,6 +246,14 @@ onMounted(async () => {
         <el-tab-pane label="参数模板" name="paramHtml">
           <CodeEditor v-model="paramHtmlText" lang="html" :max-height="360" />
           <div class="hint">留空则用通用 JSON 展示</div>
+          <div class="row" style="margin-top: 12px">
+            <label>收起摘要</label>
+            <el-input
+              v-model="paramsTextTpl"
+              placeholder="如 读取 {{ path }}，工具卡收起时显示这一行"
+            />
+            <div class="hint">纯文本，支持 <code v-pre>{{ 变量 }}</code> 与 <code v-pre>{% if x %}...{% endif %}</code>。留空则不显示</div>
+          </div>
         </el-tab-pane>
 
         <el-tab-pane label="Lua 脚本" name="script">

@@ -54,6 +54,7 @@ fn add_def() -> ToolDef {
                 "parameters": {"type": "object", "description": "本工具参数的 JSON Schema"},
                 "script": {"type": "string", "description": "Lua 源码，须定义 function run(input)"},
                 "params_html": {"type": "string", "description": "可选：参数渲染模板"},
+                "params_text": {"type": "string", "description": "可选：工具卡收起时的单行纯文本摘要模板"},
                 "result_html": {"type": "string", "description": "可选：结果渲染模板"}
             },
             "required": ["name", "description", "parameters", "script"]
@@ -65,6 +66,7 @@ fn add_def() -> ToolDef {
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ parameters }}</pre>
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:200px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ script }}</pre>
 </div>"#.into(),
+        params_text: "新增组合工具 {{ name }}".into(),
         result_html: String::new(),
     }
 }
@@ -104,6 +106,7 @@ impl Tool for Add {
                 .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}})),
             script,
             params_html: opt_str_arg(&input, "params_html"),
+            params_text: opt_str_arg(&input, "params_text"),
             result_html: opt_str_arg(&input, "result_html"),
         };
         let raw = serde_json::to_value(&def).map_err(|e| format!("序列化失败: {e}"))?;
@@ -136,6 +139,7 @@ fn list_def() -> ToolDef {
             .into(),
         parameters: serde_json::json!({"type": "object", "properties": {}}),
         params_html: String::new(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }
@@ -205,6 +209,7 @@ fn update_def() -> ToolDef {
                 "parameters": {"type": "object", "description": "新的参数 JSON Schema"},
                 "script": {"type": "string"},
                 "params_html": {"type": "string"},
+                "params_text": {"type": "string"},
                 "result_html": {"type": "string"}
             },
             "required": ["key"]
@@ -215,6 +220,7 @@ fn update_def() -> ToolDef {
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ parameters }}</pre>
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:200px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ script }}</pre>
 </div>"#.into(),
+        params_text: "修改组合工具 {{ key }}{% if name %} → {{ name }}{% endif %}".into(),
         result_html: String::new(),
     }
 }
@@ -249,14 +255,14 @@ impl Tool for Update {
         // 一个字段都没给的话，`edit` 会原样写回 —— 用户以为改了、其实没改。
         // 白名单那几项空串也算「没给」，与下面的 `opt_str_arg` 一致。
         let has_change = new_key.is_some()
-            || ["chinese_name", "group", "description", "script", "params_html", "result_html"]
+            || ["chinese_name", "group", "description", "script", "params_html", "params_text", "result_html"]
                 .iter()
                 .any(|k| opt_str_arg(&input, k).is_some())
             || input.get("parameters").is_some();
         if !has_change {
             return Err(
                 "没有要改的字段（可传 name / chinese_name / group / description / \
-                 parameters / script / params_html / result_html）"
+                 parameters / script / params_html / params_text / result_html）"
                     .into(),
             );
         }
@@ -285,6 +291,9 @@ impl Tool for Update {
             }
             if let Some(v) = opt_str_arg(&input, "params_html") {
                 def.params_html = Some(v);
+            }
+            if let Some(v) = opt_str_arg(&input, "params_text") {
+                def.params_text = Some(v);
             }
             if let Some(v) = opt_str_arg(&input, "result_html") {
                 def.result_html = Some(v);
@@ -335,6 +344,7 @@ fn delete_def() -> ToolDef {
             "required": ["key"]
         }),
         params_html: String::new(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }

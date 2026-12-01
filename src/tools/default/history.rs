@@ -31,6 +31,7 @@ tool 填内部名（如 fs.run_command）。用于参考真实参数长什么样
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">查询</span><span>{{ tool }}</span><span style="color:var(--ds-text-dim)">的历史调用参数</span></div>"#
             .into(),
+        params_text: "查询 {{ tool }} 的历史调用参数".into(),
         result_html: String::new(),
     }
 }

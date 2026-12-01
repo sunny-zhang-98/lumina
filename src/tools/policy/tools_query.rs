@@ -28,6 +28,7 @@ fn def() -> ToolDef {
         }),
         params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">查询已注册工具</span></div>"#
             .into(),
+        params_text: String::new(),
         result_html: String::new(),
     }
 }

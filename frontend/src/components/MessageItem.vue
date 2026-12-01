@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import type { ContentBlock, Message, MessageAction, Role, ToolDef, ToolUseBlock, TrustSpec } from '@/api/chat'
-import { renderToolTemplate, getToolTemplate, getToolView, findToolName } from '@/utils/toolTemplate'
+import { renderToolTemplate, renderToolText, getToolTemplate, getToolParamsText, getToolView, findToolName } from '@/utils/toolTemplate'
 import PluginSandbox from '@/components/PluginSandbox.vue'
 
 /**
@@ -165,6 +165,18 @@ function inputOf(block: ToolUseBlock): Record<string, unknown> {
     return params && typeof params === 'object' ? (params as Record<string, unknown>) : {}
   }
   return (raw ?? {}) as Record<string, unknown>
+}
+
+/**
+ * 工具卡**收起**时那一行短描述。
+ *
+ * 模板为空、或者模板渲染出来是空串 → 返回空串，界面不显示这一行 ——
+ * 没写 `params_text` 的工具，样子和以前一模一样。
+ */
+function collapseTextOf(block: ToolUseBlock): string {
+  const tpl = getToolParamsText(props.allTools, renderNameOf(block))
+  if (!tpl) return ''
+  return renderToolText(tpl, inputOf(block)).trim()
 }
 
 /**
@@ -350,6 +362,11 @@ function toggleAction(key: MessageAction): void {
             <span v-else class="status-badge running">工具调用</span>
             <span v-if="block.danger && block.approvalStatus === 'pending'" class="danger-banner">⚠ 危险操作</span>
             <code class="tool-name-inline">{{ displayNameOf(block) }}</code>
+            <!-- 收起态的一句话摘要：与工具名同行，不展开也知道这次干了什么 -->
+            <span
+              v-if="isSettled(block) && !isToolExpanded(block.id) && collapseTextOf(block)"
+              class="tool-collapse-text"
+            >{{ collapseTextOf(block) }}</span>
           </div>
           <p v-if="block.policyNote && block.approvalStatus === 'pending'" class="policy-note">
             {{ block.policyNote }}
@@ -734,6 +751,11 @@ function toggleAction(key: MessageAction): void {
 .tool-call-status {
   padding: 5px 10px;
   font-size: 0.78rem;
+  /* 摘要要和工具名同一行：靠 flex 排，且允许摘要被压缩出省略号 */
+  display: flex;
+  align-items: baseline;
+  gap: 0;
+  min-width: 0;
 }
 
 .status-badge {
@@ -816,6 +838,16 @@ function toggleAction(key: MessageAction): void {
 /* 已审核工具卡：收起时整卡可点，hover 给提示 */
 .tool-call-card.approved-foldable { cursor: pointer; }
 .tool-call-card.approved-foldable:hover { background: var(--ds-surface-3); }
+/* 收起态那一行短描述：和工具名同一行，太长就省略，不撑高卡片 */
+.tool-collapse-text {
+  margin-left: 8px;
+  min-width: 0;
+  font-size: 0.75rem;
+  color: var(--ds-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tool-call-card.approval-danger {
   border-color: var(--ds-danger);
   background: color-mix(in srgb, var(--ds-danger) 7%, transparent);
@@ -824,6 +856,7 @@ function toggleAction(key: MessageAction): void {
   color: var(--ds-danger);
   font-weight: 600;
   font-size: 0.78rem;
+  margin-left: 8px;
 }
 .policy-note {
   margin: 0;

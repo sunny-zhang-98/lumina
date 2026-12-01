@@ -69,6 +69,7 @@ fn scripts_of(state: &Arc<AppState>, sop_name: &str) -> Vec<Value> {
                 "parameters": def.parameters,
                 "script": def.script,
                 "params_html": def.params_html,
+                "params_text": def.params_text,
                 "result_html": def.result_html,
                 // 在不在 `tools` 里，直接决定模型看不看得见它。
                 "granted": sop.spec.tools.contains_key(&full_name),
@@ -118,6 +119,8 @@ pub(crate) struct Body {
     #[serde(default)]
     params_html: Option<String>,
     #[serde(default)]
+    params_text: Option<String>,
+    #[serde(default)]
     result_html: Option<String>,
 }
 
@@ -155,6 +158,7 @@ pub(crate) async fn create(
         parameters: b.parameters,
         script: b.script,
         params_html: b.params_html.filter(|s| !s.is_empty()),
+        params_text: b.params_text.filter(|s| !s.is_empty()),
         result_html: b.result_html.filter(|s| !s.is_empty()),
     };
     let raw = serde_json::to_value(&def).map_err(err)?;
@@ -203,6 +207,7 @@ pub(crate) async fn update(
         parameters: b.parameters,
         script: b.script,
         params_html: b.params_html.filter(|s| !s.is_empty()),
+        params_text: b.params_text.filter(|s| !s.is_empty()),
         result_html: b.result_html.filter(|s| !s.is_empty()),
     };
     let raw = serde_json::to_value(&def).map_err(err)?;

@@ -62,6 +62,9 @@ impl PluginTool {
             // 以 v-html 注入本应用的 origin，只有受信的内置工具才允许使用。
             // 插件的自定义展示统一走 ToolRender::View（沙箱 iframe）与 view_html()。
             params_html: String::new(),
+            // 插件可以提供参数模板：它是纯文本、前端按文本插值展示（Vue 自动转义），
+            // 没有注入面。这与 params_html（走 v-html，插件一律不给）不同。
+            params_text: tool.params_text.clone().unwrap_or_default(),
             result_html: String::new(),
         };
         Self {
