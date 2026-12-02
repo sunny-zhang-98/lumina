@@ -136,7 +136,7 @@ pub struct Suggestion {
 pub async fn mine(db: &DatabaseConnection, q: &str, limit: usize) -> Result<Vec<Suggestion>, DbErr> {
     use crate::repositories::message::entity as message;
     use sea_orm::sea_query::{Alias, CommonTableExpression, Expr, ExprTrait, Func, Order, Query, SimpleExpr, WithClause};
-    use sea_orm::{FromQueryResult, Statement};
+    use sea_orm::FromQueryResult;
 
     let kw = q.trim();
     if kw.is_empty() || limit == 0 {

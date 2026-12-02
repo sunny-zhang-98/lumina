@@ -176,7 +176,7 @@ td.src {{ font-weight:600; }}
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &(dyn crate::tools::ToolRunner),
+        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let raw = require_str(&input, "path")?;

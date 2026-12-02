@@ -65,7 +65,7 @@ impl Tool for ToolRequest {
         &self,
         input: Value,
         ctx: &ToolContext,
-        runner: &(dyn ToolRunner),
+        runner: &dyn ToolRunner,
     ) -> Result<ToolOutcome, String> {
         // 至少先校验这个工具真的存在 —— 申请一个不存在的东西没有意义
         let name = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();

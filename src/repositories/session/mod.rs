@@ -11,7 +11,7 @@ use crate::repositories::message;
 use crate::models::session::{Session, SessionListItem};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, FromQueryResult,
-    QueryFilter, QueryOrder, Set, Statement,
+    QueryFilter, QueryOrder, Set,
 };
 use chrono::{DateTime, Utc};
 use uuid::Uuid;

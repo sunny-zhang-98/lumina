@@ -38,17 +38,17 @@ pub async fn run_agent_loop(
     tx: crate::agent::hub::RunTx,
     pending_notifies: Arc<std::sync::Mutex<HashMap<String, Arc<Notify>>>>,
     approvals: Arc<std::sync::Mutex<HashMap<String, crate::agent::ApprovalDecision>>>,
-    thinking: Option<ThinkingConfig>,
+    _thinking: Option<ThinkingConfig>,
     trust: TrustSpec,
     max_iterations: Option<u32>,
     live: Arc<crate::agent::hub::SessionLive>,
     // 文件工具的预览暂存区（全进程一份，见 `AppState::staging`）。
     staging: Arc<crate::tools::shell::Staging>,
     resolver: &tokio::sync::RwLock<crate::config::ModelResolver>,
-    role_cache: &Arc<tokio::sync::RwLock<HashMap<Uuid, Arc<RoleConfig>>>>,
+    _role_cache: &Arc<tokio::sync::RwLock<HashMap<Uuid, Arc<RoleConfig>>>>,
 ) -> Result<(), String> {
     // 根据角色配置决定使用哪些工具：有白名单则过滤，否则暴露全部工具
-    let mut role_config = role_config;
+    let role_config = role_config;
     let mut tools = tool_list(registry, &role_config);
 
     // 会话级勾选只在这里读一次；角色默认值会在循环里随角色变化重算。

@@ -51,7 +51,7 @@ impl Tool for ToolList {
         &self,
         input: Value,
         _ctx: &ToolContext,
-        runner: &(dyn ToolRunner),
+        runner: &dyn ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let kw = input
             .get("keyword")

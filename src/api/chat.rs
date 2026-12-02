@@ -1,6 +1,6 @@
 use crate::models::agent_types::SseEvent;
 use crate::repositories::session::{MessageRepository, SessionRepository};
-use crate::tools::{self, ToolRender};
+use crate::tools::{self};
 use crate::AppState;
 use axum::{
     extract::{Query, State},

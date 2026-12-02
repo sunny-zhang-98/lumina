@@ -8,7 +8,6 @@
 
 use async_trait::async_trait;
 use serde_json::Value;
-use std::sync::Arc;
 
 use crate::sop::SopRegistry;
 use crate::tools::{Tool, ToolDef, ToolRegistry};
@@ -129,7 +128,7 @@ impl Tool for LuaTool {
         &self,
         input: Value,
         ctx: &crate::tools::ToolContext,
-        _runner: &(dyn crate::tools::ToolRunner),
+        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<crate::tools::ToolOutcome, String> {
         self.run(input, Some(ctx))
             .await
@@ -254,7 +253,7 @@ async fn run_script(
         let Some(tool) = registry.get(&name) else { continue };
         let ctx = ctx.clone();
         let f = lua
-            .create_async_function(move |lua, args: mlua::Value| {
+            .create_async_function(move |_lua, args: mlua::Value| {
                 let tool = tool.clone();
                 let ctx = ctx.clone();
                 async move {

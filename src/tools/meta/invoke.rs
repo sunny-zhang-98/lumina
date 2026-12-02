@@ -59,7 +59,7 @@ impl Tool for ToolInvoke {
         &self,
         input: Value,
         _ctx: &ToolContext,
-        runner: &(dyn ToolRunner),
+        runner: &dyn ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let name = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
         if name.is_empty() {

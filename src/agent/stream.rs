@@ -151,7 +151,7 @@ mod tests {
     use super::*;
     use crate::models::agent_types::TokenUsage;
     use futures::stream;
-    use tokio::sync::mpsc;
+    
 
     // 下面两条是**逐字节抓下来的真实载荷**（DeepSeek 的 Anthropic 兼容层，
     // 第二次调用 —— prompt 命中缓存）。不要「顺手简化」成手写的形状：

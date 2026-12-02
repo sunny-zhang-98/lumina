@@ -96,7 +96,6 @@ impl<'a> InCall<'a> {
         id: &'a str,
         api_name: &'a str,
         input: &'a Value,
-        role_config: &Option<RoleConfig>,
         mode: Option<&ModeConfig>,
     ) -> Self {
         let tool = ctx.registry.lookup_by_api_name(api_name);
@@ -427,7 +426,7 @@ pub(crate) async fn resolve_tool_uses(
     let mut flow = Flow::Next;
 
     for (id, api_name, input) in tool_uses {
-        let call = InCall::new(ctx, id, api_name, input, role_config, mode);
+        let call = InCall::new(ctx, id, api_name, input, mode);
         let _ = ctx.tx.send(SseEvent::ToolCall {
             id: id.clone(),
             name: call.internal_name.clone(),

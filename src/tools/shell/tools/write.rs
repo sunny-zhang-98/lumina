@@ -125,7 +125,7 @@ impl Tool for WriteFile {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &(dyn crate::tools::ToolRunner),
+        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_write_file).await?;
@@ -234,7 +234,7 @@ impl Tool for EditFile {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &(dyn crate::tools::ToolRunner),
+        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_edit_file).await?;
@@ -306,7 +306,7 @@ impl Tool for CreateFile {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &(dyn crate::tools::ToolRunner),
+        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_create_file).await?;
@@ -374,7 +374,7 @@ impl Tool for DeleteFile {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &(dyn crate::tools::ToolRunner),
+        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_delete_file).await?;
@@ -410,7 +410,7 @@ fn change_of(pv: &Preview) -> Change {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::shell::Sandbox;
+    
     use crate::tools::{ApprovalMode, ToolContext};
     use std::path::PathBuf;
 

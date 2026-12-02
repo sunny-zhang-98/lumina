@@ -134,7 +134,6 @@ macro_rules! ok_or_sse {
         }
     };
 }
-pub(crate) use ok_or_sse;
 
 // ── 应用全局状态 ──────────────────────────────────────────────────────────
 // 所有 handler 通过 Axum State 共享这些资源

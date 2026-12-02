@@ -54,7 +54,7 @@ pub(crate) fn register_all(
         sops: sops.clone(),
         registry: registry.clone(),
     };
-    let mut add = |t: Arc<dyn Tool>| {
+    let add = |t: Arc<dyn Tool>| {
         registry.register(t).expect("内置 policy 工具注册失败");
     };
     add(Arc::new(crud::ListPolicies(ctx.clone())));

@@ -296,7 +296,7 @@ impl Tool for MoveLines {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &(dyn crate::tools::ToolRunner),
+        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let plan = build_plan(&sandbox, &input)?;

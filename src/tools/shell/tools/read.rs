@@ -39,7 +39,7 @@ impl Tool for ReadFile {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &(dyn crate::tools::ToolRunner),
+        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let abs = sandbox.resolve(require_str(&input, "path")?)?;
@@ -119,7 +119,7 @@ impl Tool for ReadMany {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &(dyn crate::tools::ToolRunner),
+        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
 
@@ -194,7 +194,7 @@ impl Tool for ListDir {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &(dyn crate::tools::ToolRunner),
+        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let abs = sandbox.resolve_dir(require_str(&input, "path")?)?;

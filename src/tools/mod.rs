@@ -236,7 +236,7 @@ pub trait Tool: Send + Sync {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &(dyn ToolRunner),
+        _runner: &dyn ToolRunner,
     ) -> Result<ToolOutcome, String> {
         self.execute_rich(input, ctx).await
     }
