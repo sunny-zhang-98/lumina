@@ -86,7 +86,7 @@ pub(crate) async fn plugin_ws(
 }
 
 /// 一帧处理完后该怎么办。
-enum Control {
+pub(crate) enum Control {
     Continue,
     /// 发关闭帧并结束连接。`code` 用 `proto::close_code` 里的值。
     Close { code: u16, reason: String },

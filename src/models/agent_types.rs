@@ -213,6 +213,7 @@ pub(crate) struct MessageDeltaInfo {
 #[serde(tag = "type")]
 pub enum SseEvent {
     #[serde(rename = "session")]
+    #[allow(dead_code)]
     Session { session_id: String },
     #[serde(rename = "message_start")]
     MessageStart { message_id: String },
@@ -272,6 +273,7 @@ pub enum SseEvent {
     /// （`kind` 区分三种），摊平会和本枚举自己的 `type` 标记挤在同一层，
     /// serde 的 `flatten` 处理内部标记枚举时行为也不可靠。多一层最省心。
     #[serde(rename = "plugin_status")]
+    #[allow(dead_code)]
     PluginStatus {
         event: crate::plugins::manager::PluginStatusEvent,
     },
@@ -312,12 +314,12 @@ pub enum SseEvent {
     Error { message: String },
 }
 
-// ── 角色配置（运行时使用）────────────────────────────────────────────────
+// ── SOP配置（运行时使用）────────────────────────────────────────────────
 // 从数据库角色表加载，包含 system prompt 和每个工具的 auto_run 设置。
 // tool_auto_run 的 key 集合即为该角色的工具白名单。
 
 #[derive(Debug, Clone)]
-pub struct RoleConfig {
+pub struct SopConfig {
     pub system_prompt: String,
     pub tool_auto_run: std::collections::HashMap<String, bool>,
     /// 每个工具挂的策略链：工具名 → (blacklist 链, whitelist 链)。不在表里的工具 = 链为空。
@@ -358,18 +360,9 @@ pub struct ModeConfig {
 }
 
 impl ModeConfig {
-    /// 获取 auto_run 值；不在表里返回 `None`（视为未授权）。
-    pub fn auto_run_for(&self, name: &str) -> Option<bool> {
-        self.tool_auto_run.get(name).copied()
-    }
 }
 
-impl RoleConfig {
-    /// 工具是否在角色配置中（白名单）
-    pub fn has_tool(&self, name: &str) -> bool {
-        self.tool_auto_run.contains_key(name)
-    }
-
+impl SopConfig {
     /// 获取 auto_run 值，不在配置中的工具返回 None（视为未授权）
     pub fn auto_run_for(&self, name: &str) -> Option<bool> {
         self.tool_auto_run.get(name).copied()

@@ -20,6 +20,8 @@ pub struct Policy {
     /// 策略归属的工具名（如 `fs.run_command`）。
     pub tool: String,
     /// `blacklist` / `whitelist` / `danger`。
+    /// 裁决时按 `Chains` 分组走，不再读这个字段，留着便于日志/报错定位。
+    #[allow(dead_code)]
     pub kind: String,
     /// Lua 脚本，`function check(params)`。
     pub script: String,
@@ -197,7 +199,7 @@ end"#;
             global_danger: vec![danger("rm", "fs.run_command", RISKY_RM)],
             ..Default::default()
         };
-        let mut rc = crate::models::agent_types::RoleConfig {
+        let mut rc = crate::models::agent_types::SopConfig {
             system_prompt: String::new(),
             tool_auto_run: Default::default(),
             tool_policies: Default::default(),

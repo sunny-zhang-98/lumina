@@ -11,7 +11,7 @@
 //!
 //! 设计与伪代码见 `doc/role-tool-mode.md`。
 
-use crate::models::agent_types::{ContentBlock, ModeConfig, RoleConfig, SseEvent};
+use crate::models::agent_types::{ContentBlock, ModeConfig, SopConfig, SseEvent};
 use crate::plugins::protocol::ApprovalMode;
 use crate::repositories::session::MessageRepository;
 use crate::tools::{Tool, ToolContext, ToolOutcome, ToolRegistry, ToolRender};
@@ -133,7 +133,7 @@ impl<'a> InCall<'a> {
     ///
     /// 顺序有讲究：**元工具排在白名单之前**。它们由角色开关直接下发、不在白名单里，
     /// 先查白名单会把它们全部拒掉。三条捷径各自独立，看完就返回。
-    fn decide(&self, role_config: &Option<RoleConfig>, mode: Option<&ModeConfig>) -> Verdict {
+    fn decide(&self, sop_config: &Option<SopConfig>, mode: Option<&ModeConfig>) -> Verdict {
         // 参数先过关：错了就别浪费后面的判断，模型照着 schema 改一次就能过。
         if let Err(reason) = self.validate() {
             let at = self.short();
@@ -156,17 +156,17 @@ impl<'a> InCall<'a> {
 
         // 正经路径：白名单 + 策略链。
         //
-        // C 方案后工作模式已合并进角色表（调用方传进来的 `role_config` 就是
+        // C 方案后工作模式已合并进角色表（调用方传进来的 `sop_config` 就是
         // 合并后的 `effective`），所以这里**不再按 is_invoke 分叉**，两条路径
         // 共用同一份数据源。`mode` 参数保留仅为签名兼容 / 未来扩展。
         let _ = mode;
         let (auto_run, chains, danger) = (
-            role_config.as_ref().and_then(|c| c.auto_run_for(&self.judged_name)),
-            role_config
+            sop_config.as_ref().and_then(|c| c.auto_run_for(&self.judged_name)),
+            sop_config
                 .as_ref()
                 .and_then(|c| c.tool_policies.get(&self.judged_name).cloned())
                 .unwrap_or_default(),
-            role_config.as_ref().map(|c| c.global_danger.clone()).unwrap_or_default(),
+            sop_config.as_ref().map(|c| c.global_danger.clone()).unwrap_or_default(),
         );
 
         let Some(auto_run) = auto_run else {
@@ -419,7 +419,7 @@ fn check_params(def: &crate::tools::ToolDef, input: &Value) -> Result<(), String
 pub(crate) async fn resolve_tool_uses(
     tool_uses: &[(String, String, Value)],
     ctx: &CallCtx<'_>,
-    role_config: &Option<RoleConfig>,
+    sop_config: &Option<SopConfig>,
     mode: Option<&ModeConfig>,
 ) -> Result<(Vec<ContentBlock>, bool), String> {
     let mut results = Vec::new();
@@ -433,7 +433,7 @@ pub(crate) async fn resolve_tool_uses(
             input: input.clone(),
         }).await;
 
-        let verdict = call.decide(role_config, mode);
+        let verdict = call.decide(sop_config, mode);
         flow = call.execute(verdict, &mut results).await;
         if matches!(flow, Flow::Cut) {
             break;

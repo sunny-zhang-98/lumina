@@ -154,11 +154,6 @@ impl Staging {
         }
         self.inner.lock().unwrap().remove(tool_use_id)
     }
-
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
-        self.inner.lock().unwrap().len()
-    }
 }
 
 /// 全部工具，顺序即注册顺序（也是面板里的默认顺序）。

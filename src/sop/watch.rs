@@ -22,7 +22,7 @@
 use super::{SopRegistry, load};
 use notify::{Event, RecursiveMode, Watcher};
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -200,6 +200,7 @@ fn reload_one(registry: &SopRegistry, root: &Path, name: &str) -> Option<SopChan
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     const SOP: &str = r#"
 apiVersion: 1

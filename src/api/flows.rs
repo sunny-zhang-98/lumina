@@ -82,21 +82,6 @@ pub async fn next(
 /// GET /api/roles/{id}/flow —— 整张图（角色上的流：节点 + 连线）一次给前端。
 ///
 /// **没有「流程列表」了**：角色就是流，选角色的地方就是选流的地方。
-#[derive(Deserialize)]
-pub struct StepBody {
-    #[serde(rename = "type")]
-    pub r#type: Option<String>,
-    pub title: Option<String>,
-    pub config: Option<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-pub struct ConnectBody {
-    pub source_step_id: Uuid,
-    pub target_step_id: Uuid,
-    pub label: Option<String>,
-}
-
 pub async fn flow_state(
     State(state): State<Arc<AppState>>,
     Path(session_id): Path<String>,

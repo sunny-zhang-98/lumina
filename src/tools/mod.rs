@@ -556,10 +556,6 @@ impl ToolRegistry {
         self.inner.read().unwrap().tools.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     /// 在锁内取出全部工具句柄，供序列化时在锁外遍历
     fn snapshot(&self) -> Vec<Arc<dyn Tool>> {
         self.inner.read().unwrap().tools.values().cloned().collect()

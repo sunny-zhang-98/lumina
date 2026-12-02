@@ -1,7 +1,7 @@
 
 use crate::models::agent_types::{
     AnthropicMessage, ContentBlock, LlmClient,
-    ModeConfig, RoleConfig, SseEvent, SystemBlock, ThinkingConfig,
+    ModeConfig, SopConfig, SseEvent, SystemBlock, ThinkingConfig,
 };
 use crate::models::trust::TrustSpec;
 use crate::plugins::manager::PluginManager;
@@ -34,7 +34,7 @@ pub async fn run_agent_loop(
     step_id: Option<Uuid>,
     // 本轮落库的消息是否直接标成 `keep`（流程指令节点的 `keep_turn`）。
     keep_turn: bool,
-    role_config: Option<RoleConfig>,
+    sop_config: Option<SopConfig>,
     tx: crate::agent::hub::RunTx,
     pending_notifies: Arc<std::sync::Mutex<HashMap<String, Arc<Notify>>>>,
     approvals: Arc<std::sync::Mutex<HashMap<String, crate::agent::ApprovalDecision>>>,
@@ -45,21 +45,8 @@ pub async fn run_agent_loop(
     // 文件工具的预览暂存区（全进程一份，见 `AppState::staging`）。
     staging: Arc<crate::tools::shell::Staging>,
     resolver: &tokio::sync::RwLock<crate::config::ModelResolver>,
-    _role_cache: &Arc<tokio::sync::RwLock<HashMap<Uuid, Arc<RoleConfig>>>>,
+    _role_cache: &Arc<tokio::sync::RwLock<HashMap<Uuid, Arc<SopConfig>>>>,
 ) -> Result<(), String> {
-    // 根据角色配置决定使用哪些工具：有白名单则过滤，否则暴露全部工具
-    let role_config = role_config;
-    let mut tools = tool_list(registry, &role_config);
-
-    // 会话级勾选只在这里读一次；角色默认值会在循环里随角色变化重算。
-    let mut selection = match SessionRepository::state_selection(db, session_id).await {
-        Ok(Some(v)) => v,
-        Ok(None) => role_states(&role_config),
-        Err(e) => {
-            eprintln!("⚠️ 读取会话状态勾选失败，退回角色默认: {e}");
-            role_states(&role_config)
-        }
-    };
     let mut injector = state::StateInjector::new(plugins.clone());
     let session_id_str = session_id.to_string();
 
@@ -109,10 +96,10 @@ pub async fn run_agent_loop(
             .map(|m| m.id.to_string())
             .unwrap_or_default();
 
-        let resume_mode = load_mode(db, sops, session_id, &role_config).await;
+        let resume_mode = load_mode(db, sops, session_id, &sop_config).await;
         // resume 不在循环内，没有 `effective` —— 这里单独合并一份，否则上次的
         // tool_use 若是「模式工具」会被当成未授权拒掉。
-        let mut resume_effective = role_config.clone();
+        let mut resume_effective = sop_config.clone();
         if let Some(m) = &resume_mode {
             if let Some(rc) = resume_effective.as_mut() {
                 rc.merge_mode(m);
@@ -160,20 +147,20 @@ pub async fn run_agent_loop(
 
         // ── 每轮刷新配置 ──
         // SOP 绑定后不可换（会话创建时就定了），所以这里不再检查「用户是否
-        // 换了角色」。`role_config` 在进来时已按 SOP 解析好，直接沿用。
+        // 换了角色」。`sop_config` 在进来时已按 SOP 解析好，直接沿用。
         // 每轮先把工作模式合并进角色配置（C 方案：模式覆盖角色），得到一个
         // **独立副本** `effective`。工具下发、状态勾选兜底、工具裁决统一用它。
-        // 不写回 `role_config` —— 否则每轮累积会残留上一轮模式的工具，
+        // 不写回 `sop_config` —— 否则每轮累积会残留上一轮模式的工具，
         // 用户切走模式后旧工具还在。
-        let mode_now = load_mode(db, sops, session_id, &role_config).await;
-        let mut effective = role_config.clone();
+        let mode_now = load_mode(db, sops, session_id, &sop_config).await;
+        let mut effective = sop_config.clone();
         if let Some(m) = &mode_now {
             if let Some(rc) = effective.as_mut() {
                 rc.merge_mode(m);
             }
         }
-        tools = tool_list(registry, &effective);
-        selection = match SessionRepository::state_selection(db, session_id).await {
+        let tools = tool_list(registry, &effective);
+        let selection = match SessionRepository::state_selection(db, session_id).await {
             Ok(Some(v)) => v,
             Ok(_) => role_states(&effective),
             Err(_) => role_states(&effective),
@@ -197,7 +184,7 @@ pub async fn run_agent_loop(
         //
         // 静态角色提示与动态环境状态分成两个 block，状态块在最末 —— 见 `SystemBlock`。
         let mut system_blocks: Vec<SystemBlock> = Vec::new();
-        if let Some(p) = role_config.as_ref().map(|c| c.system_prompt.as_str()) {
+        if let Some(p) = sop_config.as_ref().map(|c| c.system_prompt.as_str()) {
             system_blocks.push(SystemBlock::text(p));
         }
         if let Some(block) = injector.collect(&session_id_str, &selection).await {
@@ -493,8 +480,8 @@ fn truncated_reason(kind: StopKind) -> Option<&'static str> {
 }
 
 /// 角色默认的状态勾选。会话没覆盖时用它。
-fn role_states(role_config: &Option<RoleConfig>) -> Vec<String> {
-    role_config
+fn role_states(sop_config: &Option<SopConfig>) -> Vec<String> {
+    sop_config
         .as_ref()
         .map(|c| c.state_selection.clone())
         .unwrap_or_default()
@@ -503,12 +490,12 @@ fn role_states(role_config: &Option<RoleConfig>) -> Vec<String> {
 /// 模型能看见哪些工具，只在这里决定。
 ///
 /// 白名单照旧；角色开了元工具，再把四个元工具**追加**上去（不看白名单）。
-fn tool_list(registry: &ToolRegistry, role_config: &Option<RoleConfig>) -> Vec<Value> {
-    let mut out = match role_config {
+fn tool_list(registry: &ToolRegistry, sop_config: &Option<SopConfig>) -> Vec<Value> {
+    let mut out = match sop_config {
         Some(config) => registry.to_anthropic_tools_filtered(&config.tool_auto_run),
         None => registry.to_anthropic_tools(),
     };
-    if role_config.as_ref().map(|c| c.meta_tools).unwrap_or(false) {
+    if sop_config.as_ref().map(|c| c.meta_tools).unwrap_or(false) {
         out.extend(registry.to_anthropic_tools_filtered(&crate::tools::meta::api_names()));
     }
     out
@@ -524,7 +511,7 @@ async fn load_mode(
     db: &DatabaseConnection,
     sops: &crate::sop::SopRegistry,
     session_id: Uuid,
-    role_config: &Option<RoleConfig>,
+    sop_config: &Option<SopConfig>,
 ) -> Option<ModeConfig> {
     let sea = db;
     // 会话级覆盖优先，没有就用角色的默认模式。
@@ -532,7 +519,7 @@ async fn load_mode(
         .await
         .ok()
         .flatten()
-        .or_else(|| role_config.as_ref().and_then(|c| c.mode_id))?;
+        .or_else(|| sop_config.as_ref().and_then(|c| c.mode_id))?;
 
     // 模式定义来自会话绑定的那份 SOP，不查 `work_modes` 表。
     let sop_name = crate::repositories::session::SessionRepository::sop_name(sea, session_id)

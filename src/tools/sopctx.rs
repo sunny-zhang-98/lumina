@@ -98,19 +98,4 @@ pub fn valid_expect(kind: &str, v: &str) -> bool {
     }
 }
 
-/// 校验组合脚本在 `scripts` 里用的 key。
-///
-/// 组合脚本最终以 `lua.<key>` 注册成工具，所以 key 必须满足工具名的局部名约束。
-pub fn check_script_key(key: &str) -> Result<(), String> {
-    let k = key.trim();
-    if k.is_empty() {
-        return Err("组合工具名不能为空".into());
-    }
-    if k.contains('.') {
-        return Err(format!("`{k}` 不应带命名空间，只填 `lua.` 后面那部分"));
-    }
-    if !crate::tools::is_valid_local_name(k) {
-        return Err(format!("`{k}` 非法：只能含字母、数字、下划线、连字符"));
-    }
-    Ok(())
-}
+

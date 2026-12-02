@@ -12,7 +12,7 @@ mod repositories;
 mod sop;
 mod tools;
 
-use models::agent_types::{LlmClient, RoleConfig};
+use models::agent_types::{LlmClient, SopConfig};
 use axum::{
     extract::Request,
     response::Response,
@@ -116,30 +116,10 @@ fn serve_embedded(path: &str) -> Option<Response> {
     )
 }
 
-// ── 辅助宏 ────────────────────────────────────────────────────────────────
-
-/// `ok_or_sse!(expr, tx, "前缀")` — 解包 Result，失败时发送 SSE Error 并 return
-macro_rules! ok_or_sse {
-    ($expr:expr, $tx:ident, $msg:expr $(,)?) => {
-        match $expr {
-            Ok(v) => v,
-            Err(e) => {
-                let _ = $tx
-                    .send($crate::models::agent_types::SseEvent::Error {
-                        message: format!("{}: {e}", $msg),
-                    })
-                    .await;
-                return;
-            }
-        }
-    };
-}
-
 // ── 应用全局状态 ──────────────────────────────────────────────────────────
 // 所有 handler 通过 Axum State 共享这些资源
 
 pub(crate) struct AppState {
-    pub(crate) llm: LlmClient,
     pub(crate) registry: tools::ToolRegistry,
     /// 唯一的数据库句柄（SeaORM）。
     pub(crate) sea_db: sea_orm::DatabaseConnection,
@@ -159,8 +139,6 @@ pub(crate) struct AppState {
     /// 活跃对话的 run 表。agent loop 归它管，连接只是订阅者 ——
     /// 见 `agent::hub` 的模块文档。
     pub(crate) runs: agent::hub::RunManager,
-    /// 会话运行时状态表 —— 全进程唯一一份，`runs` / `flow_engine` 共用。
-    pub(crate) sessions: agent::hub::SessionTable,
     /// 文件工具的预览暂存区：`tool_use_id` → 当时算出的变更。
     ///
     /// **全进程一份**：`tool_use_id` 本来就全局唯一（uuid），按会话分表只会多一层
@@ -201,7 +179,7 @@ pub(crate) struct AppState {
     ///
     /// 这样策略调整能在下一次 LLM call 生效，而不必等下一轮对话。
     /// 只有写入口负责保持它正确；读路径不再查库。
-    pub(crate) role_cache: Arc<tokio::sync::RwLock<HashMap<Uuid, Arc<RoleConfig>>>>,
+    pub(crate) role_cache: Arc<tokio::sync::RwLock<HashMap<Uuid, Arc<SopConfig>>>>,
     /// 流程引擎（每会话一个队列 + 执行器注册表）。
     pub(crate) flow_engine: flow::FlowEngine,
 }
@@ -254,7 +232,7 @@ impl AppState {
 ///
 /// 每次现建，不做缓存 —— SOP 在内存里，读取就是几次 HashMap 查找，
 /// 比维护一份带失效逻辑的缓存更省心。
-pub(crate) fn sop_config(state: &AppState, name: &str) -> Option<RoleConfig> {
+pub(crate) fn sop_config(state: &AppState, name: &str) -> Option<SopConfig> {
     let sop = state.sops.get(name)?;
 
     // 工具放行开关：`fs.read_file: { auto_run: true }` → name → bool
@@ -265,7 +243,7 @@ pub(crate) fn sop_config(state: &AppState, name: &str) -> Option<RoleConfig> {
         .map(|(k, v)| (k.clone(), v.auto_run))
         .collect();
 
-    Some(RoleConfig {
+    Some(SopConfig {
         system_prompt: sop.spec.prompt.layout.clone(),
         tool_auto_run,
         // 策略链按模式走（见 `agent::load_mode`），顶层这里留空。
@@ -360,13 +338,6 @@ async fn main() {
         );
     }
 
-    // 保留旧的 LlmClient（兼容过渡期，后续逐步移除）
-    let api_key =
-        std::env::var("LLM_API_KEY").unwrap_or_else(|_| String::new());
-    let base_url = std::env::var("LLM_BASE_URL")
-        .unwrap_or_else(|_| "https://api.deepseek.com/anthropic".to_string());
-    let model = std::env::var("LLM_MODEL").unwrap_or_else(|_| "deepseek-chat".to_string());
-
     // 内置工具注册表。PluginManager 拿到它的克隆，二者共享同一份内部状态。
     // 组合工具（`lua.*`）也在这步注册 —— 它们的脚本住在各份 SOP 的 `scripts` 里。
     let registry = tools::create_registry(&sea_db, &sops);
@@ -415,17 +386,14 @@ async fn main() {
     let sop_changed_tx = tokio::sync::broadcast::channel(64).0;
 
     // 全进程唯一一份会话运行时状态表：run 和 flow 都挂在同一个 Holder 上。
-    let sessions = agent::hub::SessionTable::new();
 
     let state = Arc::new(AppState {
-        llm: LlmClient::new(api_key, base_url, model),
         registry,
         sea_db,
         sops,
         pending_notifies: Arc::new(std::sync::Mutex::new(HashMap::new())),
         approvals: Arc::new(std::sync::Mutex::new(HashMap::new())),
-        runs: agent::hub::RunManager::with_sessions(sessions.clone()),
-        sessions: sessions.clone(),
+        runs: agent::hub::RunManager::with_sessions(agent::hub::SessionTable::new()),
         staging: Arc::new(tools::shell::Staging::default()),
         model_resolver,
         config_warning,

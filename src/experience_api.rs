@@ -111,20 +111,8 @@ pub struct AddBody {
     description: String,
     #[serde(default)]
     tags: Vec<String>,
-    /// 1-5，缺省 3
-    #[serde(default = "default_level")]
-    urgency: i16,
-    #[serde(default = "default_level")]
-    importance: i16,
-    #[serde(default = "default_level")]
-    difficulty: i16,
     /// 挂到哪个目标（可空）
     goal_id: Option<i32>,
-}
-
-/// 三个等级的默认值。
-fn default_level() -> i16 {
-    3
 }
 
 /// POST /api/exp/conclusions — 新增结论。
@@ -257,13 +245,6 @@ pub struct EditBody {
     /// 省略 = 不改标签；给空数组 = 清空标签
     #[serde(default)]
     tags: Option<Vec<String>>,
-    /// 省略 = 不改；给了就更新（1-5）
-    #[serde(default)]
-    urgency: Option<i16>,
-    #[serde(default)]
-    importance: Option<i16>,
-    #[serde(default)]
-    difficulty: Option<i16>,
     /// 省略 = 不改；前端表单总会带（null = 清空目标）
     #[serde(default)]
     goal_id: Option<i32>,

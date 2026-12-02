@@ -38,8 +38,6 @@ pub(crate) struct ChatQuery {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct ApproveBody {
-    session_id: String,
-    message_id: String,
     tool_use_id: String,
     approved: bool,
     reason: Option<String>,

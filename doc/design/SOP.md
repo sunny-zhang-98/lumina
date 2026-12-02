@@ -63,7 +63,7 @@
 现有装配（`src/agent/loop.rs`，每轮 LLM 调用前现取）：
 
 ```
-system_blocks[0] = role_config.system_prompt   // 静态，来自 roles.system_prompt
+system_blocks[0] = sop_config.system_prompt   // 静态，来自 roles.system_prompt
 system_blocks[1] = injector.collect(...)       // 动态环境状态，恒在最后
 ```
 
@@ -467,7 +467,7 @@ pub system_prompt: Option<String>,
 `agent/loop.rs` 注入点（**只改数据来源，不改装配结构**）：
 
 ```rust
-let prompt = override_prompt.unwrap_or(role_config.system_prompt);
+let prompt = override_prompt.unwrap_or(sop_config.system_prompt);
 system_blocks.push(SystemBlock::text(prompt));   // 仍是第一个（静态）块
 ```
 

@@ -135,7 +135,7 @@ pub async fn start_turn(
     // 3. 解析 SOP 配置 / trust / thinking / model。
     //
     // SOP 名从请求里来（流程发指令时透传），没有就用会话绑定的那份。
-    // 两者都没有 = 纯对话会话，`role_config` 为 `None`，走无 SOP 的路径。
+    // 两者都没有 = 纯对话会话，`sop_config` 为 `None`，走无 SOP 的路径。
     let sop_name = match req.sop_name.clone() {
         Some(n) => Some(n),
         None => SessionRepository::sop_name(&state.sea_db, session_id)
@@ -143,7 +143,7 @@ pub async fn start_turn(
             .ok()
             .flatten(),
     };
-    let role_config = sop_name
+    let sop_config = sop_name
         .as_deref()
         .and_then(|n| crate::sop_config(state, n));
 
@@ -176,7 +176,7 @@ pub async fn start_turn(
         let resolver = state.model_resolver.read().await;
         let model_id = req
             .model_id
-            .or_else(|| role_config.as_ref().and_then(|rc| rc.default_model_id.clone()))
+            .or_else(|| sop_config.as_ref().and_then(|rc| rc.default_model_id.clone()))
             .unwrap_or_else(|| resolver.default_model_id.clone());
         let entry = resolver
             .resolve(&model_id)
@@ -204,7 +204,7 @@ pub async fn start_turn(
             session_id,
             req.step_id,
             req.keep_turn,
-            role_config,
+            sop_config,
             tx,
             state2.pending_notifies.clone(),
             state2.approvals.clone(),

@@ -10,7 +10,7 @@
 
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ActiveModelTrait, DatabaseConnection, DbErr, EntityTrait, QueryOrder, Set};
+use sea_orm::{DatabaseConnection, DbErr, EntityTrait, QueryOrder, Set};
 use serde_json::Value;
 
 /// `plugins` 表的一行。注意这里是**插件类型**级别的信息，不含实例。
@@ -32,9 +32,6 @@ pub struct Model {
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
-
-/// 兼容别名：外部（`api/plugins.rs`）一直叫它 `PluginRow`。
-pub type PluginRow = Model;
 
 pub struct PluginRepository;
 

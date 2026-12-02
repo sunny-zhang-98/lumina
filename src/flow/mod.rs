@@ -74,8 +74,10 @@ pub struct FlowEngine {
 /// 一次 `drive` 的结果，给调用方（API）决定怎么回前端。
 pub enum DriveOutcome {
     /// 停在 user_talk 节点等用户
+    #[allow(dead_code)]
     WaitingAt { step_id: Uuid },
     /// 走完了（没有下游）
+    #[allow(dead_code)]
     Finished { last_step_id: Uuid },
 }
 

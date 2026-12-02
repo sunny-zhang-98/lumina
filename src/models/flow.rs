@@ -33,16 +33,6 @@ pub enum StepType {
 }
 
 impl StepType {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            StepType::SwitchMode => "switch_mode",
-            StepType::SendCommand => "send_command",
-            StepType::UserTalk => "user_talk",
-            StepType::Prune => "prune",
-            StepType::ToolCall => "tool_call",
-        }
-    }
-
     pub fn parse(s: &str) -> Option<StepType> {
         match s {
             "switch_mode" => Some(StepType::SwitchMode),

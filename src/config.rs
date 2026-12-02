@@ -106,12 +106,12 @@ pub type ModelId = String;
 pub struct ModelResolver {
     /// model_id -> (base_url, api_key, api_model_name, provider_label, model_label)
     models: HashMap<ModelId, ModelEntry>,
-    /// provider_id -> Vec<model_id>
-    by_provider: HashMap<String, Vec<ModelId>>,
+
     /// 第一个 provider 的第一个 model，作为系统默认
     pub default_model_id: ModelId,
     /// 标记为 `kind: embedding` 的模型（全局第一个），供 /api/embed 用。
     /// 没有显式标 embedding 时回落到 default_model_id（保持旧行为）。
+    #[allow(dead_code)]
     pub embedding_model_id: ModelId,
     /// 前端用的列表（脱敏，不包含 api_key）
     pub provider_list: Vec<ProviderInfo>,
@@ -125,7 +125,11 @@ pub struct ModelEntry {
     pub api_key: String,
     /// 发给 API 的 model 参数值（即 provider 中 model.id 原值）
     pub api_model_name: String,
+    /// 下面两个是展示用的标签，落库/日志回显时可能用到；
+    /// 目前运行期没有读，先留着不删。
+    #[allow(dead_code)]
     pub provider_label: String,
+    #[allow(dead_code)]
     pub model_label: String,
 }
 
@@ -148,7 +152,6 @@ impl ModelResolver {
     /// 从 providers.yaml 的配置构造运行时索引
     pub fn from_config(config: ProvidersConfig) -> Self {
         let mut models: HashMap<ModelId, ModelEntry> = HashMap::new();
-        let mut by_provider: HashMap<String, Vec<ModelId>> = HashMap::new();
         let mut provider_list: Vec<ProviderInfo> = Vec::new();
         let mut default_model_id = String::new();
         let mut embedding_model_id = String::new();
@@ -173,7 +176,6 @@ impl ModelResolver {
                     },
                 );
             }
-            by_provider.insert(provider.id.clone(), model_infos.iter().map(|mi| mi.id.clone()).collect());
             provider_list.push(ProviderInfo {
                 id: provider.id.clone(),
                 label: provider.label.clone(),
@@ -199,7 +201,6 @@ impl ModelResolver {
 
         Self {
             models,
-            by_provider,
             default_model_id,
             embedding_model_id,
             provider_list,
@@ -217,10 +218,6 @@ impl ModelResolver {
         self.models.get(model_id)
     }
 
-    /// 验证 model_id 是否有效
-    pub fn is_valid(&self, model_id: &str) -> bool {
-        self.models.contains_key(model_id)
-    }
 }
 
 // ── 配置文件加载与落盘 ────────────────────────────────────────────────────
