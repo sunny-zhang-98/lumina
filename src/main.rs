@@ -649,7 +649,7 @@ async fn main() {
     let port: u16 = runtime_config.port;
     let host = runtime_config.host.clone();
     let addr = format!("{host}:{port}");
-    println!("🚀 Agent 服务启动: http://{addr}");
+    println!("🚀 Lumina 服务启动: http://{addr}");
 
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
 
