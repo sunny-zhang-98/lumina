@@ -1,6 +1,6 @@
 {
   "name": "@agent/plugin-sdk",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "用 JS/TS 给 agent 写外部插件：只写 run() / get() 回调，不用碰 WebSocket",
   "type": "module",
   "license": "MIT",

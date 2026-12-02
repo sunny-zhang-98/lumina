@@ -97,6 +97,13 @@ export interface ToolDefinition<Args = Record<string, unknown>> {
   /** 沙箱里的参数视图模板 */
   viewHtml?: string
   /**
+   * 调用卡片上的参数摘要模板，形如 `"写入 {{ path }}"`。
+   *
+   * 纯文本插值，**前端会自动转义**（与 `viewHtml` 走沙箱 iframe 不同，这里没有
+   * 注入面）。不声明的话卡片上没有摘要行，只显示工具名和结果。
+   */
+  paramsText?: string
+  /**
    * 可选：**执行前预览**。这个方法的存在本身就是「本工具支持预览」的声明。
    *
    * 系统只在需要审批（角色里 `auto_run: false`）时调用它，用来在确认卡片上渲染
@@ -355,6 +362,7 @@ export class Plugin {
         chinese_name: tool.chineseName,
         group: tool.group,
         view_html: tool.viewHtml,
+        params_text: tool.paramsText,
         // 声明与实现同源：写了 `preview` 处理器就等于声明支持预览，不可能对不上
         preview: tool.preview ? true : undefined,
         approval: tool.approval,
