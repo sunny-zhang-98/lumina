@@ -57,25 +57,21 @@ async fn log_errors(req: Request, next: axum::middleware::Next) -> Response {
 struct FrontendAssets;
 
 /// 为嵌入的前端文件提供 axum handler
+///
+/// 前端构建时由 `vite-plugin-compression2` 为文本资源（js/css/html/svg/json）
+/// 生成了 `.gz` 副本。这里**优先取 `.gz`**，并带上 `Content-Encoding: gzip`
+/// —— 浏览器看到该头会自动解压，对页面代码完全透明。
+/// 图片/字体没有 `.gz`，走原文件分支。
 async fn frontend_handler(req: Request) -> Response {
     let path = req.uri().path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
 
-    match FrontendAssets::get(path) {
-        Some(file) => {
-            let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
-            Response::builder()
-                .header("Content-Type", mime)
-                .body(axum::body::Body::from(file.data))
-                .unwrap()
-        }
+    match serve_embedded(path) {
+        Some(resp) => resp,
         None => {
             // SPA fallback: 所有不认识的路由返回 index.html
-            match FrontendAssets::get("index.html") {
-                Some(file) => Response::builder()
-                    .header("Content-Type", "text/html")
-                    .body(axum::body::Body::from(file.data))
-                    .unwrap(),
+            match serve_embedded("index.html") {
+                Some(resp) => resp,
                 None => Response::builder()
                     .status(404)
                     .body(axum::body::Body::from("Not found"))
@@ -83,6 +79,41 @@ async fn frontend_handler(req: Request) -> Response {
             }
         }
     }
+}
+
+/// 按路径取嵌入资源。
+///
+/// 构建时凡生成了 `.gz` 的原始文件都已被删除（见 `frontend/vite.config.ts`
+/// 的 `dropOriginalsWithGz`），所以这里只有两条路：
+/// - 有 `<path>.gz`：发压缩字节并标记 `Content-Encoding: gzip`；
+/// - 没有（图片、字体等未压缩资源）：发原始字节。
+///
+/// `path` 是**未压缩**的原始路径（如 `assets/index-xxx.js`），
+/// 用于推导 Content-Type。
+fn serve_embedded(path: &str) -> Option<Response> {
+    let mime = mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .to_string();
+
+    if let Some(gz) = FrontendAssets::get(&format!("{path}.gz")) {
+        return Some(
+            Response::builder()
+                .header("Content-Type", mime)
+                .header("Content-Encoding", "gzip")
+                // 内容由构建产物决定，但编码依赖客户端能力，必须标 Vary
+                .header("Vary", "Accept-Encoding")
+                .body(axum::body::Body::from(gz.data))
+                .unwrap(),
+        );
+    }
+
+    let file = FrontendAssets::get(path)?;
+    Some(
+        Response::builder()
+            .header("Content-Type", mime)
+            .body(axum::body::Body::from(file.data))
+            .unwrap(),
+    )
 }
 
 // ── 辅助宏 ────────────────────────────────────────────────────────────────
