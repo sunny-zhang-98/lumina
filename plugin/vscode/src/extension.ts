@@ -12,6 +12,18 @@ import {
   type EditFileArgs,
 } from './edit'
 import { AsyncQueue, handleApprovals, subscribe } from './stream'
+import {
+  appendFile,
+  createFile,
+  deleteFile,
+  openFile,
+  sedEdit,
+  type AppendFileArgs,
+  type CreateFileArgs,
+  type DeleteFileArgs,
+  type OpenFileArgs,
+  type SedEditArgs,
+} from './files'
 import type { ApprovalRequest } from './approval'
 
 /**
@@ -133,33 +145,155 @@ function createPlugin(): Plugin {
           },
           required: ['command'],
         },
+        paramsText: '$ {{ command }}',
         run: (args) => runCommand(args as RunCommandArgs),
       },
       apply_edit: {
         chineseName: '修改文件',
         group: '工作区.编辑',
         description:
-          '修改工作区里的一个文件：把 `old` 换成 `new`。`old` 必须与文件内容完全一致、' +
-          '且在文件里唯一出现（空串 = 插到文件开头），`new` 为空串表示删除。' +
+          '修改工作区里的一个文件：把 `old_string` 换成 `new_string`。`old_string` 必须与文件内容完全一致、' +
+          '且在文件里唯一出现（空串 = 插到文件开头），`new_string` 为空串表示删除。' +
           '一次只改一处，改多处请多次调用。先读文件再照抄原文，别凭记忆写。' +
           '会先在 VSCode 里打开 diff 供用户确认，确认后才落盘。',
         parameters: {
           type: 'object',
           properties: {
             file: { type: 'string', description: 'workspace 相对路径，如 src/main.ts' },
-            old: {
+            old_string: {
               type: 'string',
               description: '要被替换的原文，必须与文件内容完全一致且唯一出现；空串 = 在文件开头插入',
             },
-            new: { type: 'string', description: '替换成的内容。空串 = 删除' },
+            new_string: { type: 'string', description: '替换成的内容。空串 = 删除' },
           },
-          required: ['file', 'old', 'new'],
+          required: ['file', 'old_string', 'new_string'],
         },
+        paramsText: '编辑 {{ file }}',
         // 插件自审：确认在 run() 内部（开 diff + 标题栏按钮）完成，宿主直接 invoke
         approval: 'plugin',
         // 用户可能看 10 分钟才点按钮，宿主别提前掐断（与插件内部 timer 对齐）
         invokeTimeoutMs: 600_000,
         run: (args) => applyEdit(args as EditFileArgs),
+      },
+      open_file: {
+        chineseName: '打开文件',
+        group: '工作区.浏览',
+        description:
+          '在编辑器里打开一个文件，并把光标移到指定位置、或选中若干行。' +
+          '用户说「打开 xx」「看看 xx」「选中这段」时用它。路径相对于工作区根，不能是绝对路径。' +
+          '建议同时给 line 和 text（该行的特征内容）做双重校验：行号对不上时会按内容就近纠正，' +
+          '避免基于过期的行号定位到错误的位置。只读操作，不改文件内容。',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: '文件路径（相对工作区根），如 src/main.ts' },
+            line: {
+              type: 'number',
+              description: '光标跳到的行号（0-based）。缺省停在文件开头',
+            },
+            text: {
+              type: 'string',
+              description:
+                '该行的特征内容（子串即可）。与 line 一起做双重校验：行号处对不上就在附近找，' +
+                '用于纠正过期的行号。不给 line 时则在全文找第一处',
+            },
+            selectLines: {
+              type: 'number',
+              description:
+                '从 line 起连续选中多少行。缺省 0 = 只放光标不选。用户说「选中这个函数」时给行数',
+            },
+          },
+          required: ['path'],
+        },
+        paramsText: '打开 {{ path }}{% if line %}:{{ line }}{% endif %}',
+        run: (args) => openFile(args as OpenFileArgs),
+      },
+      create_file: {
+        chineseName: '创建文件',
+        group: '工作区.编辑',
+        description:
+          '新建一个文件。文件已存在会报错（要覆盖请用 apply_edit 或 append_file）。' +
+          '带 content 时会在编辑器里打开 diff 让用户确认后落盘；不带则直接建一个空文件。',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: '要创建的文件路径（相对工作区根）' },
+            content: { type: 'string', description: '初始内容。缺省创建空文件' },
+            mkdir: { type: 'boolean', description: '自动创建父目录，默认 false' },
+          },
+          required: ['path'],
+        },
+        paramsText: '新建 {{ path }}',
+        approval: 'plugin',
+        invokeTimeoutMs: 600_000,
+        run: (args) => createFile(args as CreateFileArgs),
+      },
+      delete_file: {
+        chineseName: '删除文件',
+        group: '工作区.编辑',
+        description:
+          '删除一个文件（移入回收站，可从系统回收站找回）。' +
+          '只能删文件，不能删目录。文件不存在或路径是目录都会报错。路径相对于工作区根。',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: '要删除的文件路径（相对工作区根）' },
+          },
+          required: ['path'],
+        },
+        paramsText: '删除 {{ path }}',
+        approval: 'plugin',
+        invokeTimeoutMs: 600_000,
+        run: (args) => deleteFile(args as DeleteFileArgs),
+      },
+      append_file: {
+        chineseName: '追加文件',
+        group: '工作区.编辑',
+        description:
+          '把内容追加到文件末尾。文件末尾没有换行时会先补一个换行（可用 ensureNewline 关闭）。' +
+          '会先打开 diff 供用户确认，确认后才落盘。路径相对于工作区根。',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: '文件路径（相对工作区根）' },
+            content: { type: 'string', description: '要追加的完整内容' },
+            ensureNewline: {
+              type: 'boolean',
+              description: '文件末尾无换行时先补一个，默认 true',
+            },
+          },
+          required: ['path', 'content'],
+        },
+        paramsText: '追加 {{ path }}',
+        approval: 'plugin',
+        invokeTimeoutMs: 600_000,
+        run: (args) => appendFile(args as AppendFileArgs),
+      },
+      sed_edit: {
+        chineseName: '正则替换',
+        group: '工作区.编辑',
+        description:
+          '用 JavaScript 正则替换文件内容（sed 式）。pattern 是正则源码，特殊字符需转义；' +
+          'replacement 支持 $1 $2 反向引用。flags 常用 "g"（全部替换）、"i"（忽略大小写）。' +
+          '匹配到 0 处会报错。会先打开 diff 供用户确认，确认后才落盘。路径相对于工作区根。',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: '文件路径（相对工作区根）' },
+            pattern: { type: 'string', description: '正则源码，如 "TODO\\\\(.*?\\\\)"' },
+            replacement: { type: 'string', description: '替换内容，支持 $1 / $& 反向引用' },
+            flags: { type: 'string', description: '正则标志，如 "g" 或 "gi"。缺省只替换第一处' },
+            expect: {
+              type: 'number',
+              description: '预期替换次数。给了会严格校验，实际次数不符则拒绝执行',
+            },
+          },
+          required: ['path', 'pattern', 'replacement'],
+        },
+        paramsText: '替换 {{ path }} /{{ pattern }}/{{ flags }}',
+        approval: 'plugin',
+        invokeTimeoutMs: 600_000,
+        run: (args) => sedEdit(args as SedEditArgs),
       },
     },
     states: {

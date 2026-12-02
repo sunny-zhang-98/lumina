@@ -67,13 +67,13 @@
     "watch": "npm run build -- --watch"
   },
   "dependencies": {
-    "@agent/plugin-sdk": "^0.2.1",
-    "ws": "^8.18.0"
+    "@agent/plugin-sdk": "^0.2.2",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
+    "@types/node": "^20.19.43",
     "@types/vscode": "^1.90.0",
-    "@types/ws": "^8.5.12",
+    "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3"
   }

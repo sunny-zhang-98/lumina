@@ -13,9 +13,9 @@ export interface EditFileArgs {
   /** workspace 相对路径 */
   file: string
   /** 要被替换的原文，必须在文件里**唯一**出现（空串 = 在文件开头插入） */
-  old: string
+  old_string: string
   /** 替换成的内容。空串 = 删除 */
-  new: string
+  new_string: string
 }
 
 /** 打开 diff 时用的虚拟文档 scheme，避免污染真实文件。 */
@@ -64,18 +64,50 @@ function applyReplacement(text: string, old: string, next: string, file: string)
   return text.slice(0, first) + next + text.slice(first + old.length)
 }
 
-async function readTarget(args: EditFileArgs): Promise<{ uri: vscode.Uri; original: string }> {
+/**
+ * 一次改动的「算法」部分：拿到原文，算出改后全文。
+ *
+ * 抛 `ToolError` 算业务失败（找不到原文、正则不匹配…）—— 报错方式与 `run()`
+ * 一致，模型看到的是同一套措辞。**必须无副作用**：预览会调用它。
+ */
+export type Transform = (original: string, path: string) => string
+
+/** 工作区根目录。没开文件夹时没有可操作的位置。 */
+export function workspaceRoot(): vscode.Uri {
   const root = vscode.workspace.workspaceFolders?.[0]?.uri
   if (!root) throw new ToolError('没有打开任何文件夹', 'NO_WORKSPACE')
+  return root
+}
 
-  const uri = vscode.Uri.joinPath(root, args.file)
-  let raw: string
+/** 相对路径 → 绝对 URI。 */
+export function resolvePath(path: string): vscode.Uri {
+  return vscode.Uri.joinPath(workspaceRoot(), path)
+}
+
+/**
+ * 读文件。`allowMissing` 为真时文件不存在返回 `undefined`，否则抛 `NOT_FOUND`。
+ */
+export async function readText(
+  path: string,
+  allowMissing = false,
+): Promise<string | undefined> {
   try {
-    raw = new TextDecoder().decode(await vscode.workspace.fs.readFile(uri))
+    return new TextDecoder().decode(await vscode.workspace.fs.readFile(resolvePath(path)))
   } catch {
-    throw new ToolError(`文件 \`${args.file}\` 不存在`, 'NOT_FOUND')
+    if (allowMissing) return undefined
+    throw new ToolError(`文件 \`${path}\` 不存在`, 'NOT_FOUND')
   }
-  return { uri, original: raw }
+}
+
+async function readTarget(args: EditFileArgs): Promise<{ uri: vscode.Uri; original: string }> {
+  const uri = resolvePath(args.file)
+  const original = await readText(args.file)
+  return { uri, original: original! }
+}
+
+/** 精确替换一处的 `Transform`。 */
+export function replaceOnce(old: string, next: string): Transform {
+  return (text, file) => applyReplacement(text, old, next, file)
 }
 
 /**
@@ -85,8 +117,22 @@ async function readTarget(args: EditFileArgs): Promise<{ uri: vscode.Uri; origin
  * （面板每次刷新都会重新问），每次得到同样的结果。
  */
 export async function previewEdit(args: EditFileArgs): Promise<{ left: string; right: string }> {
-  const { uri, original } = await readTarget(args)
-  const updated = applyReplacement(original, args.old, args.new, args.file)
+  return previewWith(args.file, replaceOnce(args.old_string, args.new_string))
+}
+
+/**
+ * 通用预览：按 `transform` 算出改后全文，在编辑器里开 diff。
+ *
+ * **无副作用** —— 只建虚拟文档、只开编辑器，不写盘。用户可以反复触发预览
+ * （面板每次刷新都会重新问），每次得到同样的结果。
+ */
+export async function previewWith(
+  path: string,
+  transform: Transform,
+): Promise<{ left: string; right: string }> {
+  const uri = resolvePath(path)
+  const original = await readText(path)
+  const updated = transform(original!, path)
 
   const seq = ++previewSeq
   // 左侧用**真实文件**：diff 里点「转到文件」能落到原文件上，用户也能直接编辑它。
@@ -103,8 +149,11 @@ export async function previewEdit(args: EditFileArgs): Promise<{ left: string; r
     'vscode.diff',
     left,
     right,
-    `预览：${args.file}（未保存）`,
-    { preview: true },
+    `预览：${path}（未保存）`,
+    // `preview: false` 是必须的：预览编辑器会被「在同一组里打开别的文件」直接
+    // 顶掉，用户点一下项目树里别的文件，diff 就没了，而审批还在等 —— 表现为
+    // 「页签自己消失，只能等超时」。常驻页签不会被顶替。
+    { preview: false },
   )
 
   return { left: left.toString(), right: right.toString() }
@@ -152,31 +201,70 @@ function settle(key: string, entry: PendingPreview, accept: boolean): void {
 
 /** 标题栏「接受」命令。 */
 export function acceptPreview(): void {
-  const editor = vscode.window.activeTextEditor
-  if (!editor) return
-  const hit = lookupPending(editor.document.uri.toString())
+  const hit = findPendingFromTabs()
   if (hit) settle(hit[0], hit[1], true)
 }
 
 /** 标题栏「拒绝」命令。 */
 export function rejectPreview(): void {
-  const editor = vscode.window.activeTextEditor
-  if (!editor) return
-  const hit = lookupPending(editor.document.uri.toString())
+  const hit = findPendingFromTabs()
   if (hit) settle(hit[0], hit[1], false)
 }
 
 /**
- * 关掉虚拟文档时清掉它的内容缓存 —— **不当作拒绝**。
+ * 从**当前活动页签**找待确认项。
  *
- * 「关页签 = 拒绝」看着合理，实际会误伤：VSCode 在很多情况下关闭文档（切布局、
- * 关闭预览、编辑器被替换），用户根本没表达意见。先按「没反应」处理，
- * 等超时或用户显式点按钮。
+ * 不能只看 `activeTextEditor`：diff 是「两个编辑器的组合」，用户点了左侧（真实文件）
+ * 或点了别处再切回来时，活动编辑器未必是右侧那个虚拟文档；而标签页本身一直是
+ * 可以定位的。找不到活动页签时才回落到扫一遍全部页签。
+ */
+function findPendingFromTabs(): [string, PendingPreview] | undefined {
+  const active = vscode.window.tabGroups.activeTabGroup?.activeTab
+  if (active) {
+    for (const uri of urisOfTab(active)) {
+      const hit = lookupPending(uri)
+      if (hit) return hit
+    }
+  }
+
+  // 活动页签不是这次的预览（用户切走了）——但只要有且只有一个待确认项，
+  // 点「接受/拒绝」的意图就无歧义，仍然处理它。
+  if (pending.size === 1) {
+    const [key, entry] = pending.entries().next().value!
+    return [key, entry]
+  }
+  return undefined
+}
+
+/** 一个标签页涉及的文档 URI（diff 标签有两侧）。 */
+function urisOfTab(tab: vscode.Tab): string[] {
+  const input = tab.input as
+    | { uri?: vscode.Uri; modified?: vscode.Uri; original?: vscode.Uri }
+    | undefined
+  if (!input) return []
+  return [input.uri, input.modified, input.original]
+    .filter((u): u is vscode.Uri => !!u)
+    .map((u) => u.toString())
+}
+
+/**
+ * 关掉 diff 页签 = 拒绝这次修改。
+ *
+ * 以前这里刻意不把关闭当成拒绝（理由：VSCode 在很多无关场合关闭文档，用户没
+ * 表达意见）。但页签现在是常驻的（`preview: false`），不会再被「打开别的文件」
+ * 顺手顶掉 —— 能关掉它，基本就是用户主动关的。把它当成明确拒绝，比让模型干等
+ * 十分钟好得多；万一仍是误关，模型收到 `USER_REJECTED` 会重新发起一次预览，
+ * 代价远小于一次十分钟的挂起。
+ *
+ * 同时仍要清掉内容缓存：虚拟文档被关了，留着它没有意义。
  */
 export function registerCloseWatcher(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.workspace.onDidCloseTextDocument((doc) => {
-      beforeDocs.delete(doc.uri.toString())
+      const uriStr = doc.uri.toString()
+      beforeDocs.delete(uriStr)
+      const hit = lookupPending(uriStr)
+      if (hit) settle(hit[0], hit[1], false)
     }),
   )
 }
@@ -188,15 +276,23 @@ export function registerCloseWatcher(context: vscode.ExtensionContext): void {
  * 修改），直接写盘会让用户那部分修改丢失，或者产生「磁盘变了但编辑器没变」的分裂。
  */
 export async function applyEdit(args: EditFileArgs): Promise<string> {
+  return applyEditWith(args.file, replaceOnce(args.old_string, args.new_string))
+}
+
+/** 通用落盘：预览 → 等用户点按钮 → 写回编辑器。 */
+export async function applyEditWith(path: string, transform: Transform): Promise<string> {
   // 插件自审：先开 diff，再等用户在标题栏点按钮
-  const { left, right } = await previewEdit(args)
+  const { left, right } = await previewWith(path, transform)
   const accept = await waitForDecision(left, right)
   if (!accept) {
     throw new ToolError('用户拒绝了对该文件的修改', 'USER_REJECTED')
   }
 
-  const { uri, original } = await readTarget(args)
-  const updated = applyReplacement(original, args.old, args.new, args.file)
+  const uri = resolvePath(path)
+  const original = await readText(path)
+  // 再算一遍而不是复用预览的产物：预览与落盘之间用户可能改过文件，
+  // 重算能把这个改动包含进来，也保证两处判定完全一致（同一份代码）。
+  const updated = transform(original!, path)
 
   const doc = await vscode.workspace.openTextDocument(uri)
   const edit = new vscode.WorkspaceEdit()
@@ -205,7 +301,7 @@ export async function applyEdit(args: EditFileArgs): Promise<string> {
   edit.replace(uri, full, updated)
 
   if (!(await vscode.workspace.applyEdit(edit))) {
-    throw new ToolError(`无法修改 \`${args.file}\`，文件可能在别处被改过或只读`, 'EDIT_FAILED')
+    throw new ToolError(`无法修改 \`${path}\`，文件可能在别处被改过或只读`, 'EDIT_FAILED')
   }
   await doc.save()
 
@@ -217,7 +313,7 @@ export async function applyEdit(args: EditFileArgs): Promise<string> {
     }
   }
 
-  return `已修改 ${args.file}：${summarize(original, updated)}`
+  return `已修改 ${path}：${summarize(original!, updated)}`
 }
 
 function summarize(before: string, after: string): string {
