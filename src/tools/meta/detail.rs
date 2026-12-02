@@ -17,7 +17,7 @@ fn def() -> ToolDef {
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "工具内部名，带点，如 fs.read_file"
+                    "description": "工具名，用 tool.list 里列出的写法（下划线，如 fs_read_file）"
                 }
             },
             "required": ["name"]

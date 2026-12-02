@@ -15,7 +15,7 @@ fn def() -> ToolDef {
         chinese_name: "查询工具列表".into(),
         group: "元.工具".into(),
         description: "列出当前可用的工具（名字 + 一句话说明）。\
-要看某个工具的参数细节，用 tool.detail；要执行，用 tool.invoke。".into(),
+列出的名字可以直接用于调用；要看某个工具的参数细节，用 tool.detail。".into(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -62,11 +62,25 @@ impl Tool for ToolList {
 
         let mut rows = runner.list().await;
         // 元工具本身不进清单：模型正在用它们，列出来没法让它「发现」什么新东西，
-        // 反而诱导它去 `tool.invoke(name="tool.list")` 这种套娃调用。
+        // 反而诱导它去 `tool_invoke(name="tool_list")` 这种套娃调用。
+        //
+        // 这里比对的是 **API 名**（下划线）—— `list()` 给的就是这套写法，也就是
+        // 模型会原样写进 `tool_use` 的那套。
         rows.retain(|(name, _, _)| !matches!(
             name.as_str(),
-            "tool.list" | "tool.detail" | "tool.invoke" | "tool.request"
+            "tool_list" | "tool_detail" | "tool_invoke" | "tool_request"
         ));
+
+        // 白名单过滤：只列当前授权表里的工具（角色 + 模式合并后的 effective）。
+        // 授权表的 key 是**内部名**（带点），而 `rows` 已是 API 名 —— 把表转过来
+        // 再比，别在这里反推字符串（`_` 换回 `.` 会拼错命名空间）。
+        let wl: std::collections::HashMap<String, bool> = runner
+            .whitelist()
+            .into_iter()
+            .map(|(k, v)| (crate::tools::to_api_name(&k), v))
+            .collect();
+        rows.retain(|(name, _, _)| wl.contains_key(name));
+
         if !kw.is_empty() {
             rows.retain(|(name, cn, desc)| {
                 name.to_lowercase().contains(&kw)
@@ -74,6 +88,8 @@ impl Tool for ToolList {
                     || desc.to_lowercase().contains(&kw)
             });
         }
+
+        // 判空必须放在所有过滤之后，否则「白名单空」会漏成只剩表头的坏数据。
         if rows.is_empty() {
             return Ok(ToolOutcome::text(if kw.is_empty() {
                 "当前没有可用工具。".to_string()
@@ -82,16 +98,11 @@ impl Tool for ToolList {
             }));
         }
 
-        let wl = runner.whitelist();
         let esc = |s: &str| s.replace(',', "，").replace('\n', " ");
         let mut out = String::from("name,chinese_name,description\n");
         for (name, cn, desc) in rows {
             // 说明取第一行：工具描述常常是几段，列表里铺开就没法看了
             let one_line = desc.lines().next().unwrap_or("").trim();
-            let in_wl = wl.contains_key(&name);
-            if ! in_wl {
-                continue
-            }
             out.push_str(&format!(
                 "{},{},{}\n",
                 esc(&name),

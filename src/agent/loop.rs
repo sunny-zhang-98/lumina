@@ -97,14 +97,9 @@ pub async fn run_agent_loop(
             .unwrap_or_default();
 
         let resume_mode = load_mode(db, sops, session_id, &sop_config).await;
-        // resume 不在循环内，没有 `effective` —— 这里单独合并一份，否则上次的
-        // tool_use 若是「模式工具」会被当成未授权拒掉。
-        let mut resume_effective = sop_config.clone();
-        if let Some(m) = &resume_mode {
-            if let Some(rc) = resume_effective.as_mut() {
-                rc.merge_mode(m);
-            }
-        }
+        // resume 不在循环内，没有主循环那份 `effective` —— 这里单独合一份，否则
+        // 上次的 tool_use 若是「模式工具」会被当成未授权拒掉。
+        let resume_effective = merged(&sop_config, resume_mode.as_ref());
         let call_ctx = super::tool_exec::CallCtx {
             db, session_id, step_id, registry,
             pending_notifies: &pending_notifies, approvals: &approvals,
@@ -112,7 +107,7 @@ pub async fn run_agent_loop(
             live: &live, staging: &staging,
         };
         let (results, _) = super::tool_exec::resolve_tool_uses(
-            &pending, &call_ctx, &resume_effective, resume_mode.as_ref(),
+            &pending, &call_ctx, &resume_effective,
         ).await?;
         // 合并到最后一个 user 消息（如果存在），避免同一 assistant 消息的
         // tool_result 分散在多个连续的 user 消息中，违反 Anthropic API 约束。
@@ -149,21 +144,21 @@ pub async fn run_agent_loop(
         // SOP 绑定后不可换（会话创建时就定了），所以这里不再检查「用户是否
         // 换了角色」。`sop_config` 在进来时已按 SOP 解析好，直接沿用。
         // 每轮先把工作模式合并进角色配置（C 方案：模式覆盖角色），得到一个
-        // **独立副本** `effective`。工具下发、状态勾选兜底、工具裁决统一用它。
+        // **独立副本** `effective`，只给工具裁决用。工具下发、状态勾选兜底
+        // 用原始 `sop_config`（角色层），不合并模式 —— 模式工具不能直接下发。
         // 不写回 `sop_config` —— 否则每轮累积会残留上一轮模式的工具，
         // 用户切走模式后旧工具还在。
         let mode_now = load_mode(db, sops, session_id, &sop_config).await;
-        let mut effective = sop_config.clone();
-        if let Some(m) = &mode_now {
-            if let Some(rc) = effective.as_mut() {
-                rc.merge_mode(m);
-            }
-        }
-        let tools = tool_list(registry, &effective);
+        // 裁决用的表：角色（SOP 直接挂的）叠加当前模式。
+        let effective = merged(&sop_config, mode_now.as_ref());
+        // 下发只看角色配置（SOP 直接挂的 + 元工具开关），**不合并模式** ——
+        // 模式里的工具不该出现在 tools 数组里，模型通过 `tool.list` 发现它们、
+        // 直接按名字调用，放行由 `effective` 兜住。
+        let tools = tool_list(registry, &sop_config);
         let selection = match SessionRepository::state_selection(db, session_id).await {
             Ok(Some(v)) => v,
-            Ok(_) => role_states(&effective),
-            Err(_) => role_states(&effective),
+            Ok(_) => role_states(&sop_config),
+            Err(_) => role_states(&sop_config),
         };
 
         // ── 第二步：预生成 message_id，通知前端创建消息气泡 ──
@@ -191,10 +186,6 @@ pub async fn run_agent_loop(
             system_blocks.push(SystemBlock::text(block));
         }
         let system = if system_blocks.is_empty() { None } else { Some(&system_blocks[..]) };
-
-        // 工具放行策略（路径 B）：上面已读好 `mode_now`（与角色表合并进 `effective`），
-        // 这里只是取个引用，供 `tool.invoke` 等仍需要 `mode` 的地方使用。
-        let mode = mode_now.as_ref();
 
         // 实时开关：think / model 在这里现读，永不在 loop 入口缓存 ——
         // 缓存住就变成「下一轮才生效」，而需求是改完立即影响下一次 LLM call。
@@ -401,7 +392,7 @@ pub async fn run_agent_loop(
             live: &live, staging: &staging,
         };
         let (tool_results, interrupted) = super::tool_exec::resolve_tool_uses(
-            &tool_uses, &call_ctx, &effective, mode,
+            &tool_uses, &call_ctx, &effective,
         ).await?;
 
         // ── 第七步：追加 tool_result 到 LLM 上下文，继续下一轮 ──
@@ -501,6 +492,21 @@ fn tool_list(registry: &ToolRegistry, sop_config: &Option<SopConfig>) -> Vec<Val
     out
 }
 
+
+/// 角色配置叠加工作模式，得到**裁决用**的那张表（C 方案：同名以模式为准）。
+///
+/// 返回副本而不是就地改：`sop_config` 在整个循环里反复用，写回去会让上一轮
+/// 模式的工具残留到下一轮，用户切走模式后旧工具还在放行。
+///
+/// 只给裁决用。**下发（tools 数组）永远用原始 `sop_config`** —— 模式里的工具
+/// 不该直接暴露给模型，它们靠 `tool.list` 被发现、按名字直接调用。
+fn merged(sop_config: &Option<SopConfig>, mode: Option<&ModeConfig>) -> Option<SopConfig> {
+    let mut config = sop_config.clone();
+    if let (Some(c), Some(m)) = (config.as_mut(), mode) {
+        c.merge_mode(m);
+    }
+    config
+}
 
 /// 加载会话当前的工作模式（路径 B 的放行策略）。
 ///

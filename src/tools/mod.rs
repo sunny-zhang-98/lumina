@@ -160,20 +160,27 @@ impl ToolOutcome {
 pub trait ToolRunner: Send + Sync {
     /// 列出现在可用的工具：内部名 + 中文名 + 一句话说明。
     ///
-    /// 给 `tool.list` 用。返回 `(内部名, 中文名, 描述)` 三元组，不带参数 schema
+    /// 给 `tool.list` 用。返回 `(API 名, 中文名, 描述)` 三元组，不带参数 schema
     /// —— schema 走 `detail`，省上下文。
+    ///
+    /// **必须是 API 名（下划线）**：模型看到什么就原样写进 `tool_use.name`，
+    /// 而执行入口 `lookup_by_api_name` 只认这套写法。这里返回内部名（点号）
+    /// 的话，会变成「列得出来、调不动」。
     async fn list(&self) -> Vec<(String, String, String)>;
 
     /// 当前授权表：工具名 → 是否免审。**key 集合即白名单**。
-    /// 默认空表：没实现的实现方，`tool.list` 就退化成全部标 false。
+    ///
+    /// key 是**内部名**（带点），与 `tool_auto_run` 配置同源。`tool.list`
+    /// 要拿它过滤时得自己转成 API 名再比。
     fn whitelist(&self) -> std::collections::HashMap<String, bool> {
         std::collections::HashMap::new()
     }
 
-    /// 查一个工具的完整定义（含参数 schema）。不存在返回 `None`。
+    /// 查一个工具的完整定义（含参数 schema）。`name` 是 **API 名**。
+    /// 不存在返回 `None`。
     async fn detail(&self, name: &str) -> Option<Value>;
 
-    /// 按内部名执行一个工具，走完整的路径 B（工作模式放行策略）。
+    /// 按 **API 名**执行一个工具，走完整的路径 B（工作模式放行策略）。
     ///
     /// 返回**内层工具自己的产物**而不是一段字符串：它可能带着富渲染描述符
     /// （插件自定义视图 / 结果模板），压成字符串就丢了，前端只剩一坨文字。

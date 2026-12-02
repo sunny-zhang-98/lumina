@@ -19,12 +19,15 @@ use crate::tools::ToolRegistry;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// 角色开启「元工具」时一律下发的四个工具，**不受角色白名单影响**。
+/// 角色开启「元工具」时一律下发的工具，**不受角色白名单影响**。
 ///
 /// 返回 `HashMap` 而不是 `Vec`：`to_anthropic_tools_filtered` 收的是白名单形状的
 /// 表（名字 → 是否自动放行），值在这里没有意义，只是借用同一个过滤入口。
+///
+/// **`tool.invoke` 暂时不下发**（临时试验）：想验证「模型只用直接调用能不能干活」。
+/// 注册表里的实现还在，要恢复元工具模式，把 `"tool.invoke"` 加回下面的数组即可。
 pub fn api_names() -> HashMap<String, bool> {
-    ["tool.list", "tool.detail", "tool.invoke", "tool.request"]
+    ["tool.list", "tool.detail"]
         .iter()
         .map(|n| (n.to_string(), false))
         .collect()

@@ -11,7 +11,7 @@
 //!
 //! 设计与伪代码见 `doc/role-tool-mode.md`。
 
-use crate::models::agent_types::{ContentBlock, ModeConfig, SopConfig, SseEvent};
+use crate::models::agent_types::{ContentBlock, SopConfig, SseEvent};
 use crate::plugins::protocol::ApprovalMode;
 use crate::repositories::session::MessageRepository;
 use crate::tools::{Tool, ToolContext, ToolOutcome, ToolRegistry, ToolRender};
@@ -96,7 +96,7 @@ impl<'a> InCall<'a> {
         id: &'a str,
         api_name: &'a str,
         input: &'a Value,
-        mode: Option<&ModeConfig>,
+        sop_config: &Option<SopConfig>,
     ) -> Self {
         let tool = ctx.registry.lookup_by_api_name(api_name);
         let internal_name = tool
@@ -121,11 +121,13 @@ impl<'a> InCall<'a> {
         } else {
             tool.clone()
         };
-        let whitelist = if is_invoke {
-            mode.map(|m| m.tool_auto_run.clone()).unwrap_or_default()
-        } else {
-            HashMap::new()
-        };
+        // 白名单给 `tool.list` 打标用。数据源是合并后的 `effective`
+        // （调用方传入的 `sop_config`），角色工具 + 模式工具都在里面。
+        // 不分 is_invoke：任何工具执行时都能列全量授权表。
+        let whitelist = sop_config
+            .as_ref()
+            .map(|c| c.tool_auto_run.clone())
+            .unwrap_or_default();
         Self { ctx, id, api_name, input, tool, internal_name, is_invoke, judged_name, judged_input, inner_tool, whitelist }
     }
 
@@ -133,7 +135,7 @@ impl<'a> InCall<'a> {
     ///
     /// 顺序有讲究：**元工具排在白名单之前**。它们由角色开关直接下发、不在白名单里，
     /// 先查白名单会把它们全部拒掉。三条捷径各自独立，看完就返回。
-    fn decide(&self, sop_config: &Option<SopConfig>, mode: Option<&ModeConfig>) -> Verdict {
+    fn decide(&self, sop_config: &Option<SopConfig>) -> Verdict {
         // 参数先过关：错了就别浪费后面的判断，模型照着 schema 改一次就能过。
         if let Err(reason) = self.validate() {
             let at = self.short();
@@ -156,10 +158,8 @@ impl<'a> InCall<'a> {
 
         // 正经路径：白名单 + 策略链。
         //
-        // C 方案后工作模式已合并进角色表（调用方传进来的 `sop_config` 就是
-        // 合并后的 `effective`），所以这里**不再按 is_invoke 分叉**，两条路径
-        // 共用同一份数据源。`mode` 参数保留仅为签名兼容 / 未来扩展。
-        let _ = mode;
+        // 工作模式已由调用方合并进 `sop_config`（传进来的就是 `effective`），
+        // 所以这里**不按 is_invoke 分叉**，两条路径共用同一份数据源。
         let (auto_run, chains, danger) = (
             sop_config.as_ref().and_then(|c| c.auto_run_for(&self.judged_name)),
             sop_config
@@ -420,20 +420,19 @@ pub(crate) async fn resolve_tool_uses(
     tool_uses: &[(String, String, Value)],
     ctx: &CallCtx<'_>,
     sop_config: &Option<SopConfig>,
-    mode: Option<&ModeConfig>,
 ) -> Result<(Vec<ContentBlock>, bool), String> {
     let mut results = Vec::new();
     let mut flow = Flow::Next;
 
     for (id, api_name, input) in tool_uses {
-        let call = InCall::new(ctx, id, api_name, input, mode);
+        let call = InCall::new(ctx, id, api_name, input, sop_config);
         let _ = ctx.tx.send(SseEvent::ToolCall {
             id: id.clone(),
             name: call.internal_name.clone(),
             input: input.clone(),
         }).await;
 
-        let verdict = call.decide(sop_config, mode);
+        let verdict = call.decide(sop_config);
         flow = call.execute(verdict, &mut results).await;
         if matches!(flow, Flow::Cut) {
             break;
@@ -608,6 +607,9 @@ pub(crate) struct ModeRunner<'a> {
 
 #[async_trait::async_trait]
 impl crate::tools::ToolRunner for ModeRunner<'_> {
+    /// 返回 **API 名**（下划线）。模型会把这里看到的字符串原样写进
+    /// `tool_use.name`，而入口 `lookup_by_api_name` 只认这个形式 —— 两边
+    /// 必须是同一套写法，否则「列得出来、调不动」。
     async fn list(&self) -> Vec<(String, String, String)> {
         self.registry
             .all_names()
@@ -615,7 +617,11 @@ impl crate::tools::ToolRunner for ModeRunner<'_> {
             .filter_map(|n| {
                 self.registry.get(&n).map(|t| {
                     let d = t.def();
-                    (d.name.clone(), d.chinese_name.clone(), d.description.clone())
+                    (
+                        crate::tools::to_api_name(&d.name),
+                        d.chinese_name.clone(),
+                        d.description.clone(),
+                    )
                 })
             })
             .collect()
@@ -625,11 +631,12 @@ impl crate::tools::ToolRunner for ModeRunner<'_> {
         self.whitelist.clone()
     }
 
+    /// `name` 是 **API 名**，与 `list` 的输出、模型的 `tool_use.name` 同一套写法。
     async fn detail(&self, name: &str) -> Option<Value> {
-        self.registry.get(name).map(|t| {
+        self.registry.lookup_by_api_name(name).map(|t| {
             let d = t.def();
             serde_json::json!({
-                "name": d.name,
+                "name": crate::tools::to_api_name(&d.name),
                 "chinese_name": d.chinese_name,
                 "description": d.description,
                 "parameters": d.parameters,
@@ -638,7 +645,7 @@ impl crate::tools::ToolRunner for ModeRunner<'_> {
     }
 
     async fn invoke(&self, name: &str, params: Value) -> Result<ToolOutcome, String> {
-        let Some(tool) = self.registry.get(name) else {
+        let Some(tool) = self.registry.lookup_by_api_name(name) else {
             return Err(format!("没有名为 `{name}` 的工具"));
         };
         let ctx = ToolContext::default();
