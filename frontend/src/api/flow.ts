@@ -226,6 +226,20 @@ export interface FlowChoice {
   title: string
 }
 
+/**
+ * 走过的一帧（`flow_frames` 一行）。
+ *
+ * 前端只用 `id`：它递增，所以「末条 id 变了」== 流程真的又走了一步。
+ * 这是唯一能区分「新一次待选」和「重拉同一批状态」的信号。
+ */
+export interface FlowFrame {
+  id: number
+  session_id: string
+  step_id: string
+  payload?: Record<string, unknown>
+  created_at?: string
+}
+
 export interface FlowRuntimeState {
   /** 当前所在节点。没有 = 会话没绑 SOP 或 SOP 没有起点。 */
   current_step?: {
@@ -235,7 +249,7 @@ export interface FlowRuntimeState {
     config: Record<string, unknown>
   } | null
   choices?: FlowChoice[]
-  history?: unknown[]
+  history?: FlowFrame[]
   /** 诊断：当前节点的类型。 */
   at_type?: StepType | null
   at_id?: string | null

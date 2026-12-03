@@ -1304,6 +1304,7 @@ const {
   showDialog: showFlowDialog,
   flowChoices,
   flowHint,
+  choiceEpoch,
   flowState,
   refreshFlowState,
   pickChoice,
@@ -1727,9 +1728,15 @@ onBeforeUnmount(() => {
           </template>
           <template v-if="flowChoices.length">
             <span class="flow-hint">流程待选：</span>
+            <!--
+              `key` 里带上 `choiceEpoch`：流程真的又走了一步就整批重建、动画重播。
+              只比卡片内容不行 —— 走一圈回来停在同一节点时，内容是一模一样的。
+              `animationDelay` 按下标错开，做成「逐个显现」。
+            -->
             <button
-              v-for="c in flowChoices"
-              :key="c.target_step_id"
+              v-for="(c, i) in flowChoices"
+              :key="`${choiceEpoch}-${c.target_step_id}`"
+              :style="{ animationDelay: `${i * 60}ms` }"
               type="button"
               class="flow-choice"
               :class="`t-${c.type}`"
@@ -2270,6 +2277,22 @@ onBeforeUnmount(() => {
   color: inherit;
   font-size: 12px;
   cursor: pointer;
+  /* 每次「新一次待选」都重播（见 useFlowEditor 的 choiceEpoch） */
+  animation: flow-choice-in 240ms ease-out both;
+}
+
+/*
+ * 待选进场。`both` 不能省：animation-delay 那段时间要保持在 `from` 的透明态，
+ * 否则整排会先出现、再消失、再淡入 —— 闪一下比不动还难看。
+ */
+@keyframes flow-choice-in {
+  from { opacity: 0; transform: translateX(-6px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* 关掉动效的用户不要这批动画 */
+@media (prefers-reduced-motion: reduce) {
+  .flow-choice { animation: none; }
 }
 .flow-choice:hover {
   background: color-mix(in srgb, var(--ds-primary, #4f8cff) 10%, var(--ds-surface));

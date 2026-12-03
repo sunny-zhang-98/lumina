@@ -10,7 +10,7 @@
  * - 编辑器：`f` 或点按钮打开弹窗画当前 SOP 的流
  * - 运行态：拉 `/api/flows/state/:sid`，停在 user_talk 节点时给出下游卡片
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useCommands } from '@/composables/useCommands'
 import { useModal } from '@/composables/useModalScope'
 import * as flowApi from '@/api/flow'
@@ -30,6 +30,28 @@ export function useFlowEditor() {
   /** 当前是否停在某个 user_talk 节点（决定要不要显示卡片）。 */
   const flowChoices = computed<FlowChoice[]>(() =>
     flowState.value?.current_step ? (flowState.value.choices ?? []) : [],
+  )
+
+  /**
+   * 待选「轮次」：流程真的又往前走了一步才 +1。
+   *
+   * 为什么不能只比卡片内容：用户点完卡片，流程可能转一圈又停在**同一个**节点、
+   * 给出**同一批**卡片。那时内容和上一次一字不差，界面上跟「什么都没发生」
+   * 长得一模一样，用户不知道刚刚那一下成没成。
+   *
+   * 判据用 `history` 末条 frame 的 id —— 推进一步就多一条，重复拉同一批状态
+   * 则不变（`pickChoice` 里那 33 次轮询不会让它抖）。
+   */
+  const choiceEpoch = ref(0)
+  watch(
+    () => {
+      const h = flowState.value?.history
+      return h?.length ? String(h[h.length - 1]?.id ?? '') : ''
+    },
+    (now, before) => {
+      // 首次（before === undefined）不 +1：那是「进来就有待选」，不是「又变了一次」
+      if (before !== undefined && now !== before) choiceEpoch.value++
+    },
   )
 
   /**
@@ -124,6 +146,7 @@ export function useFlowEditor() {
     flowState,
     flowChoices,
     flowHint,
+    choiceEpoch,
     refreshFlowState,
     pickChoice,
   }
