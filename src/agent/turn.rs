@@ -4,7 +4,7 @@
 //! 落消息（可选）→ 等空闲 → `runs.start` → 解析参数 → spawn `run_agent_loop`。
 //! 返回的 `TurnHandle::wait()` 供需要「等这轮结束」的调用方（流程执行器）用。
 
-use crate::models::agent_types::{LlmClient, ThinkingConfig};
+use crate::models::agent_types::LlmClient;
 use crate::models::trust;
 use crate::repositories::session::SessionRepository;
 use crate::AppState;
@@ -157,19 +157,9 @@ pub async fn start_turn(
     };
     let trust = trust::resolve(level, state.max_output_ceiling);
 
-    let thinking = match req.thinking {
-        Some(true) => Some(ThinkingConfig::Enabled { budget_tokens: trust.budget_tokens }),
-        Some(false) => Some(ThinkingConfig::Disabled),
-        // 没配：跟随会话实时开关（SessionLive.thinking）。
-        None => {
-            let live = state.runs.live(&session_id);
-            if live.thinking() {
-                Some(ThinkingConfig::Enabled { budget_tokens: trust.budget_tokens })
-            } else {
-                Some(ThinkingConfig::Disabled)
-            }
-        }
-    };
+    // 思考开关**不在这里解析**：loop 每轮从 `SessionLive.thinking` 现读，
+    // 这样界面上改完立即影响下一次 LLM 调用。`req.thinking` 保留给将来
+    // 需要「本轮强制覆盖」的场景，当前不参与决策。
 
     // 先取需要的字段，读完就放锁 —— 后面要 await，不能持锁。
     let (api_key, base_url, api_model_name) = {
@@ -190,34 +180,28 @@ pub async fn start_turn(
     let llm = LlmClient::new(api_key, base_url, api_model_name);
 
     // 4. spawn 跑；用 run 生命周期做完成通知。
+    //
+    // 执行环境在这一步绑定：`RunSpec` 是本轮解析出的全部规格，进程级资源与运行
+    // 通道由 `RunEnv::bind` 收拢 —— 之后 loop 与工具执行只认这一个上下文，
+    // 不再各自拆一遍参数。
+    let spec = super::env::RunSpec {
+        session_id,
+        step_id: req.step_id,
+        keep_turn: req.keep_turn,
+        sop_config,
+        sop_name,
+        trust,
+        thinking_override: req.thinking,
+        max_iterations: req.max_iterations,
+        llm,
+    };
+    let env = super::env::RunEnv::bind(Arc::clone(state), tx, spec);
+
     let done = Arc::new(Notify::new());
     let done2 = Arc::clone(&done);
-    let state2 = Arc::clone(state);
     tokio::spawn(async move {
         let _guard = guard;
-        if let Err(e) = crate::agent::run_agent_loop(
-            &llm,
-            &state2.registry,
-            &state2.plugins,
-            &state2.sops,
-            &state2.sea_db,
-            session_id,
-            req.step_id,
-            req.keep_turn,
-            sop_config,
-            tx,
-            state2.pending_notifies.clone(),
-            state2.approvals.clone(),
-            thinking,
-            trust,
-            req.max_iterations,
-            state2.runs.live(&session_id),
-            state2.staging.clone(),
-            &state2.model_resolver,
-            &state2.role_cache,
-        )
-        .await
-        {
+        if let Err(e) = crate::agent::run_agent_loop(&env).await {
             eprintln!("flow start_turn: agent loop 错误: {e}");
         }
         done2.notify_waiters();

@@ -175,11 +175,6 @@ pub(crate) struct AppState {
     pub(crate) max_output_ceiling: u32,
     /// 压缩专用客户端（OpenAI 兼容接口，默认本地 Ollama）。未配置则压缩不可用。
     pub(crate) compress_llm: Option<LlmClient>,
-    /// 角色配置缓存：改角色 / 改策略时**先更新这里**，loop 每轮直接读它。
-    ///
-    /// 这样策略调整能在下一次 LLM call 生效，而不必等下一轮对话。
-    /// 只有写入口负责保持它正确；读路径不再查库。
-    pub(crate) role_cache: Arc<tokio::sync::RwLock<HashMap<Uuid, Arc<SopConfig>>>>,
     /// 流程引擎（每会话一个队列 + 执行器注册表）。
     pub(crate) flow_engine: flow::FlowEngine,
 }
@@ -223,6 +218,26 @@ impl AppState {
             sops: Arc::clone(&self.sops),
             flow_state_tx: self.flow_state_tx.clone(),
         }
+    }
+
+    /// 工具视角的只读快照 —— **不经 agent loop** 的入口（工具预览、流程节点直调）用它。
+    ///
+    /// 存在的理由：`ToolContext::new` 要六个参数，以前 chat / flow 两处各手填一遍，
+    /// 漏填一处就变成「工具报没有工作目录」，而错误现场离漏填的地方很远。
+    /// loop 内部走的是 `agent::RunEnv::tool_context`，同一个构造函数。
+    ///
+    /// 工作目录由调用方先与库对齐（`live.ensure_workspace_root`）。
+    pub(crate) fn tool_context(&self, session_id: Uuid, tool_use_id: &str) -> tools::ToolContext {
+        let live = self.runs.live(&session_id);
+        tools::ToolContext::new(
+            session_id.to_string(),
+            tool_use_id,
+            &live,
+            Arc::clone(&self.staging),
+            self.registry.clone(),
+            // 预览 / 流程直调都不经元工具，授权表用不上。
+            Default::default(),
+        )
     }
 }
 
@@ -406,7 +421,6 @@ async fn main() {
         plugin_register_token,
         max_output_ceiling,
         compress_llm,
-        role_cache: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
         flow_engine: flow::FlowEngine::new(),
     });
 

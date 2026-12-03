@@ -3,45 +3,31 @@
 //! 从 `loop.rs` 拆出。整个 agent loop 里**只有这里**执行外部工具，所以策略、
 //! 审批、落库这三件事都收在这一个文件，避免散落回 loop 里各处。
 //!
-//! 结构上分两层：
+//! # 环境从哪来
 //!
-//! - [`CallCtx`]：一批调用共用的环境（db、会话、审批通道……），只构造一次。
-//! - [`InCall`]：**一次**调用。裁决、审批、执行都是它自己的方法，循环里不必
-//!   再把十几个参数搬来搬去。
+//! 以前这里有一层 `CallCtx`，把 `db` / `session_id` / `tx` / `live` / `staging` …
+//! 十个字段从 `run_agent_loop` 原样抄一遍，构造两次。现在直接收 [`RunEnv`] ——
+//! 那是**同一份**信息的唯一来源，工具执行不再另立一份平行结构。
+//!
+//! 分层只剩两个：
+//!
+//! - [`RunEnv`]：一批调用共用的环境（进程级资源 + 轮次规格 + 运行通道）。
+//! - [`InCall`]：**一次**调用。它只加「这一次」才有的东西（tool_use id、入参、
+//!   命中的工具），其余从 `env` 现取。
 //!
 //! 设计与伪代码见 `doc/role-tool-mode.md`。
 
 use crate::models::agent_types::{ContentBlock, SopConfig, SseEvent};
 use crate::plugins::protocol::ApprovalMode;
 use crate::repositories::session::MessageRepository;
-use crate::tools::{Tool, ToolContext, ToolOutcome, ToolRegistry, ToolRender};
+use crate::tools::{Tool, ToolContext, ToolOutcome, ToolRender};
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::Notify;
 use uuid::Uuid;
 
-/// 一批调用共用的环境。只构造一次，逐次调用时传引用。
-///
-/// 收成结构体而不是逐个传参：这些值要原样往下走三层（裁决 → 审批 → 执行），
-/// 逐个传就是十几个参数，改一次签名得动一串调用点。全是借用，不持有所有权。
-pub(crate) struct CallCtx<'a> {
-    pub db: &'a DatabaseConnection,
-    pub session_id: Uuid,
-    /// 产生这条消息的流程节点 id。`None` = 用户手打的消息。
-    pub step_id: Option<Uuid>,
-    pub registry: &'a ToolRegistry,
-    pub pending_notifies: &'a Arc<std::sync::Mutex<HashMap<String, Arc<Notify>>>>,
-    pub approvals: &'a Arc<std::sync::Mutex<HashMap<String, crate::agent::ApprovalDecision>>>,
-    pub tx: &'a crate::agent::hub::RunTx,
-    pub msg_id: &'a str,
-    /// 会话运行时表。工具需要从这里取「本会话的工作目录」——
-    /// 用户在界面上改完目录后，下一次工具调用就该在新目录里干活。
-    pub live: &'a Arc<crate::agent::hub::SessionLive>,
-    /// 文件工具的预览暂存区（全进程一份）。
-    pub staging: &'a Arc<crate::tools::shell::Staging>,
-}
+use super::env::RunEnv;
 
 /// 裁决结论。审批和执行只看这个，不关心它是谁判出来的。
 enum Verdict {
@@ -66,7 +52,9 @@ enum Flow {
 /// 构造时把「认工具、定判谁」做完，之后所有方法都从字段取值，不再收参数 ——
 /// 循环体因此只剩一句 `call.execute(...)`。
 struct InCall<'a> {
-    ctx: &'a CallCtx<'a>,
+    env: &'a RunEnv,
+    /// 承载这批 tool_use 的 assistant 消息 id。审批预览要回填到它上面。
+    msg_id: &'a str,
     /// 模型给的 tool_use id，落库、审批、卡片都靠它锚定
     id: &'a str,
     /// 模型侧的工具名（下划线形态），用于报「未知工具」
@@ -92,14 +80,15 @@ struct InCall<'a> {
 impl<'a> InCall<'a> {
     /// 段一：认工具、定「判谁」。不查任何配置，纯解析。
     fn new(
-        ctx: &'a CallCtx<'a>,
+        env: &'a RunEnv,
+        msg_id: &'a str,
         id: &'a str,
         api_name: &'a str,
         input: &'a Value,
         via_invoke: bool,
         sop_config: &Option<SopConfig>,
     ) -> Self {
-        let tool = ctx.registry.lookup_by_api_name(api_name);
+        let tool = env.state.registry.lookup_by_api_name(api_name);
         let internal_name = tool
             .as_ref()
             .map(|t| t.def().name.clone())
@@ -115,7 +104,7 @@ impl<'a> InCall<'a> {
             .as_ref()
             .map(|c| c.tool_auto_run.clone())
             .unwrap_or_default();
-        Self { ctx, id, api_name, input, tool, internal_name, via_invoke, judged_name, judged_input, whitelist }
+        Self { env, msg_id, id, api_name, input, tool, internal_name, via_invoke, judged_name, judged_input, whitelist }
     }
 
     /// 段二：定结论。
@@ -200,21 +189,15 @@ impl<'a> InCall<'a> {
         // 工作目录是**落库**的，而 `SessionLive` 是进程内状态 —— 进程重启后
         // 内存是空的，得先跟库对齐一次，否则工具会误报「没有工作目录」。
         // 已经加载过的话这一步是空操作，不查库。
-        self.ctx
+        self.env
             .live
-            .ensure_workspace_root(self.ctx.db, self.ctx.session_id)
+            .ensure_workspace_root(&self.env.state.sea_db, self.env.spec.session_id)
             .await;
 
         // 元工具（`tool.list` / `tool.detail`）要从这里拿工具表和授权表 ——
         // 它们不再经 runner 注入，而是和会话上下文一样随 `ToolContext` 走。
-        let tctx = ToolContext::new(
-            self.ctx.session_id.to_string(),
-            self.id.to_string(),
-            self.ctx.live,
-            self.ctx.staging.clone(),
-            self.ctx.registry.clone(),
-            self.whitelist.clone(),
-        );
+        // 授权表用 `effective` 那张（含模式工具），模型才看得见模式里的工具。
+        let tctx = self.env.tool_context(self.id, self.whitelist.clone());
 
         let (auto_run, ask_reason, ask_danger) = match &verdict {
             Verdict::Allow => (true, None, false),
@@ -241,12 +224,14 @@ impl<'a> InCall<'a> {
             // 预览落库：承载它的 assistant 消息早就写库了，此刻把预览补写回去。
             // 失败静默 —— 事件里仍带着预览。
             if let Some(pv) = &preview {
-                if let Err(e) = persist_tool_preview(self.ctx.db, self.ctx.msg_id, self.id, pv).await {
+                if let Err(e) =
+                    persist_tool_preview(&self.env.state.sea_db, self.msg_id, self.id, pv).await
+                {
                     eprintln!("⚠️ 预览落库失败（不影响审批）: {e}");
                 }
             }
-            let _ = self.ctx.tx.send(SseEvent::ToolApprovalRequired {
-                message_id: self.ctx.msg_id.to_string(),
+            let _ = self.env.tx.send(SseEvent::ToolApprovalRequired {
+                message_id: self.msg_id.to_string(),
                 id: self.id.to_string(),
                 name: self.judged_name.clone(),
                 input: self.judged_input.clone(),
@@ -257,19 +242,19 @@ impl<'a> InCall<'a> {
             }).await;
 
             let notify = {
-                let mut map = self.ctx.pending_notifies.lock().unwrap();
-                map.entry(self.id.to_string()).or_insert_with(|| Arc::new(Notify::new())).clone()
+                let mut map = self.env.state.pending_notifies.lock().unwrap();
+                map.entry(self.id.to_string()).or_insert_with(|| Arc::new(tokio::sync::Notify::new())).clone()
             };
             let alive = tokio::select! {
                 _ = notify.notified() => true,
-                _ = self.ctx.tx.cancelled() => false,
+                _ = self.env.tx.cancelled() => false,
             };
-            let settled = !alive && self.ctx.approvals.lock().unwrap().contains_key(self.id);
+            let settled = !alive && self.env.state.approvals.lock().unwrap().contains_key(self.id);
             if !alive && !settled {
                 return Flow::Cut;
             }
-            self.ctx.pending_notifies.lock().unwrap().remove(self.id);
-            let decision = self.ctx.approvals
+            self.env.state.pending_notifies.lock().unwrap().remove(self.id);
+            let decision = self.env.state.approvals
                 .lock()
                 .unwrap()
                 .remove(self.id)
@@ -308,7 +293,7 @@ impl<'a> InCall<'a> {
                 true,
             ),
         };
-        let _ = self.ctx.tx.send(SseEvent::ToolResult {
+        let _ = self.env.tx.send(SseEvent::ToolResult {
             tool_use_id: self.id.to_string(),
             content: outcome.content.clone(),
             render: outcome.render.clone(),
@@ -316,12 +301,20 @@ impl<'a> InCall<'a> {
             display_name: outcome.display_name.clone(),
         }).await;
         if let Err(e) = save_tool_result(
-            self.ctx.db, self.ctx.session_id, self.ctx.step_id, self.id,
-            &outcome.content, outcome.render.as_ref(), is_error, outcome.display_name.as_deref(),
-        ).await {
+            &self.env.state.sea_db,
+            self.env.spec.session_id,
+            self.env.spec.step_id,
+            self.id,
+            &outcome.content,
+            outcome.render.as_ref(),
+            is_error,
+            outcome.display_name.as_deref(),
+        )
+        .await
+        {
             eprintln!("⚠️ tool_result 落库失败（不影响本轮）: {e}");
         }
-        self.ctx.tx.persisted();
+        self.env.tx.persisted();
         results.push(ContentBlock::ToolResult {
             tool_use_id: self.id.to_string(),
             content: outcome.content,
@@ -332,7 +325,7 @@ impl<'a> InCall<'a> {
     /// 一条失败结果：发事件、落库、进本批结果。五个拦截点共用。
     async fn fail(&self, msg: String, results: &mut Vec<ContentBlock>) {
         let name = self.inner_display();
-        let _ = self.ctx.tx.send(SseEvent::ToolResult {
+        let _ = self.env.tx.send(SseEvent::ToolResult {
             tool_use_id: self.id.to_string(),
             content: msg.clone(),
             render: None,
@@ -340,12 +333,20 @@ impl<'a> InCall<'a> {
             display_name: name.clone(),
         }).await;
         if let Err(e) = save_tool_result(
-            self.ctx.db, self.ctx.session_id, self.ctx.step_id, self.id,
-            &msg, None, true, name.as_deref(),
-        ).await {
+            &self.env.state.sea_db,
+            self.env.spec.session_id,
+            self.env.spec.step_id,
+            self.id,
+            &msg,
+            None,
+            true,
+            name.as_deref(),
+        )
+        .await
+        {
             eprintln!("⚠️ tool_result 落库失败（不影响本轮）: {e}");
         }
-        self.ctx.tx.persisted();
+        self.env.tx.persisted();
         results.push(ContentBlock::ToolResult {
             tool_use_id: self.id.to_string(),
             content: msg,
@@ -359,7 +360,6 @@ impl<'a> InCall<'a> {
     }
 
     /// 错误文案里的主语：元工具报内层工具名，其余报自己。
-    /// 错误文案 / 卡片里的主语。
     fn short(&self) -> String {
         format!("`{}`", self.internal_name)
     }
@@ -405,17 +405,21 @@ fn check_params(def: &crate::tools::ToolDef, input: &Value) -> Result<(), String
 }
 
 /// 处理一批工具调用。循环体只干三件事：构造、裁决、执行。
+///
+/// `msg_id` 是承载这批 `tool_use` 的 assistant 消息 id —— 审批预览要回填到它上面，
+/// 所以必须显式传：它不属于「一轮」，而属于「那条消息」。
 pub(crate) async fn resolve_tool_uses(
     tool_uses: &[(String, String, Value, bool)],
-    ctx: &CallCtx<'_>,
+    env: &RunEnv,
+    msg_id: &str,
     sop_config: &Option<SopConfig>,
 ) -> Result<(Vec<ContentBlock>, bool), String> {
     let mut results = Vec::new();
     let mut flow = Flow::Next;
 
     for (id, api_name, input, via_invoke) in tool_uses {
-        let call = InCall::new(ctx, id, api_name, input, *via_invoke, sop_config);
-        let _ = ctx.tx.send(SseEvent::ToolCall {
+        let call = InCall::new(env, msg_id, id, api_name, input, *via_invoke, sop_config);
+        let _ = env.tx.send(SseEvent::ToolCall {
             id: id.clone(),
             name: call.internal_name.clone(),
             input: input.clone(),
@@ -438,7 +442,7 @@ pub(crate) async fn resolve_tool_uses(
                 "用户拒绝了工具 {rest_api_name} 的执行。不要重试，也不要改用其他工具绕过；\
                 请停下，用一句话说明你原本打算做什么，然后等待用户指示。"
             );
-            let _ = ctx.tx.send(SseEvent::ToolResult {
+            let _ = env.tx.send(SseEvent::ToolResult {
                 tool_use_id: rest_id.clone(),
                 content: msg.clone(),
                 render: None,
@@ -446,11 +450,20 @@ pub(crate) async fn resolve_tool_uses(
                 display_name: None,
             }).await;
             if let Err(e) = save_tool_result(
-                ctx.db, ctx.session_id, ctx.step_id, rest_id, &msg, None, true, None,
-            ).await {
+                &env.state.sea_db,
+                env.spec.session_id,
+                env.spec.step_id,
+                rest_id,
+                &msg,
+                None,
+                true,
+                None,
+            )
+            .await
+            {
                 eprintln!("⚠️ 中断补 tool_result 落库失败（不影响本轮）: {e}");
             }
-            ctx.tx.persisted();
+            env.tx.persisted();
             results.push(ContentBlock::ToolResult {
                 tool_use_id: rest_id.clone(),
                 content: msg,
@@ -519,7 +532,7 @@ async fn save_tool_result(
 /// 清洗字符串里会导致 JSONB 编码失败的字面转义序列。
 ///
 /// 读文件工具直读原文，可能带 `\uXXXX` `\xXX` 这类**字面**反斜杠序列。
-/// serde_json 会正确转义成 `\\uXXXX`，但 Postgres 的 jsonb 输入路径会把 `\u`
+/// serde_json 会正确转义成 `\\uXXXX`，但 Postgres 的 jsonb 输入路径会把 `\`
 /// 再解析一次，遇到非法的（如 `\uD800` 孤代代理、`\x00`）就报错。
 /// 这里保守地把 `\` 后紧跟 `u`/`x` 的字面序列换成替换符 U+FFFD。
 fn sanitize_for_jsonb(s: &str) -> String {
@@ -583,4 +596,3 @@ pub(crate) async fn persist_tool_preview(
     }
     Ok(())
 }
-

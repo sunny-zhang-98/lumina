@@ -104,15 +104,8 @@ impl RunRunner for AppRunRunner {
         let live = self.state.runs.live(&session_id);
         // 工作目录落库，内存里的可能还没对齐（进程重启后），先跟库对齐一次。
         live.ensure_workspace_root(&self.state.sea_db, session_id).await;
-        let tctx = crate::tools::ToolContext::new(
-            session_id.to_string(),
-            Uuid::new_v4().to_string(),
-            &live,
-            self.state.staging.clone(),
-            self.state.registry.clone(),
-            // 节点直调工具，不经元工具；给空表即可（`tool.list` 在节点里也调不到）。
-            Default::default(),
-        );
+        // 节点直调工具，不经元工具；授权表用不上（`tool.list` 在节点里也调不到）。
+        let tctx = self.state.tool_context(session_id, &Uuid::new_v4().to_string());
 
         // 失败也落消息：这条记录是用户唯一能看见「节点到底跑出了什么」的地方，
         // 只报错不落库，刷新后现场就没了。

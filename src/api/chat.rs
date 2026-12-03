@@ -1,6 +1,5 @@
 use crate::models::agent_types::SseEvent;
 use crate::repositories::session::{MessageRepository, SessionRepository};
-use crate::tools::{self};
 use crate::AppState;
 use axum::{
     extract::{Query, State},
@@ -112,21 +111,18 @@ pub(crate) async fn tool_preview(
         return Ok(none);
     };
 
-    let live = state.runs.live(&uuid::Uuid::parse_str(&q.session_id).unwrap_or_default());
     // 工作目录落库，`SessionLive` 是进程内状态 —— 刷新页面后补取预览时，
     // 内存里可能还没有值（进程重启过），先跟库对齐一次。
-    if let Ok(sid) = uuid::Uuid::parse_str(&q.session_id) {
-        live.ensure_workspace_root(&state.sea_db, sid).await;
-    }
-    let ctx = tools::ToolContext::new(
-        q.session_id.clone(),
-        q.tool_use_id.clone(),
-        &live,
-        state.staging.clone(),
-        // 这里只算预览，不执行元工具 —— 不需要真工具表和授权表。
-        Default::default(),
-        Default::default(),
-    );
+    let Ok(sid) = uuid::Uuid::parse_str(&q.session_id) else {
+        return Ok(none);
+    };
+    state
+        .runs
+        .live(&sid)
+        .ensure_workspace_root(&state.sea_db, sid)
+        .await;
+    // 只算预览，不执行元工具 —— 不需要真工具表和授权表。
+    let ctx = state.tool_context(sid, &q.tool_use_id);
     let Some(outcome) = tool.preview(input, &ctx).await else {
         return Ok(none);
     };
