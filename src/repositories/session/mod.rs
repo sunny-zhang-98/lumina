@@ -236,9 +236,11 @@ impl SessionRepository {
             .and_then(|s| s.step_id))
     }
 
-    /// 把会话推进到某个节点。
-    pub async fn set_step(
-        db: &DatabaseConnection,
+    /// 把会话推进到某个节点 —— 流程当前位置的唯一真相。
+    ///
+    /// 泛型是为了能传事务句柄：推进要和「写轨迹」同一个事务。
+    pub async fn set_step<C: ConnectionTrait>(
+        db: &C,
         id: Uuid,
         step_id: Option<Uuid>,
     ) -> Result<(), sea_orm::DbErr> {

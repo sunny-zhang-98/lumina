@@ -274,6 +274,10 @@ pub struct SessionHolder {
     pub live: Arc<SessionLive>,
     /// 进行中的对话，同会话最多一个。
     pub run: Mutex<Option<Arc<Run>>>,
+    /// 流程推进锁：`next` / `start_flow` 的「读位置 → 校验 → 写位置」必须串行。
+    ///
+    /// 用 `tokio::sync::Mutex`：持锁期间要跨 await（推一步可能跑一整轮 LLM）。
+    pub flow_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SessionHolder {
@@ -282,6 +286,7 @@ impl SessionHolder {
             session_id,
             live: Arc::new(SessionLive::default()),
             run: Mutex::new(None),
+            flow_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 

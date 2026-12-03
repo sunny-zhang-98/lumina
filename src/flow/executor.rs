@@ -89,6 +89,8 @@ pub struct FlowCtx {
     pub sops: Arc<crate::sop::SopRegistry>,
     /// 流程状态广播：节点切换/结束时推整份状态给前端。
     pub flow_state_tx: tokio::sync::broadcast::Sender<(Uuid, serde_json::Value)>,
+    /// 会话运行时表。流程推进要按会话加锁（`SessionHolder::flow_lock`）。
+    pub runs: crate::agent::hub::RunManager,
 }
 
 impl FlowCtx {
@@ -98,12 +100,7 @@ impl FlowCtx {
     /// `jump_to` 是节点配置里的直达出口，一并算作下游去重。
     fn downstream(&self, node: &crate::sop::StepNode) -> Vec<Uuid> {
         let mut out: Vec<Uuid> = node.next.clone();
-        if let Some(j) = node
-            .config
-            .get("jump_to")
-            .and_then(|v| v.as_str())
-            .and_then(|s| Uuid::parse_str(s).ok())
-        {
+        if let Some(j) = node.jump_to() {
             if !out.contains(&j) {
                 out.push(j);
             }

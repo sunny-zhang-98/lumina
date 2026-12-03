@@ -88,9 +88,8 @@ pub async fn flow_state(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let session_id = Uuid::parse_str(&session_id).map_err(|_| bad("invalid session_id"))?;
 
-    // 进度只看 DB：`flow_frames` 最后一条就是当前位置；没记录就是角色的
-    // start 节点。这套判断全在 `current_step` 里，这里不再各补一遍。
-    // 没有内存态要读，所以服务重启后这里照样是对的。
+    // 进度只看 DB：当前位置在 `sessions.step_id`，没记录就是 SOP 的 entry。
+    // 这套判断全在 `current_step` 里，这里不再各补一遍。
     let ctx = state.flow_ctx();
     let Some(step) = state
         .flow_engine
@@ -146,11 +145,7 @@ pub async fn flow_state(
 
         // 「直达」也是出口：user_talk 节点可以额外指定一个别的 user_talk 节点，
         // 不画连线就能跳过去。它和连线出口并列，用户看到的是同一排卡片。
-        let jump = cur
-            .config
-            .get("jump_to")
-            .and_then(|v| v.as_str())
-            .and_then(|s| Uuid::parse_str(s).ok());
+        let jump = cur.jump_to();
         if let Some(target_id) = jump {
             if !seen.contains(&target_id) {
                 if let Some(t) = ctx.sops.node(target_id) {
@@ -193,7 +188,7 @@ pub async fn flow_state(
     // - `at` 是 user_talk 但 `outgoing` 为空 → 这个节点压根没配 `next`，流程到这就完了
     let outgoing = step
         .as_ref()
-        .map(|s| s.next.len() + usize::from(s.config.get("jump_to").is_some()))
+        .map(|s| s.next.len() + usize::from(s.jump_to().is_some()))
         .unwrap_or(0);
 
     Ok(Json(serde_json::json!({

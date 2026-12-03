@@ -85,11 +85,10 @@ impl RunRunner for AppRunRunner {
 
     /// 直接跑一个工具并落消息。**不过策略、不问审批**。
     ///
-    /// 为什么可以绕过审批：`tool_call` 节点的参数是**流程作者写死在 sop.yaml 里**的，
-    /// 不是模型临时生成的。审批存在的意义是「拦住模型乱来的那一下」，而这里根本没有
-    /// 走 execute_with 而不是 execute_rich：后者的默认实现会退回不带上下文的
-    /// execute，而本机工具（fs.*）的工作目录只从 ToolContext 里来，
-    /// 那样节点一跑就报「需要会话上下文」。
+    /// 参数是流程作者写死的，没有模型参与，所以不需要审批。
+    ///
+    /// 用 `execute_with`：`execute_rich` 会退回不带上下文的 `execute`，
+    /// 而 fs.* 的工作目录只从 `ToolContext` 来。
     async fn call_tool(
         &self,
         session_id: Uuid,

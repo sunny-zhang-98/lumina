@@ -217,6 +217,7 @@ impl AppState {
             runner: Arc::new(flow::runner::AppRunRunner { state: Arc::clone(self) }),
             sops: Arc::clone(&self.sops),
             flow_state_tx: self.flow_state_tx.clone(),
+            runs: self.runs.clone(),
         }
     }
 
