@@ -74,6 +74,7 @@ pub async fn collect_stream(
                             id: content_block.id.clone(),
                             name: content_block.name.clone(),
                             input: content_block.input.clone(),
+                            via_invoke: false,
                         });
                     }
                     _ => {}

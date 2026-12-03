@@ -12,27 +12,6 @@ use crate::flow::executor::{RunRunner, SendCommandConfig};
 use crate::AppState;
 use std::sync::Arc;
 use uuid::Uuid;
-struct NoRunner;
-
-#[async_trait::async_trait]
-impl crate::tools::ToolRunner for NoRunner {
-    async fn list(&self) -> Vec<(String, String, String)> {
-        Vec::new()
-    }
-
-    async fn detail(&self, _name: &str) -> Option<serde_json::Value> {
-        None
-    }
-
-    async fn invoke(
-        &self,
-        name: &str,
-        _params: serde_json::Value,
-    ) -> Result<crate::tools::ToolOutcome, String> {
-        Err(format!("tool_call 节点不能通过元工具调用 {name}"))
-    }
-}
-
 pub struct AppRunRunner {
     pub state: Arc<AppState>,
 }
@@ -130,6 +109,9 @@ impl RunRunner for AppRunRunner {
             Uuid::new_v4().to_string(),
             &live,
             self.state.staging.clone(),
+            self.state.registry.clone(),
+            // 节点直调工具，不经元工具；给空表即可（`tool.list` 在节点里也调不到）。
+            Default::default(),
         );
 
         // 失败也落消息：这条记录是用户唯一能看见「节点到底跑出了什么」的地方，
@@ -138,7 +120,7 @@ impl RunRunner for AppRunRunner {
         // `params` 既是被执行的那份，也是 `tool_use` 里要记的那份 —— 模型看到的
         // 调用与实际执行的必须完全一致，所以先克隆一份，别让 execute 拿走它。
         let params_for_use = params.clone();
-        let (outcome, is_error) = match t.execute_with(params, &tctx, &NoRunner).await {
+        let (outcome, is_error) = match t.execute_with(params, &tctx).await {
             Ok(o) => (o, false),
             Err(e) => (
                 crate::tools::ToolOutcome::text(format!("工具执行错误: {e}")),

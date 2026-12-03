@@ -15,22 +15,35 @@ pub mod invoke;
 pub mod list;
 pub mod request;
 
+use crate::models::agent_types::SopConfig;
 use crate::tools::ToolRegistry;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// 角色开启「元工具」时一律下发的工具，**不受角色白名单影响**。
+/// 按 SOP 的开关下发元工具，**不受角色白名单影响**。
 ///
 /// 返回 `HashMap` 而不是 `Vec`：`to_anthropic_tools_filtered` 收的是白名单形状的
 /// 表（名字 → 是否自动放行），值在这里没有意义，只是借用同一个过滤入口。
 ///
-/// **`tool.invoke` 暂时不下发**（临时试验）：想验证「模型只用直接调用能不能干活」。
-/// 注册表里的实现还在，要恢复元工具模式，把 `"tool.invoke"` 加回下面的数组即可。
-pub fn api_names() -> HashMap<String, bool> {
-    ["tool.list", "tool.detail"]
-        .iter()
-        .map(|n| (n.to_string(), false))
-        .collect()
+/// 层级：`meta_tools` 关 = 全部不下发；开 = `tool.list` / `tool.detail` 必发，
+/// 再按 `enable_invoke` / `enable_request` 各自叠加。
+pub fn api_names(config: Option<&SopConfig>) -> HashMap<String, bool> {
+    let mut out = HashMap::new();
+    let Some(config) = config else { return out };
+    if !config.meta_tools {
+        return out;
+    }
+
+    for n in ["tool.list", "tool.detail"] {
+        out.insert(n.to_string(), false);
+    }
+    if config.enable_invoke {
+        out.insert("tool.invoke".to_string(), false);
+    }
+    if config.enable_request {
+        out.insert("tool.request".to_string(), false);
+    }
+    out
 }
 
 /// 注册本模块的全部工具。由 `tools::create_registry` 调用。

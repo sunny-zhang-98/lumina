@@ -231,28 +231,10 @@ mod tests {
                 tool_use_id: "t1".into(),
                 workspace_root: Some(d.to_string_lossy().into_owned()),
                 staging: Default::default(),
+                ..Default::default()
             },
             d,
         )
-    }
-
-    struct NoRunner;
-
-    #[async_trait::async_trait]
-    impl crate::tools::ToolRunner for NoRunner {
-        async fn list(&self) -> Vec<(String, String, String)> {
-            Vec::new()
-        }
-        async fn detail(&self, _name: &str) -> Option<Value> {
-            None
-        }
-        async fn invoke(
-            &self,
-            _name: &str,
-            _params: Value,
-        ) -> Result<crate::tools::ToolOutcome, String> {
-            Err("不该被调用".into())
-        }
     }
 
     /// 每条注册的名字都要合法 —— 注册表会逐条校验，非法条目会被整条拒掉。
@@ -404,10 +386,11 @@ mod tests {
             tool_use_id: "t1".into(),
             workspace_root: None,
             staging: Default::default(),
+            ..Default::default()
         };
         for t in all() {
             let err = t
-                .execute_with(serde_json::json!({}), &c, &NoRunner)
+                .execute_with(serde_json::json!({}), &c)
                 .await
                 .unwrap_err();
             assert!(

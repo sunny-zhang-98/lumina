@@ -4,7 +4,7 @@
 //! 分开是为了省上下文：几十个工具的 schema 全铺开，比把工具直接塞进 tools 数组
 //! 还费 token，那就白折腾了。
 
-use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolRunner};
+use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -50,8 +50,7 @@ impl Tool for ToolList {
     async fn execute_with(
         &self,
         input: Value,
-        _ctx: &ToolContext,
-        runner: &dyn ToolRunner,
+        ctx: &ToolContext,
     ) -> Result<ToolOutcome, String> {
         let kw = input
             .get("keyword")
@@ -60,7 +59,21 @@ impl Tool for ToolList {
             .trim()
             .to_lowercase();
 
-        let mut rows = runner.list().await;
+        // 清单来自注册表，全量列出；下面再按白名单筛。
+        let mut rows: Vec<(String, String, String)> = ctx
+            .registry
+            .all_names()
+            .into_iter()
+            .filter_map(|n| ctx.registry.get(&n))
+            .map(|t| {
+                let d = t.def();
+                (
+                    crate::tools::to_api_name(&d.name),
+                    d.chinese_name.clone(),
+                    d.description.clone(),
+                )
+            })
+            .collect();
         // 元工具本身不进清单：模型正在用它们，列出来没法让它「发现」什么新东西，
         // 反而诱导它去 `tool_invoke(name="tool_list")` 这种套娃调用。
         //
@@ -74,10 +87,10 @@ impl Tool for ToolList {
         // 白名单过滤：只列当前授权表里的工具（角色 + 模式合并后的 effective）。
         // 授权表的 key 是**内部名**（带点），而 `rows` 已是 API 名 —— 把表转过来
         // 再比，别在这里反推字符串（`_` 换回 `.` 会拼错命名空间）。
-        let wl: std::collections::HashMap<String, bool> = runner
-            .whitelist()
-            .into_iter()
-            .map(|(k, v)| (crate::tools::to_api_name(&k), v))
+        let wl: std::collections::HashMap<String, bool> = ctx
+            .whitelist
+            .iter()
+            .map(|(k, v)| (crate::tools::to_api_name(k), *v))
             .collect();
         rows.retain(|(name, _, _)| wl.contains_key(name));
 

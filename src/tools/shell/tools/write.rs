@@ -125,7 +125,6 @@ impl Tool for WriteFile {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_write_file).await?;
@@ -234,7 +233,6 @@ impl Tool for EditFile {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_edit_file).await?;
@@ -306,7 +304,6 @@ impl Tool for CreateFile {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_create_file).await?;
@@ -374,7 +371,6 @@ impl Tool for DeleteFile {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_delete_file).await?;
@@ -429,6 +425,7 @@ mod tests {
                 tool_use_id: tool_use_id.into(),
                 workspace_root: Some(d.to_string_lossy().into_owned()),
                 staging: Default::default(),
+                ..Default::default()
             },
             d,
         )
@@ -443,25 +440,10 @@ mod tests {
         ctx: &ToolContext,
         input: Value,
     ) -> Result<ToolOutcome, String> {
-        tool.execute_with(input, ctx, &NoRunner).await
+        tool.execute_with(input, ctx).await
     }
 
     /// 这些工具都不会用 runner（它们不调别的工具）。
-    struct NoRunner;
-
-    #[async_trait]
-    impl crate::tools::ToolRunner for NoRunner {
-        async fn list(&self) -> Vec<(String, String, String)> {
-            Vec::new()
-        }
-        async fn detail(&self, _name: &str) -> Option<Value> {
-            None
-        }
-        async fn invoke(&self, _name: &str, _params: Value) -> Result<ToolOutcome, String> {
-            Err("不该被调用".into())
-        }
-    }
-
     // ── 两阶段的核心 ──────────────────────────────────────────────────────
 
     /// **预览不许写盘，执行必须写盘。** 这是整个审批机制的地基：

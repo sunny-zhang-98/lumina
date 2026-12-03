@@ -44,13 +44,27 @@ pub struct SopSpec {
     #[serde(default)]
     pub default_model: Option<String>,
 
-    /// 是否下发四个元工具（查列表 / 查参数 / 执行 / 申请加工具）。
+    /// 是否下发元工具的基础对（`tool.list` / `tool.detail`）。
     ///
-    /// 开了之后，模型可以经 `tool.invoke` 间接执行业务工具 ——
-    /// 那一步受工作模式（`modes.*.auto_run` / `policies`）约束。
-    /// 不开就只有 `tools` 里明列的工具可用。
+    /// 开了之后模型才看得见工具清单和参数 schema；`tool.invoke` /
+    /// `tool.request` 是否附带，由下面两个独立开关决定。不开就只有 `tools`
+    /// 里明列的工具可用。
     #[serde(default)]
     pub meta_tools: bool,
+
+    /// 是否额外下发 `tool.invoke`（间接执行业务工具）。
+    ///
+    /// 依赖 `meta_tools: true` —— 没有 `list` / `detail`，模型不知道有哪些
+    /// 工具、参数怎么写，`invoke` 等于空转。校验期会拦下来。
+    /// 放行仍受工作模式（`modes.*.auto_run` / `policies`）约束。
+    #[serde(default)]
+    pub enable_invoke: bool,
+
+    /// 是否额外下发 `tool.request`（申请把工具加进本角色，永久）。
+    ///
+    /// 同样依赖 `meta_tools: true`。它会改角色数据，调用固定走审批。
+    #[serde(default)]
+    pub enable_request: bool,
 
     /// 模式 id → 模式定义。key 是 UUID。保序，写回时按声明顺序。
     #[serde(default)]

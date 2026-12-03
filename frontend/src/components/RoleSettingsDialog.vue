@@ -68,6 +68,8 @@ watch(
       modelId.value = null
       modeId.value = null
       metaTools.value = false
+      enableInvoke.value = false
+      enableRequest.value = false
       modes.value = []
       baseSpec.value = null
       baseHash.value = null
@@ -96,6 +98,8 @@ watch(
       modelId.value = spec.default_model ?? null
       modeId.value = spec.default_mode ?? null
       metaTools.value = spec.meta_tools ?? false
+      enableInvoke.value = spec.enable_invoke ?? false
+      enableRequest.value = spec.enable_request ?? false
       modes.value = Object.entries(spec.modes ?? {}).map(([id, m]) => ({ id, name: m.name }))
     } catch (e) {
       ElMessage.error(`加载失败：${e instanceof Error ? e.message : String(e)}`)
@@ -110,10 +114,26 @@ watch(
 const showToolPicker = ref(false)
 
 /**
- * 元工具开关。开了之后模型额外拿到四个元工具（查列表 / 查参数 / 执行 / 申请加工具），
- * 业务工具可以经 `tool.invoke` 间接执行 —— 那一步受工作模式放行策略约束。
+ * 元工具开关，三个层级：
+ * - `metaTools`：基础对 `tool.list` / `tool.detail`，让模型看得见工具清单和参数。
+ * - `enableInvoke`：额外给 `tool.invoke`，模型才能间接触达业务工具 ——
+ *   那一步受工作模式放行策略约束。
+ * - `enableRequest`：额外给 `tool.request`，模型能申请把工具永久加进本角色。
+ *
+ * 后两个依赖第一个，后端校验会拦；这里也把复选框禁用掉，别让用户白点。
  */
 const metaTools = ref(false)
+const enableInvoke = ref(false)
+const enableRequest = ref(false)
+
+// 关掉基础开关时，把两个依赖项一并清掉。不依赖后端的校验报错 ——
+// 校验会给出一句错误，但用户得自己回头找是哪个框的问题，体验差。
+watch(metaTools, on => {
+  if (!on) {
+    enableInvoke.value = false
+    enableRequest.value = false
+  }
+})
 
 /** 打开工具选择时重取一次工具表：插件是页面加载之后才注册进来的。 */
 function openToolPicker(): void {
@@ -163,6 +183,8 @@ async function save(): Promise<void> {
           default_model: modelId.value || null,
           default_mode: modeId.value || null,
           meta_tools: metaTools.value,
+          enable_invoke: enableInvoke.value,
+          enable_request: enableRequest.value,
           modes: {},
           policies: {},
           scripts: {},
@@ -183,6 +205,8 @@ async function save(): Promise<void> {
           prompt: prompt.value,
           tools: toolsMap,
           meta_tools: metaTools.value,
+          enable_invoke: enableInvoke.value,
+          enable_request: enableRequest.value,
           default_model: modelId.value ?? '',
           default_mode: modeId.value ?? '',
         },
@@ -230,13 +254,31 @@ async function save(): Promise<void> {
             <div class="rs-col">
               <div class="rs-col-head">
                 <label class="rs-label">可用工具</label>
-                <label
-                  class="rs-meta-toggle"
-                  title="开启后额外下发四个元工具（查列表 / 查参数 / 执行 / 申请加工具）。业务工具可以经元工具间接触达，这条路受工作模式放行策略约束。"
-                >
-                  <input type="checkbox" v-model="metaTools" />
-                  <span>元工具</span>
-                </label>
+                <div class="rs-meta-group">
+                  <label
+                    class="rs-meta-toggle"
+                    title="下发 tool.list / tool.detail —— 模型能查工具清单和参数。关掉则下面两项也无从生效。"
+                  >
+                    <input type="checkbox" v-model="metaTools" />
+                    <span>工具清单</span>
+                  </label>
+                  <label
+                    class="rs-meta-toggle"
+                    :class="{ 'is-off': !metaTools }"
+                    title="额外下发 tool.invoke —— 模型可以间接执行业务工具。是否放行由工作模式策略决定。需先开启工具清单。"
+                  >
+                    <input type="checkbox" v-model="enableInvoke" :disabled="!metaTools" />
+                    <span>执行工具</span>
+                  </label>
+                  <label
+                    class="rs-meta-toggle"
+                    :class="{ 'is-off': !metaTools }"
+                    title="额外下发 tool.request —— 模型可以申请把某个工具永久加进本角色。会改角色数据，调用固定走审批。需先开启工具清单。"
+                  >
+                    <input type="checkbox" v-model="enableRequest" :disabled="!metaTools" />
+                    <span>申请加工具</span>
+                  </label>
+                </div>
               </div>
               <div class="rs-tools">
                 <div v-for="t in tools" :key="t.name" class="rs-tool">
@@ -377,6 +419,20 @@ async function save(): Promise<void> {
 }
 
 .rs-meta-toggle input { cursor: pointer; }
+
+/* 三个元工具开关横排。列头空间有限，用紧凑横排而不是竖着堆三行。 */
+.rs-meta-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 依赖项未满足（基础开关没开）时置灰。仍可见，用户才知道有这么个能力。 */
+.rs-meta-toggle.is-off {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.rs-meta-toggle.is-off input { cursor: not-allowed; }
 
 /* 左右分栏：提示词在左（宽），工具在右（窄，可滚动） */
 .rs-cols {

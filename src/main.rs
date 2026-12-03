@@ -255,6 +255,8 @@ pub(crate) fn sop_config(state: &AppState, name: &str) -> Option<SopConfig> {
         // SOP 没有这两项，给「什么都没勾」的默认值。
         state_selection: Vec::new(),
         meta_tools: sop.spec.meta_tools,
+        enable_invoke: sop.spec.enable_invoke,
+        enable_request: sop.spec.enable_request,
     })
 }
 

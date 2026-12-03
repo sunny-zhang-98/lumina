@@ -208,6 +208,8 @@ end"#;
             mode_id: None,
             state_selection: Vec::new(),
             meta_tools: false,
+            enable_invoke: false,
+            enable_request: false,
         };
         rc.merge_mode(&mode);
         assert_eq!(rc.global_danger.len(), 1, "merge_mode 必须把 global_danger 带过来");

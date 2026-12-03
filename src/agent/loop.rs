@@ -71,14 +71,14 @@ pub async fn run_agent_loop(
             last.content
                 .iter()
                 .filter_map(|b| {
-                    if let ContentBlock::ToolUse { id, name, input } = b {
+                    if let ContentBlock::ToolUse { id, name, input, via_invoke } = b {
                         let resolved = messages.iter().any(|m| {
                             m.role == "user"
                                 && m.content.iter().any(|cb| matches!(cb,
                                     ContentBlock::ToolResult { tool_use_id, .. } if tool_use_id == id
                                 ))
                         });
-                        if resolved { None } else { Some((id.clone(), name.clone(), input.clone())) }
+                        if resolved { None } else { Some((id.clone(), name.clone(), input.clone(), *via_invoke)) }
                     } else { None }
                 })
                 .collect::<Vec<_>>()
@@ -275,6 +275,37 @@ pub async fn run_agent_loop(
             all_content.retain(|b| !matches!(b, ContentBlock::ToolUse { .. }));
         }
 
+        // ── 展开 `tool.invoke`：把它改写成它要执行的那个工具 ──
+        //
+        // 元工具不是"一个工具"，是**一次路由**。留到最后再处理，就得让执行
+        // 层模拟一遍"执行另一个工具" —— 于是有了 runner 注入、再造一份上下文，
+        // 而那份上下文没有工作目录，本机工具一律报错。
+        //
+        // 在**落库之前**展开就没这些事：后面全是普通工具调用，一套逻辑走到底。
+        // `id` 沿用外层的（模型眼里这就是同一次调用），只有 `name` / `input`
+        // 换成内层的，并打上 `via_invoke` 标记供前端画「↳」。
+        //
+        // 展开失败（没给名字 / 名字查不到）**不在这里拦**：保持原样交给
+        // `decide`，它会给出具体原因（参数校验不通过 / 未授权），
+        // 比这里静默吞掉好。
+        for block in all_content.iter_mut() {
+            let ContentBlock::ToolUse { name, input, via_invoke, .. } = block else {
+                continue;
+            };
+            if name != "tool_invoke" {
+                continue;
+            }
+            let inner = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if inner.is_empty() || registry.lookup_by_api_name(&inner).is_none() {
+                continue;
+            }
+            // `params` 缺省时给空对象：无参工具的 `params` 就是 `{}`，
+            // 不是「没传」—— 后者会让 `execute_with` 里的取值全部落空。
+            *input = input.get("params").cloned().unwrap_or_else(|| serde_json::json!({}));
+            *name = inner;
+            *via_invoke = true;
+        }
+
         // ── 第四步：将流式收集的完整 assistant 消息持久化到数据库 ──
         // 「空内容且没有截断标记」才是真的什么都没返回；只有截断标记时同样要落库,
         // 那正是要告诉用户的信息。
@@ -294,8 +325,16 @@ pub async fn run_agent_loop(
                         "signature": signature,
                     })
                 }
-                ContentBlock::ToolUse { id, name, input } => {
-                    serde_json::json!({"type": "tool_use", "id": id, "name": name, "input": input})
+                ContentBlock::ToolUse { id, name, input, via_invoke } => {
+                    let mut v = serde_json::json!({
+                        "type": "tool_use", "id": id, "name": name, "input": input
+                    });
+                    // 只落库、不发模型：DB 里留一份标记，前端历史据此画「↳」。
+                    // `via_invoke` 为 false 时不写这个键，历史数据保持原样。
+                    if *via_invoke {
+                        v["via_invoke"] = serde_json::Value::Bool(true);
+                    }
+                    v
                 }
                 _ => serde_json::json!({}),
             })
@@ -375,8 +414,8 @@ pub async fn run_agent_loop(
         let tool_uses: Vec<_> = all_content
             .iter()
             .filter_map(|b| {
-                if let ContentBlock::ToolUse { id, name, input } = b {
-                    Some((id.clone(), name.clone(), input.clone()))
+                if let ContentBlock::ToolUse { id, name, input, via_invoke } = b {
+                    Some((id.clone(), name.clone(), input.clone(), *via_invoke))
                 } else {
                     None
                 }
@@ -480,14 +519,16 @@ fn role_states(sop_config: &Option<SopConfig>) -> Vec<String> {
 
 /// 模型能看见哪些工具，只在这里决定。
 ///
-/// 白名单照旧；角色开了元工具，再把四个元工具**追加**上去（不看白名单）。
+/// 白名单照旧；角色开了元工具，再把对应的元工具**追加**上去（不看白名单）。
+/// 具体发哪几个由 `meta::api_names` 按三个开关决定。
 fn tool_list(registry: &ToolRegistry, sop_config: &Option<SopConfig>) -> Vec<Value> {
     let mut out = match sop_config {
         Some(config) => registry.to_anthropic_tools_filtered(&config.tool_auto_run),
         None => registry.to_anthropic_tools(),
     };
-    if sop_config.as_ref().map(|c| c.meta_tools).unwrap_or(false) {
-        out.extend(registry.to_anthropic_tools_filtered(&crate::tools::meta::api_names()));
+    let meta = crate::tools::meta::api_names(sop_config.as_ref());
+    if !meta.is_empty() {
+        out.extend(registry.to_anthropic_tools_filtered(&meta));
     }
     out
 }

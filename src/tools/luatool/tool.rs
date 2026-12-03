@@ -128,7 +128,6 @@ impl Tool for LuaTool {
         &self,
         input: Value,
         ctx: &crate::tools::ToolContext,
-        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<crate::tools::ToolOutcome, String> {
         self.run(input, Some(ctx))
             .await
@@ -217,25 +216,6 @@ fn lua_to_json(v: &mlua::Value) -> Result<Value, String> {
     })
 }
 
-struct NoRunner;
-
-#[async_trait]
-impl crate::tools::ToolRunner for NoRunner {
-    async fn list(&self) -> Vec<(String, String, String)> {
-        Vec::new()
-    }
-    async fn detail(&self, _name: &str) -> Option<Value> {
-        None
-    }
-    async fn invoke(
-        &self,
-        name: &str,
-        _params: Value,
-    ) -> Result<crate::tools::ToolOutcome, String> {
-        Err(format!("Lua 脚本里不能通过元工具调用 `{name}`，请直接调用它"))
-    }
-}
-
 /// 新建 Lua 实例、注入 `tool()`、跑 `run(input)`、返回字符串。
 async fn run_script(
     script: &str,
@@ -263,7 +243,7 @@ async fn run_script(
                     // 让纯计算型工具和不需要上下文的场景照常能用。
                     match ctx {
                         Some(ref c) => tool
-                            .execute_with(input, c, &NoRunner)
+                            .execute_with(input, c)
                             .await
                             .map(|o| o.content)
                             .map_err(mlua::Error::RuntimeError),
@@ -324,6 +304,7 @@ mod tests {
             tool_use_id: "t1".into(),
             workspace_root: Some(dir.to_string_lossy().into_owned()),
             staging: std::sync::Arc::new(shell::Staging::default()),
+            ..Default::default()
         };
 
         let out = run_script(

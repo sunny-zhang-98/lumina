@@ -151,9 +151,10 @@ function renderNameOf(block: ToolUseBlock): string {
 /**
  * 参数面板 / 插件视图该拿到的**真正参数**。
  *
- * 元工具（`tool.invoke`）落库的 `input` 是 `{ name, params }` 整包，直接塞给按内层
- * 工具渲染的视图 / 模板只会让其查不到字段（拿 `params.path` 的地方读成 `input.path`）。
- * 所以嵌套调用要解包出 `params`，和 `renderNameOf` 一样对齐到内层工具。
+ * 后端已在入口把 `tool.invoke` 展开成内层工具的普通调用，落库的 `input` 就是
+ * 内层参数，不需要再解包。这里保留一个直接返回，是为了让调用点稳定 ——
+ * 老数据里可能还躺着 `{ name, params }` 整包（展开逻辑上线前落的库），
+ * 那种仍然按 `params` 解出来。
  *
  * 判定用 `block.name === 'tool.invoke'` 而非看 `display_name`：审批还没出结果时
  * 没有 `display_name`，但参数面板照样得按内层工具显示。

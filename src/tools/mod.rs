@@ -100,11 +100,11 @@ pub struct ToolOutcome {
 /// 外部插件会把它透传给插件进程。
 /// 构造一个调用的上下文。
 ///
-/// 三个字段里只有 `session_id` 和 `tool_use_id` 是调用方决定的，另外两个
-/// （工作目录、暂存区）都是「现取」：工作目录随用户在界面上改目录而变，
-/// 所以不能在流程入口缓存；暂存区是全进程一份。
+/// 只有 `session_id` 和 `tool_use_id` 是调用方决定的；工作目录、暂存区、
+/// 工具表都是「现取」：工作目录随用户在界面上改目录而变，暂存区是全进程
+/// 一份，工具表来自注册表。
 ///
-/// 收成一个构造函数，是因为**四处调用点必须填得完全一样** —— 少填一处，
+/// 收成一个构造函数，是因为**多个调用点必须填得完全一样** —— 少填一处，
 /// 那个入口的工具就会报「没有设置工作目录」，而错误现场离漏填的地方很远。
 impl ToolContext {
     pub fn new(
@@ -112,12 +112,16 @@ impl ToolContext {
         tool_use_id: impl Into<String>,
         live: &crate::agent::hub::SessionLive,
         staging: std::sync::Arc<crate::tools::shell::Staging>,
+        registry: ToolRegistry,
+        whitelist: std::collections::HashMap<String, bool>,
     ) -> Self {
         Self {
             session_id: session_id.into(),
             tool_use_id: tool_use_id.into(),
             workspace_root: live.workspace_root(),
             staging,
+            registry,
+            whitelist,
         }
     }
 }
@@ -136,6 +140,19 @@ pub struct ToolContext {
     /// 所以是 `Arc` 而不是每个上下文一份 —— 写工具的 `plan` 存进去，
     /// `execute` 得取回同一份。
     pub staging: std::sync::Arc<crate::tools::shell::Staging>,
+    /// 工具注册表。给**元工具**查清单 / 查参数用（`tool.list` / `tool.detail`）。
+    ///
+    /// 业务工具不该碰它：它们只需要自己的工作目录，看得见全表就意味着
+    /// 能绕开白名单去调别的工具。所以它在这里只是「元工具的数据源」，
+    /// 不是「人人都能用的全局服务」。
+    ///
+    /// `Default` 下是空表 —— 测试和不需要元工具的地方不必构造真表。
+    pub registry: ToolRegistry,
+    /// 本次生效的授权表：内部名 → 是否免审。**key 集合即白名单**。
+    ///
+    /// `tool.list` 靠它过滤，让模型只看到本角色真正被授权的工具。
+    /// 与 `registry` 一样只服务元工具；业务工具不读它。
+    pub whitelist: std::collections::HashMap<String, bool>,
 }
 
 impl ToolOutcome {
@@ -143,49 +160,6 @@ impl ToolOutcome {
     pub fn text(content: impl Into<String>) -> Self {
         Self { content: content.into(), render: None, display_name: None }
     }
-}
-
-// ── 元工具的执行者 ────────────────────────────────────────────────────────
-
-/// 「请帮我执行一个工具」的能力，由 agent loop 注入给元工具（`tool.invoke`）。
-///
-/// 为什么必须有这个东西：`Tool::execute(&self, input)` 只拿到模型给的参数，
-/// 拿不到 db、白名单、策略链、审批通道。元工具想调别的工具，如果自己
-/// `registry.get(name).execute(input)`，被调的工具有没有审批、有没有过策略
-/// 就全凭调用方自觉 —— 那等于开了一个绕过审批的后门。
-///
-/// 所以把「执行」反过来注入：实现方就是 `resolve_tool_uses` 本身，元工具只要
-/// 把目标工具和参数交给它，白名单 / 策略 / 审批 / 落库一样不少。
-#[async_trait]
-pub trait ToolRunner: Send + Sync {
-    /// 列出现在可用的工具：内部名 + 中文名 + 一句话说明。
-    ///
-    /// 给 `tool.list` 用。返回 `(API 名, 中文名, 描述)` 三元组，不带参数 schema
-    /// —— schema 走 `detail`，省上下文。
-    ///
-    /// **必须是 API 名（下划线）**：模型看到什么就原样写进 `tool_use.name`，
-    /// 而执行入口 `lookup_by_api_name` 只认这套写法。这里返回内部名（点号）
-    /// 的话，会变成「列得出来、调不动」。
-    async fn list(&self) -> Vec<(String, String, String)>;
-
-    /// 当前授权表：工具名 → 是否免审。**key 集合即白名单**。
-    ///
-    /// key 是**内部名**（带点），与 `tool_auto_run` 配置同源。`tool.list`
-    /// 要拿它过滤时得自己转成 API 名再比。
-    fn whitelist(&self) -> std::collections::HashMap<String, bool> {
-        std::collections::HashMap::new()
-    }
-
-    /// 查一个工具的完整定义（含参数 schema）。`name` 是 **API 名**。
-    /// 不存在返回 `None`。
-    async fn detail(&self, name: &str) -> Option<Value>;
-
-    /// 按 **API 名**执行一个工具，走完整的路径 B（工作模式放行策略）。
-    ///
-    /// 返回**内层工具自己的产物**而不是一段字符串：它可能带着富渲染描述符
-    /// （插件自定义视图 / 结果模板），压成字符串就丢了，前端只剩一坨文字。
-    /// 失败（未授权 / 拒绝 / 执行出错）仍走 `Err`。
-    async fn invoke(&self, name: &str, params: Value) -> Result<ToolOutcome, String>;
 }
 
 #[derive(Debug, Clone)]
@@ -232,18 +206,14 @@ pub trait Tool: Send + Sync {
         self.execute(input).await.map(ToolOutcome::text)
     }
 
-    /// 带执行者的执行。**只有元工具需要覆写**。
+    /// 带会话上下文的执行 —— **agent loop 执行工具的唯一入口**。
     ///
-    /// 默认实现完全不碰 `runner`，直接退回 `execute_rich` —— 于是除了
-    /// `tool.invoke` 之外的所有工具，行为和给 `execute_with` 之前一模一样。
-    ///
-    /// 覆写者不该自己 `registry.get(..).execute(..)`：那样被调的工具有没有
-    /// 过审批、有没有过放行策略，就取决于调用者自觉。请把目标交给 `runner`。
+    /// 默认实现退回 `execute_rich`，于是只关心参数的工具有了工作目录、
+    /// 暂存区，不必各自再写一遍。需要用到这些的工具（文件 / 命令类）覆写它。
     async fn execute_with(
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &dyn ToolRunner,
     ) -> Result<ToolOutcome, String> {
         self.execute_rich(input, ctx).await
     }

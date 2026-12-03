@@ -32,6 +32,10 @@ pub(super) fn convert_messages(msgs: &[Message]) -> Vec<AnthropicMessage> {
                     id: block["id"].as_str().unwrap_or("").to_string(),
                     name: block["name"].as_str().unwrap_or("").to_string(),
                     input: block["input"].clone(),
+                    // 历史里带这个标记 = 那次是经 `tool.invoke` 间接调的。
+                    // 只影响前端怎么画（「↳」前缀），`via_invoke` 本身
+                    // `skip_serializing`，不会被带上请求。
+                    via_invoke: block["via_invoke"].as_bool().unwrap_or(false),
                 },
                 "tool_result" => ContentBlock::ToolResult {
                     tool_use_id: block["tool_use_id"]

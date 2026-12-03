@@ -39,7 +39,6 @@ impl Tool for ReadFile {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let abs = sandbox.resolve(require_str(&input, "path")?)?;
@@ -119,7 +118,6 @@ impl Tool for ReadMany {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
 
@@ -194,7 +192,6 @@ impl Tool for ListDir {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let abs = sandbox.resolve_dir(require_str(&input, "path")?)?;
@@ -229,28 +226,14 @@ mod tests {
                 tool_use_id: "t1".into(),
                 workspace_root: Some(d.to_string_lossy().into_owned()),
                 staging: Default::default(),
+                ..Default::default()
             },
             d,
         )
     }
 
-    struct NoRunner;
-
-    #[async_trait]
-    impl crate::tools::ToolRunner for NoRunner {
-        async fn list(&self) -> Vec<(String, String, String)> {
-            Vec::new()
-        }
-        async fn detail(&self, _name: &str) -> Option<Value> {
-            None
-        }
-        async fn invoke(&self, _name: &str, _params: Value) -> Result<ToolOutcome, String> {
-            Err("不该被调用".into())
-        }
-    }
-
     async fn run<T: Tool>(tool: &T, ctx: &ToolContext, input: Value) -> Result<String, String> {
-        tool.execute_with(input, ctx, &NoRunner).await.map(|o| o.content)
+        tool.execute_with(input, ctx).await.map(|o| o.content)
     }
 
     #[tokio::test]
@@ -329,6 +312,7 @@ mod tests {
             tool_use_id: "t1".into(),
             workspace_root: None,
             staging: Default::default(),
+            ..Default::default()
         };
         let err = run(&ReadFile, &c, json!({"path":"a.txt"})).await.unwrap_err();
         assert!(err.contains("工作目录"), "{err}");

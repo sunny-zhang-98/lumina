@@ -18,6 +18,7 @@ pub fn validate(spec: &SopSpec, dir_name: &str) -> Vec<String> {
 
     check_header(spec, dir_name, &mut errs);
     check_entry(spec, &mut errs);
+    check_meta_tools(spec, &mut errs);
 
     let by_id = check_nodes(spec, &mut errs);
     check_edges(spec, &by_id, &mut errs);
@@ -25,6 +26,23 @@ pub fn validate(spec: &SopSpec, dir_name: &str) -> Vec<String> {
     check_cycle(spec, &by_id, &mut errs);
 
     errs
+}
+
+// ── 元工具开关 ──
+
+/// `enable_invoke` / `enable_request` 依赖 `meta_tools`。
+///
+/// 没有 `tool.list` / `tool.detail` 时，模型既不知道有哪些工具、也不知道
+/// 参数怎么写，单独的 `tool.invoke` 等于空转；`tool.request` 同理 ——
+/// 它得先看见清单才知道该申请哪个。这种情况属于配置错误，直接拦下，
+/// 而不是下发一个用不了的工具让模型瞎试。
+fn check_meta_tools(spec: &SopSpec, errs: &mut Vec<String>) {
+    if spec.enable_invoke && !spec.meta_tools {
+        errs.push("enable_invoke: true 需要同时开启 meta_tools".to_string());
+    }
+    if spec.enable_request && !spec.meta_tools {
+        errs.push("enable_request: true 需要同时开启 meta_tools".to_string());
+    }
 }
 
 // ── 头部与提示词 ──
@@ -409,6 +427,8 @@ mod tests {
             default_mode: None,
             default_model: None,
             meta_tools: false,
+            enable_invoke: false,
+            enable_request: false,
             scripts: Default::default(),
             entry,
             nodes,

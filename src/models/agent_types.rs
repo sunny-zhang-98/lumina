@@ -21,7 +21,18 @@ pub enum ContentBlock {
     #[serde(rename = "redacted_thinking")]
     RedactedThinking { data: String },
     #[serde(rename = "tool_use")]
-    ToolUse { id: String, name: String, input: Value },
+    ToolUse {
+        id: String,
+        name: String,
+        input: Value,
+        /// 经 `tool.invoke` 间接调用时为 `true`。
+        ///
+        /// **不发给 LLM**（`skip`）：模型不需要知道自己上一轮是直接调还是
+        /// 经元工具调的，带上去反而污染上下文。它只落库，给前端历史打
+        /// 「↳ 经元工具」标记；resume 时由 `agent::message` 手工还原。
+        #[serde(default, skip)]
+        via_invoke: bool,
+    },
     #[serde(rename = "tool_result")]
     ToolResult {
         tool_use_id: String,
@@ -226,6 +237,10 @@ pub enum SseEvent {
         id: String,
         name: String,
         input: Value,
+        /// 这次调用是模型经 `tool.invoke` 转出来的（已展开成内层工具）。
+        /// 前端据此在卡片上加「↳」，让用户看得出不是直接调用。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        via_invoke: bool,
     },
     #[serde(rename = "tool_result")]
     ToolResult {
@@ -337,11 +352,15 @@ pub struct SopConfig {
     /// 类型级的，与实例无关（和工具白名单同一套规则）。会话可以在
     /// `sessions.state_selection` 里覆盖它，见 [`crate::agent::state`]。
     pub state_selection: Vec<String>,
-    /// 是否下发四个元工具（`tool.list` / `detail` / `invoke` / `request`）。
+    /// 是否下发元工具的基础对（`tool.list` / `tool.detail`）。
     ///
-    /// `true` 时它们**不受白名单影响**一律下发，且本身固定放行 / 固定审批
+    /// `true` 时它们**不受白名单影响**一律下发，且本身固定放行
     /// （见 `agent::tool_exec`）。业务工具仍要经 `tool.invoke` 走工作模式。
     pub meta_tools: bool,
+    /// 是否额外下发 `tool.invoke`。依赖 `meta_tools`。
+    pub enable_invoke: bool,
+    /// 是否额外下发 `tool.request`。依赖 `meta_tools`。
+    pub enable_request: bool,
 }
 
 /// 工作模式的运行时形态：`tool.invoke` 路径（路径 B）的放行策略。

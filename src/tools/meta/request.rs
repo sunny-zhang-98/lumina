@@ -7,7 +7,7 @@
 //! 落地方式留待下一步（需要角色白名单的读写 + 审批结果回写），当前先在
 //! 这里把工具定义立住，调用时给出明确提示。
 
-use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolRunner};
+use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -24,7 +24,7 @@ fn def() -> ToolDef {
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "工具内部名，带点，如 fs.read_file"
+                    "description": "工具名，与 tool.list 列出的写法一致（下划线），如 fs_read_file"
                 },
                 "reason": {
                     "type": "string",
@@ -65,14 +65,12 @@ impl Tool for ToolRequest {
         &self,
         input: Value,
         ctx: &ToolContext,
-        runner: &dyn ToolRunner,
     ) -> Result<ToolOutcome, String> {
         // 至少先校验这个工具真的存在 —— 申请一个不存在的东西没有意义
         let name = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
-        if !name.is_empty() && runner.detail(name).await.is_none() {
+        if !name.is_empty() && ctx.registry.lookup_by_api_name(name).is_none() {
             return Ok(ToolOutcome::text(format!("没有名为 `{name}` 的工具，无法申请。")));
         }
-        let _ = ctx;
         self.execute(input).await.map(ToolOutcome::text)
     }
 }

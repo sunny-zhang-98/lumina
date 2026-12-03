@@ -73,18 +73,18 @@ struct InCall<'a> {
     api_name: &'a str,
     /// 原样入参，执行时给工具
     input: &'a Value,
-    /// 外层工具（元工具时是 `tool.invoke` 本身）
+    /// 这次要执行的工具。`tool.invoke` 已在 `loop.rs` 落库前展开，
+    /// 正常情况这里一定拿得到；拿不到就是模型瞎调了一个不存在的名字。
     tool: Option<Arc<dyn Tool>>,
     /// 内部名，带点
     internal_name: String,
-    /// 这次是不是 `tool.invoke`
-    is_invoke: bool,
-    /// 被裁决的名字：普通工具 = 自己；元工具 = 它想调的内层工具。**只在这一轮借**
+    /// 这次调用是模型经 `tool.invoke` 转出来的（`loop` 入口已展开成内层工具）。
+    /// 只影响显示：卡片上标「↳」，让用户看得出不是直接调用。
+    via_invoke: bool,
+    /// 被裁决的名字。展开之后就是工具自己，不再有「外层 / 内层」之分。
     judged_name: String,
     /// 被裁决的参数，同上
     judged_input: Value,
-    /// 真正干活的工具：审批权、预览、执行都看它
-    inner_tool: Option<Arc<dyn Tool>>,
     /// 本次生效的白名单表（工具名 → 是否免审）。`tool.list` 靠它打标。
     whitelist: HashMap<String, bool>,
 }
@@ -96,6 +96,7 @@ impl<'a> InCall<'a> {
         id: &'a str,
         api_name: &'a str,
         input: &'a Value,
+        via_invoke: bool,
         sop_config: &Option<SopConfig>,
     ) -> Self {
         let tool = ctx.registry.lookup_by_api_name(api_name);
@@ -103,32 +104,18 @@ impl<'a> InCall<'a> {
             .as_ref()
             .map(|t| t.def().name.clone())
             .unwrap_or_else(|| api_name.to_string());
-        let is_invoke = internal_name == "tool.invoke";
-        let judged_name = if is_invoke {
-            input.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string()
-        } else {
-            internal_name.clone()
-        };
-        let judged_input: Value = if is_invoke {
-            input.get("params").cloned().unwrap_or_default()
-        } else {
-            input.clone()
-        };
-        // 元工具真正要操作的是内层工具 —— 外层 `tool` 是 `tool.invoke` 本身，
-        // 它的 `approval_mode`、`preview` 和这次要干的事毫无关系。
-        let inner_tool = if is_invoke {
-            ctx.registry.get(&judged_name)
-        } else {
-            tool.clone()
-        };
-        // 白名单给 `tool.list` 打标用。数据源是合并后的 `effective`
-        // （调用方传入的 `sop_config`），角色工具 + 模式工具都在里面。
-        // 不分 is_invoke：任何工具执行时都能列全量授权表。
+        // 裁决用名字 / 入参就是工具自己的 —— 到这里的 `tool.invoke` 只可能是
+        // **没展开成功**的（loop.rs 已在落库前把能展开的都展开了），让它照常
+        // 走校验，缺 `name` 之类的错误由 `validate` 报出来。
+        let judged_name = internal_name.clone();
+        let judged_input: Value = input.clone();
+        // 这条调用所属的授权表。执行时随 `ToolContext` 交给元工具（`tool.list`
+        // 靠它过滤）；裁决则直接用 `sop_config` 现查，不依赖这里。
         let whitelist = sop_config
             .as_ref()
             .map(|c| c.tool_auto_run.clone())
             .unwrap_or_default();
-        Self { ctx, id, api_name, input, tool, internal_name, is_invoke, judged_name, judged_input, inner_tool, whitelist }
+        Self { ctx, id, api_name, input, tool, internal_name, via_invoke, judged_name, judged_input, whitelist }
     }
 
     /// 段二：定结论。
@@ -143,10 +130,17 @@ impl<'a> InCall<'a> {
         }
 
         // 捷径一：list / detail 只读，固定放行
+        //
+        // `tool.invoke` 也固定放行 —— 它只是**路由容器**，本身不碰任何数据。
+        // 真正干活的工具已在 `loop` 入口被展开成一次普通调用，那一层会照常
+        // 走白名单 + 策略链；在这里拦等于拦了个空壳，还会把内层工具一并拦死。
+        // 走到这一步的 `tool.invoke` 只可能是**展开失败**的那些（没给 name /
+        // 名字查不到），后面 `execute_with` 会给出明确错误。
+        //
         // 捷径二：request 会改角色数据，固定审批。理由由这里给 —— 它的 whitelist
         //         本来是空的，交给 evaluate 只会得到一句没有信息量的「需确认」。
         match self.internal_name.as_str() {
-            "tool.list" | "tool.detail" => return Verdict::Allow,
+            "tool.list" | "tool.detail" | "tool.invoke" => return Verdict::Allow,
             "tool.request" => {
                 return Verdict::Ask {
                     reason: Some("模型申请把这个工具加进当前角色".into()),
@@ -159,7 +153,7 @@ impl<'a> InCall<'a> {
         // 正经路径：白名单 + 策略链。
         //
         // 工作模式已由调用方合并进 `sop_config`（传进来的就是 `effective`），
-        // 所以这里**不按 is_invoke 分叉**，两条路径共用同一份数据源。
+        // 角色工具与模式工具共用同一份数据源 —— 不再有「外层 / 内层」两套表。
         let (auto_run, chains, danger) = (
             sop_config.as_ref().and_then(|c| c.auto_run_for(&self.judged_name)),
             sop_config
@@ -211,11 +205,15 @@ impl<'a> InCall<'a> {
             .ensure_workspace_root(self.ctx.db, self.ctx.session_id)
             .await;
 
+        // 元工具（`tool.list` / `tool.detail`）要从这里拿工具表和授权表 ——
+        // 它们不再经 runner 注入，而是和会话上下文一样随 `ToolContext` 走。
         let tctx = ToolContext::new(
             self.ctx.session_id.to_string(),
             self.id.to_string(),
             self.ctx.live,
             self.ctx.staging.clone(),
+            self.ctx.registry.clone(),
+            self.whitelist.clone(),
         );
 
         let (auto_run, ask_reason, ask_danger) = match &verdict {
@@ -229,15 +227,14 @@ impl<'a> InCall<'a> {
 
         // 审批权归插件：不预览、不弹卡片、不等待，直接放行到执行段。
         // 确认发生在插件 invoke 内部；用户拒绝 → invoke 返回 Err(USER_REJECTED)。
-        if !auto_run && matches!(&self.inner_tool, Some(t) if t.approval_mode() == ApprovalMode::Plugin) {
+        if !auto_run && matches!(&self.tool, Some(t) if t.approval_mode() == ApprovalMode::Plugin) {
             approved = true;
         }
 
         if !auto_run && !approved {
-            // 预览要给内层工具的真实入参：元工具时外层 `input` 是 {name, params} 整包，
-            // 拿它去算预览只会算错。`judged_input` 才是被裁决/被执行的那份参数，
-            // 与下面卡片用的 `self.judged_input` 同源。
-            let preview = match &self.inner_tool {
+            // 预览要用**真正执行**的那份入参。展开之后 `input` 就是它，
+            // 但 `judged_input` 与之同源，统一用它免得两处走偏。
+            let preview = match &self.tool {
                 Some(t) => t.preview(self.judged_input.clone(), &tctx).await,
                 None => None,
             };
@@ -295,11 +292,10 @@ impl<'a> InCall<'a> {
         Flow::Next
     }
 
-    /// 执行外层工具并落库。元工具的失败要挂上内层名字，前端才画得对。
+    /// 执行工具并落库。
     async fn run_tool(&self, tctx: &ToolContext, results: &mut Vec<ContentBlock>) {
-        let runner = ModeRunner { registry: self.ctx.registry, whitelist: self.whitelist.clone() };
         let outcome = match &self.tool {
-            Some(t) => t.execute_with(self.input.clone(), tctx, &runner).await,
+            Some(t) => t.execute_with(self.input.clone(), tctx).await,
             None => Err(format!("未知工具: {}", self.api_name)),
         };
         let (outcome, is_error) = match outcome {
@@ -359,25 +355,18 @@ impl<'a> InCall<'a> {
 
     /// 卡片上该显示的名字。间接调用加 `↳ `，否则用户分不清走了哪条路。
     fn inner_display(&self) -> Option<String> {
-        self.is_invoke.then(|| format!("↳ {}", self.judged_name))
+        self.via_invoke.then(|| format!("↳ {}", self.internal_name))
     }
 
     /// 错误文案里的主语：元工具报内层工具名，其余报自己。
+    /// 错误文案 / 卡片里的主语。
     fn short(&self) -> String {
-        if self.is_invoke {
-            format!("`{}`", self.judged_name)
-        } else {
-            format!("`{}`", self.internal_name)
-        }
+        format!("`{}`", self.internal_name)
     }
 
-    /// 参数校验。校的是**真正干活的那个**：元工具校它想调的内层工具。
+    /// 参数校验：按工具自己声明的 schema 校。
     fn validate(&self) -> Result<(), String> {
-        // 元工具缺 name / 目标不存在，交给各自的实现报，这里不抢
-        if self.is_invoke && self.judged_name.is_empty() {
-            return Ok(());
-        }
-        match &self.inner_tool {
+        match &self.tool {
             Some(t) => check_params(t.def(), &self.judged_input),
             None => Ok(()),
         }
@@ -417,19 +406,20 @@ fn check_params(def: &crate::tools::ToolDef, input: &Value) -> Result<(), String
 
 /// 处理一批工具调用。循环体只干三件事：构造、裁决、执行。
 pub(crate) async fn resolve_tool_uses(
-    tool_uses: &[(String, String, Value)],
+    tool_uses: &[(String, String, Value, bool)],
     ctx: &CallCtx<'_>,
     sop_config: &Option<SopConfig>,
 ) -> Result<(Vec<ContentBlock>, bool), String> {
     let mut results = Vec::new();
     let mut flow = Flow::Next;
 
-    for (id, api_name, input) in tool_uses {
-        let call = InCall::new(ctx, id, api_name, input, sop_config);
+    for (id, api_name, input, via_invoke) in tool_uses {
+        let call = InCall::new(ctx, id, api_name, input, *via_invoke, sop_config);
         let _ = ctx.tx.send(SseEvent::ToolCall {
             id: id.clone(),
             name: call.internal_name.clone(),
             input: input.clone(),
+            via_invoke: call.via_invoke,
         }).await;
 
         let verdict = call.decide(sop_config);
@@ -443,7 +433,7 @@ pub(crate) async fn resolve_tool_uses(
     // 否则历史里会留下没有配对的 tool_use。`results.len()` 就是已处理的条数 ——
     // 每条路径都恰好 push 一条。
     if matches!(flow, Flow::Cut) {
-        for (rest_id, rest_api_name, _) in &tool_uses[results.len()..] {
+        for (rest_id, rest_api_name, _, _) in &tool_uses[results.len()..] {
             let msg = format!(
                 "用户拒绝了工具 {rest_api_name} 的执行。不要重试，也不要改用其他工具绕过；\
                 请停下，用一句话说明你原本打算做什么，然后等待用户指示。"
@@ -594,70 +584,3 @@ pub(crate) async fn persist_tool_preview(
     Ok(())
 }
 
-/// 元工具（`tool.invoke`）的执行者：只负责**执行**内层工具。
-///
-/// 裁决（白名单 + 策略 + 审批）已经上提到 `InCall::decide` 统一做，
-/// 内层工具的放行结果通过执行段传进来。这里不再判 —— 判了就是两套规则管
-/// 同一件事，出错时分不清是谁拦的。
-pub(crate) struct ModeRunner<'a> {
-    pub registry: &'a ToolRegistry,
-    /// 当前生效的白名单表，给 `tool.list` 打标用。
-    pub whitelist: HashMap<String, bool>,
-}
-
-#[async_trait::async_trait]
-impl crate::tools::ToolRunner for ModeRunner<'_> {
-    /// 返回 **API 名**（下划线）。模型会把这里看到的字符串原样写进
-    /// `tool_use.name`，而入口 `lookup_by_api_name` 只认这个形式 —— 两边
-    /// 必须是同一套写法，否则「列得出来、调不动」。
-    async fn list(&self) -> Vec<(String, String, String)> {
-        self.registry
-            .all_names()
-            .into_iter()
-            .filter_map(|n| {
-                self.registry.get(&n).map(|t| {
-                    let d = t.def();
-                    (
-                        crate::tools::to_api_name(&d.name),
-                        d.chinese_name.clone(),
-                        d.description.clone(),
-                    )
-                })
-            })
-            .collect()
-    }
-
-    fn whitelist(&self) -> HashMap<String, bool> {
-        self.whitelist.clone()
-    }
-
-    /// `name` 是 **API 名**，与 `list` 的输出、模型的 `tool_use.name` 同一套写法。
-    async fn detail(&self, name: &str) -> Option<Value> {
-        self.registry.lookup_by_api_name(name).map(|t| {
-            let d = t.def();
-            serde_json::json!({
-                "name": crate::tools::to_api_name(&d.name),
-                "chinese_name": d.chinese_name,
-                "description": d.description,
-                "parameters": d.parameters,
-            })
-        })
-    }
-
-    async fn invoke(&self, name: &str, params: Value) -> Result<ToolOutcome, String> {
-        let Some(tool) = self.registry.lookup_by_api_name(name) else {
-            return Err(format!("没有名为 `{name}` 的工具"));
-        };
-        let ctx = ToolContext::default();
-        match tool.execute_rich(params, &ctx).await {
-            // 原样把内层产物交回去：`content` 喂模型，`render` 给前端画卡片。
-            // 加 `↳ ` 前缀：卡片上必须看得出这是**间接**调用，否则它和内层
-            // 工具直接调用长得一模一样，排查问题时分不清走了哪条路。
-            Ok(o) => Ok(ToolOutcome {
-                display_name: Some(format!("↳ {name}")),
-                ..o
-            }),
-            Err(e) => Err(format!("工具执行错误: {e}")),
-        }
-    }
-}

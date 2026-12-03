@@ -123,6 +123,9 @@ pub(crate) async fn tool_preview(
         q.tool_use_id.clone(),
         &live,
         state.staging.clone(),
+        // 这里只算预览，不执行元工具 —— 不需要真工具表和授权表。
+        Default::default(),
+        Default::default(),
     );
     let Some(outcome) = tool.preview(input, &ctx).await else {
         return Ok(none);

@@ -82,8 +82,12 @@ export interface SopSpec {
   version?: string | null
   prompt: PromptSpec
   tools: Record<string, ToolPerm>
-  /** 是否下发四个元工具。开了模型才能经 `tool.invoke` 间接调工具。 */
+  /** 是否下发元工具基础对（`tool.list` / `tool.detail`）。 */
   meta_tools?: boolean
+  /** 是否额外下发 `tool.invoke`。依赖 `meta_tools`。 */
+  enable_invoke?: boolean
+  /** 是否额外下发 `tool.request`。依赖 `meta_tools`。 */
+  enable_request?: boolean
   default_model?: string | null
   /** 模式 id（UUID）→ 模式定义。 */
   modes: Record<string, ModeDef>
@@ -164,6 +168,8 @@ export interface SopMetaPatch {
   /** 工具名 → 放行配置。整表替换。 */
   tools: Record<string, ToolPerm>
   meta_tools: boolean
+  enable_invoke: boolean
+  enable_request: boolean
   /** 默认模型。空字符串 = 用系统默认。 */
   default_model: string
   /** 默认工作模式（UUID 字符串）。空字符串 = 不指定。 */

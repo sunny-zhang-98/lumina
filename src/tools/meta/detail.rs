@@ -1,6 +1,6 @@
 //! `tool.detail`：查一个工具的完整定义（含参数 schema）。
 
-use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolRunner};
+use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -44,17 +44,25 @@ impl Tool for ToolDetail {
     async fn execute_with(
         &self,
         input: Value,
-        _ctx: &ToolContext,
-        runner: &dyn ToolRunner,
+        ctx: &ToolContext,
     ) -> Result<ToolOutcome, String> {
         let name = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
         if name.is_empty() {
             return Err("缺少 name 参数".into());
         }
-        match runner.detail(name).await {
-            Some(v) => Ok(ToolOutcome::text(
-                serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string()),
-            )),
+        match ctx.registry.lookup_by_api_name(name) {
+            Some(t) => {
+                let d = t.def();
+                let v = serde_json::json!({
+                    "name": crate::tools::to_api_name(&d.name),
+                    "chinese_name": d.chinese_name,
+                    "description": d.description,
+                    "parameters": d.parameters,
+                });
+                Ok(ToolOutcome::text(
+                    serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string()),
+                ))
+            }
             None => Ok(ToolOutcome::text(format!(
                 "没有名为 `{name}` 的工具。用 tool.list 看看有哪些。"
             ))),

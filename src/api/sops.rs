@@ -280,6 +280,10 @@ pub(crate) struct MetaPatch {
     /// 顺序就是界面上排的顺序，原样保序写回。
     tools: indexmap::IndexMap<String, sop::ToolPerm>,
     meta_tools: bool,
+    /// 是否下发 `tool.invoke`。依赖 `meta_tools`。
+    enable_invoke: bool,
+    /// 是否下发 `tool.request`。依赖 `meta_tools`。
+    enable_request: bool,
     /// 默认模型。空字符串 = 用系统默认。
     default_model: String,
     /// 默认工作模式。空字符串 = 不指定。
@@ -321,6 +325,8 @@ pub(crate) async fn patch_meta(
         spec.prompt.layout = patch.prompt.clone();
         spec.tools = patch.tools.clone();
         spec.meta_tools = patch.meta_tools;
+        spec.enable_invoke = patch.enable_invoke;
+        spec.enable_request = patch.enable_request;
         spec.default_model = default_model.clone();
         spec.default_mode = default_mode;
 

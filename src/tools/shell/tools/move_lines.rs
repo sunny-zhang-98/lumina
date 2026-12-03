@@ -296,7 +296,6 @@ impl Tool for MoveLines {
         &self,
         input: Value,
         ctx: &ToolContext,
-        _runner: &dyn crate::tools::ToolRunner,
     ) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let plan = build_plan(&sandbox, &input)?;
@@ -348,29 +347,15 @@ mod tests {
                 tool_use_id: "t1".into(),
                 workspace_root: Some(d.to_string_lossy().into_owned()),
                 staging: Default::default(),
+                ..Default::default()
             },
             d,
         )
     }
 
-    struct NoRunner;
-
-    #[async_trait]
-    impl crate::tools::ToolRunner for NoRunner {
-        async fn list(&self) -> Vec<(String, String, String)> {
-            Vec::new()
-        }
-        async fn detail(&self, _name: &str) -> Option<Value> {
-            None
-        }
-        async fn invoke(&self, _name: &str, _params: Value) -> Result<ToolOutcome, String> {
-            Err("不该被调用".into())
-        }
-    }
-
     async fn run(ctx: &ToolContext, input: Value) -> Result<String, String> {
         MoveLines
-            .execute_with(input, ctx, &NoRunner)
+            .execute_with(input, ctx)
             .await
             .map(|o| o.content)
     }
