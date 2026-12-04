@@ -1,4 +1,3 @@
-use super::downstream;
 use crate::flow::StepExecutor;
 use crate::AppState;
 use std::sync::Arc;
@@ -50,6 +49,6 @@ impl StepExecutor for ToolCallExecutor {
         };
 
         crate::flow::executor::call_tool_once(state, session_id, step.id, &tool, params).await?;
-        Ok(downstream(step))
+        Ok(step.next.clone())
     }
 }

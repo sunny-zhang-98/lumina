@@ -1,4 +1,3 @@
-use super::downstream;
 use crate::flow::StepExecutor;
 use crate::AppState;
 use std::sync::Arc;
@@ -38,6 +37,6 @@ impl StepExecutor for SceneExecutor {
             message: serde_json::to_value(&msg).unwrap_or(serde_json::Value::Null),
         });
 
-        Ok(downstream(step))
+        Ok(step.next.clone())
     }
 }

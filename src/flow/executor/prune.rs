@@ -1,4 +1,3 @@
-use super::downstream;
 use crate::flow::StepExecutor;
 use crate::AppState;
 use std::sync::Arc;
@@ -31,6 +30,6 @@ impl StepExecutor for PruneExecutor {
         crate::repositories::message::prune_current_scene(&state.sea_db, session_id)
             .await
             .map_err(|e| format!("prune 失败: {e}"))?;
-        Ok(downstream(step))
+        Ok(step.next.clone())
     }
 }

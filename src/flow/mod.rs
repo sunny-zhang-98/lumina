@@ -204,11 +204,11 @@ impl FlowEngine {
             return Err("当前不在用户对话节点".to_string());
         }
 
-        // 合法出口有两种：①节点自己声明的 next ②jump_to 直达
-        let is_downstream = cur.next.iter().any(|e| *e == target_step_id);
-        let is_jump = cur.jump_to() == Some(target_step_id);
-        if !is_downstream && !is_jump {
-            return Err("不是当前节点的下游".to_string());
+        // 不校验是不是下游：前端给什么就走到哪（走到底时那张「回到起点」的卡片
+        // 本来也不在 `next` 里）。这里只挡一种情况 —— 目标节点不存在，
+        // 否则会把当前位置写成一个查不到的 id，之后页面就整片空了。
+        if state.sops.node(target_step_id).is_none() {
+            return Err("目标节点不存在".to_string());
         }
 
         self.commit_and_drive(state, session_id, target_step_id)

@@ -1,4 +1,4 @@
-use super::{downstream, SendCommandConfig};
+use super::SendCommandConfig;
 use crate::flow::StepExecutor;
 use crate::AppState;
 use std::sync::Arc;
@@ -65,6 +65,6 @@ impl StepExecutor for SendCommandExecutor {
         // 等这一轮跑完 —— 执行器要的是「消息循环跑完 = 节点执行完」。
         handle.wait().await;
 
-        Ok(downstream(step))
+        Ok(step.next.clone())
     }
 }

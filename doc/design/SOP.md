@@ -286,7 +286,6 @@ nodes:
 | `type` ∈ {`send_command`,`switch_mode`,`user_talk`,`prune`,`tool_call`} | 未知节点类型 |
 | `entry` 存在 | 起点不存在 |
 | `next[].target` 存在（下一步指向的节点要真存在） | 连线指向不存在的节点 |
-| `jump_to` 存在且属本 SOP（跳转目标要在本 SOP 里） | jump_to 指向不存在 |
 | `mode` 引用存在于 `modes`（用到的模式要真定义过） | 未定义的模式 |
 | `send_command.config.content` 非空（自动发指令的节点得真有一条指令） | 指令节点缺 content |
 | **无环**（顺着连线走不能绕回自己；`user_talk` 节点除外） | 环: a → b → a |
@@ -455,7 +454,7 @@ pub struct FlowCtx {
 |---|---|
 | `SendCommandExecutor` | 把 `config.system_prompt` 填进 `SendCommandConfig.system_prompt`；文本原样传递，不渲染、不拼接 |
 | `SwitchModeExecutor` | 不变（`config.mode_id` 加载时已解析成 UUID） |
-| `UserTalkExecutor` | 不变（`config.jump_to` 同样已解析） |
+| `UserTalkExecutor` | 不变（下游就是 `next`） |
 
 `agent/turn.rs` 的 `TurnRequest` 加一个字段：
 

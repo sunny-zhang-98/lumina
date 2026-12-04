@@ -49,20 +49,6 @@ pub struct SendCommandConfig {
     pub keep_turn: bool,
 }
 
-/// 某节点的下游端点列表（空 = 无下游）。
-///
-/// 下游定义在节点自己身上（`sop.yaml` 的 `next`），不再查连线表。
-/// `jump_to` 是节点配置里的直达出口，一并算作下游去重。
-pub(crate) fn downstream(node: &crate::sop::StepNode) -> Vec<Uuid> {
-    let mut out: Vec<Uuid> = node.next.clone();
-    if let Some(j) = node.jump_to() {
-        if !out.contains(&j) {
-            out.push(j);
-        }
-    }
-    out
-}
-
 /// 分隔线 / 切换记录上显示的名字。
 ///
 /// 空标题时退回节点 id 前 8 位 —— 消息列表里留一条空白分隔线等于没写，

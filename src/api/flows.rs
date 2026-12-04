@@ -142,21 +142,22 @@ pub async fn flow_state(
             }));
         }
 
-        // 「直达」也是出口：user_talk 节点可以额外指定一个别的 user_talk 节点，
-        // 不画连线就能跳过去。它和连线出口并列，用户看到的是同一排卡片。
-        let jump = cur.jump_to();
-        if let Some(target_id) = jump {
-            if !seen.contains(&target_id) {
-                if let Some(t) = state.sops.node(target_id) {
-                    out.push(serde_json::json!({
-                        "target_step_id": target_id,
-                        "label": if t.title.is_empty() { "直达".to_string() } else { t.title.clone() },
-                        "type": t.r#type,
-                        "title": t.title,
-                    }));
-                }
+        // 走到底了（没有任何下游）：补一张「回到起点」的卡片。
+        //
+        // 否则界面上就只剩一行「这里没有下一步」，用户除了开新会话没别的路。
+        // 给一张能点的卡片，等于把「这一轮结束了，可以重来」做成一个动作。
+        if out.is_empty() {
+            if let Some(sop) = state.sops.get_by_step(cur.id) {
+                let e = sop.entry();
+                out.push(serde_json::json!({
+                    "target_step_id": e.id,
+                    "label": if e.title.trim().is_empty() { "Start".to_string() } else { e.title.clone() },
+                    "type": e.r#type,
+                    "title": e.title,
+                }));
             }
         }
+
         out
     } else {
         Vec::new()
@@ -182,22 +183,14 @@ pub async fn flow_state(
     // 为什么没有出口卡片？把判断依据原样给出去。
     //
     // 以前这里只回 `choices: []`，前端就「没有任何可点的按钮」，用户只能猜是
-    // 卡住了还是走完了。下面这几个字段让人一眼看出是哪种情况：
-    // - `at` 不是 user_talk → 流程停在中间节点上，本来就不该有卡片（那是 bug 或还在跑）
-    // - `at` 是 user_talk 但 `outgoing` 为空 → 这个节点压根没配 `next`，流程到这就完了
-    let outgoing = step
-        .as_ref()
-        .map(|s| s.next.len() + usize::from(s.jump_to().is_some()))
-        .unwrap_or(0);
-
+    // 卡住了还是走完了。`at_type` 让人一眼看出是不是停在中间节点上（那本来就不该有卡片）。
     Ok(Json(serde_json::json!({
         "current_step": step,
         "choices": choices,
         "history": history,
-        // 给界面看的诊断：当前位置的类型 / 有没有下游。
+        // 给界面看的诊断：当前位置的类型。
         "at_type": step.as_ref().map(|s| s.r#type.clone()),
         "at_id": step.as_ref().map(|s| s.id),
-        "outgoing": outgoing,
         "is_user_talk": is_user_talk,
         "error": last_error,
     })))

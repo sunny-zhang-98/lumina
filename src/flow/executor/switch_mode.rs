@@ -1,4 +1,3 @@
-use super::downstream;
 use crate::flow::StepExecutor;
 use crate::AppState;
 use std::sync::Arc;
@@ -81,6 +80,6 @@ impl StepExecutor for SwitchModeExecutor {
             eprintln!("⚠️ 切换模式后播报 flow.get_mode 失败（不影响流程推进）: {e}");
         }
 
-        Ok(downstream(step))
+        Ok(step.next.clone())
     }
 }

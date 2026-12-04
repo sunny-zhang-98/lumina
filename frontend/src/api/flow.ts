@@ -247,8 +247,6 @@ export interface FlowRuntimeState {
   /** 诊断：当前节点的类型。 */
   at_type?: StepType | null
   at_id?: string | null
-  /** 当前节点声明了多少个出口（`next` 条目数 + `jump_to`）。 */
-  outgoing?: number
   /** 当前节点是不是 user_talk —— 只有它才有出口卡片。 */
   is_user_talk?: boolean
   /** 上一次推进失败的原因。落库在当前位置那条 frame 里，刷新也还在。 */

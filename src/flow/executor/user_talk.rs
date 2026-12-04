@@ -1,4 +1,3 @@
-use super::downstream;
 use crate::flow::StepExecutor;
 use crate::AppState;
 use std::sync::Arc;
@@ -18,7 +17,7 @@ impl StepExecutor for UserTalkExecutor {
         _session_id: Uuid,
         step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String> {
-        // 下游 = 连线出口 + 可选的 jump_to 直达（已在 downstream 内去重合并）
-        Ok(downstream(step))
+        // 下游就是连线出口
+        Ok(step.next.clone())
     }
 }

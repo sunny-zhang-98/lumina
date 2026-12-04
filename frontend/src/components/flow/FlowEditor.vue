@@ -196,11 +196,6 @@ const allModels = computed(() =>
   ),
 )
 
-/** 「直达」的候选项：别的 user_talk 节点（不能跳自己）。 */
-const otherUserTalkSteps = computed(() =>
-  (draft.value?.nodes ?? []).filter(s => s.type === 'user_talk' && s.id !== editingId.value),
-)
-
 /** 会话默认值。 */
 const sd = computed(() => props.sessionDefaults)
 
@@ -503,22 +498,6 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
             把「最近一条场景记录之后」的消息里、没有打过标记的，全部标成删除。
             打了「保留」的不动，所以摘要节点产出的那条会活下来。
           </p>
-        </label>
-
-        <!--
-          用户对话节点：出口不只有连线，还可以直连任意一个别的 user_talk 节点。
-          「用户在这里聊完，直接跳去那一站」—— 连一堆中间连线表达不了这件事。
-        -->
-        <label v-if="editing.type === 'user_talk'">直达节点（可选）
-          <select
-            :value="String(form.config.jump_to ?? '')"
-            @change="form.config = { ...form.config, jump_to: ($event.target as HTMLSelectElement).value || undefined }"
-          >
-            <option value="">不直达（只走连线）</option>
-            <option v-for="s in otherUserTalkSteps" :key="s.id" :value="s.id">
-              {{ s.title || '未命名' }}
-            </option>
-          </select>
         </label>
 
         <!--

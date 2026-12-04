@@ -184,12 +184,4 @@ impl StepNode {
     pub fn step_type(&self) -> Option<crate::models::flow::StepType> {
         crate::models::flow::StepType::parse(&self.r#type)
     }
-
-    /// `config.jump_to` 解析出的直达出口。
-    pub fn jump_to(&self) -> Option<Uuid> {
-        self.config
-            .get("jump_to")
-            .and_then(|v| v.as_str())
-            .and_then(|s| Uuid::parse_str(s).ok())
-    }
 }

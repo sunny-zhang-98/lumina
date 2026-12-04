@@ -57,6 +57,8 @@ export function useFlowEditor() {
   /**
    * 停在中间节点（`send_command` / `switch_mode`）却说不出为什么没卡片时，
    * 给一句能看懂的话。没有这个，界面就是「什么都没了」，跟卡死没区别。
+   *
+   * 「走到底」不在这里报：后端会给一张「回到起点」的卡片，那本身就是提示。
    */
   const flowHint = computed<string | null>(() => {
     const s = flowState.value
@@ -71,10 +73,6 @@ export function useFlowEditor() {
     // 停在非 user_talk：流程没推到底，通常是上游还卡着（比如发指令那轮还没跑完）。
     if (cur.type !== 'user_talk') {
       return `流程停在「${cur.title || cur.type}」（${cur.type}），它不会等用户输入。`
-    }
-    // 停在 user_talk 但一个出口都没有 = 这个节点没配 next，到这就完了。
-    if ((s?.outgoing ?? 0) === 0) {
-      return `「${cur.title || cur.type}」没有配置任何下一步（next 为空），流程到此结束。`
     }
     return null
   })
