@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::context::apply_actions;
 use super::env::RunEnv;
-use super::round_policy::{tool_list, RoundPolicy, SessionSnapshot};
+use super::round_policy::{tool_list, RoundPolicy};
 use super::state;
 use super::stream::collect_stream;
 
@@ -87,13 +87,12 @@ impl<'a> AgentLoop<'a> {
             }
 
             // 每轮刷新配置：SOP 绑定后不可换，但工作模式可能中途被切 ——
-            // 「切完立即生效」是这个设计的全部意义。会话行一次读全，
-            // 模式 / 状态勾选都从这里取，不再分成几次查。
-            let snap = SessionSnapshot::load(self.env).await;
-            let policy = RoundPolicy::load(self.env, &snap);
+            // 「切完立即生效」是这个设计的全部意义。模式从 `env.live` 现读，
+            // 不再每轮查库（`SessionSnapshot` 已删）。
+            let policy = RoundPolicy::load(self.env);
 
             // `None` = 模型返回空响应，错误已经发过了，直接收场。
-            let Some(round) = self.stream_round(&policy, &snap).await? else {
+            let Some(round) = self.stream_round(&policy).await? else {
                 break;
             };
 
@@ -201,8 +200,7 @@ impl<'a> AgentLoop<'a> {
 
         // resume 不在循环内，没有主循环那份 `RoundPolicy` —— 这里单独读一次，
         // 否则上次的 tool_use 若是「模式工具」会被当成未授权拒掉。
-        let snap = SessionSnapshot::load(env).await;
-        let policy = RoundPolicy::load(env, &snap);
+        let policy = RoundPolicy::load(env);
         let (results, _) = super::tool_exec::resolve_tool_uses(
             &pending, env, &msg_id, &policy.effective, policy.mode.as_ref(),
         )
@@ -217,14 +215,13 @@ impl<'a> AgentLoop<'a> {
     async fn stream_round(
         &mut self,
         policy: &RoundPolicy<'_>,
-        snap: &SessionSnapshot,
     ) -> Result<Option<RoundOutcome>, String> {
         let env = self.env;
 
         // 下发只看角色层（不合并工作模式）—— 模式里的工具靠 `tool.list` 被发现、
         // 按名字直接调用，放行由 `policy.effective` 兜住。
         let tools = tool_list(&env.state.registry, policy.role);
-        let selection = snap.state_selection(policy.role);
+        let selection = super::round_policy::state_selection(&env.live, policy.role);
 
         // 预生成 message_id，先通知前端创建消息气泡。
         let message_id = Uuid::new_v4();

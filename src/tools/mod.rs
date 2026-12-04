@@ -110,7 +110,7 @@ impl ToolContext {
     pub fn new(
         session_id: impl Into<String>,
         tool_use_id: impl Into<String>,
-        live: &crate::agent::hub::SessionLive,
+        live: std::sync::Arc<crate::agent::hub::SessionLive>,
         staging: std::sync::Arc<crate::tools::shell::Staging>,
         registry: ToolRegistry,
         whitelist: std::collections::HashMap<String, bool>,
@@ -119,22 +119,11 @@ impl ToolContext {
             session_id: session_id.into(),
             tool_use_id: tool_use_id.into(),
             workspace_root: live.workspace_root(),
+            live,
             staging,
             registry,
             whitelist,
-            // 模式由调用方按需补上（`with_mode`）—— 大多数入口（预览、
-            // 流程直调）本来就没有模式可报。
-            mode: None,
         }
-    }
-
-    /// 补上当前工作模式。链式用法：`ToolContext::new(..).with_mode(mode)`。
-    ///
-    /// 单独一个方法而不是给 `new` 加第七个参数：`new` 的调用点里只有 agent loop
-    /// 那一处有模式，其余七处（预览、流程直调、测试）都得写一遍 `None`。
-    pub fn with_mode(mut self, mode: Option<crate::models::agent_types::ModeConfig>) -> Self {
-        self.mode = mode;
-        self
     }
 }
 
@@ -148,6 +137,11 @@ pub struct ToolContext {
     /// 全局状态 —— 那样工具就得知道 `SessionTable` 在哪，而它本来只该知道自己
     /// 「在哪个目录里干活」。
     pub workspace_root: Option<String>,
+    /// 所属会话的实时状态。**模式等「会话级的当前值」从这里读**，不另存一份。
+    ///
+    /// 小作用域持有大作用域：一次工具调用是小作用域，会话是大作用域。要问
+    /// 「现在是什么模式」，答案在会话身上 —— 抄一份只会变成两份会不同步的数据。
+    pub live: std::sync::Arc<crate::agent::hub::SessionLive>,
     /// 预览暂存区。全进程共用一张表（键是 `tool_use_id`，全局唯一），
     /// 所以是 `Arc` 而不是每个上下文一份 —— 写工具的 `plan` 存进去，
     /// `execute` 得取回同一份。
@@ -165,12 +159,15 @@ pub struct ToolContext {
     /// `tool.list` 靠它过滤，让模型只看到本角色真正被授权的工具。
     /// 与 `registry` 一样只服务元工具；业务工具不读它。
     pub whitelist: std::collections::HashMap<String, bool>,
-    /// 当前生效的工作模式（含名字与放行表）。`None` = 会话没有模式。
+}
+
+impl ToolContext {
+    /// 当前生效的工作模式。没设返回 `None`。
     ///
-    /// 只服务元工具：`tool.list` 拿它给每个工具标「免确认 / 需确认」，
-    /// `flow.get_mode` 整份读出来报给模型。业务工具不读它 —— 放行与否
-    /// 由 `agent::tool_exec` 裁决，不由工具自己判断。
-    pub mode: Option<crate::models::agent_types::ModeConfig>,
+    /// 不存字段，每次向会话现问 —— 模式是会话的状态，不是这次调用的状态。
+    pub fn mode(&self) -> Option<crate::models::agent_types::ModeConfig> {
+        self.live.mode()
+    }
 }
 
 impl ToolOutcome {

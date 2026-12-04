@@ -116,11 +116,7 @@ pub(crate) async fn tool_preview(
     let Ok(sid) = uuid::Uuid::parse_str(&q.session_id) else {
         return Ok(none);
     };
-    state
-        .runs
-        .live(&sid)
-        .ensure_workspace_root(&state.sea_db, sid)
-        .await;
+    state.runs.load(sid, &state).await;
     // 只算预览，不执行元工具 —— 不需要真工具表和授权表。
     let ctx = state.tool_context(sid, &q.tool_use_id);
     let Some(outcome) = tool.preview(input, &ctx).await else {
@@ -335,7 +331,6 @@ pub(crate) async fn chat_stream(
         &app_state,
         session_id,
         crate::agent::TurnRequest {
-            content: None,
             sop_name: None,
             thinking: query.thinking_enabled,
             model_id: query.model_id.clone(),

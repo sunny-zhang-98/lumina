@@ -51,21 +51,19 @@ impl RunEnv {
     /// 工具视角的只读快照。`whitelist` 是本轮裁决表（含工作模式），
     /// `tool.list` 靠它过滤；`mode` 给元工具报「当前模式 + 谁免确认」。
     ///
-    /// 调用方负责先让工作目录与库对齐（`live.ensure_workspace_root`）。
+    /// 调用方负责先 `runs.load(session_id, state)`，保证工作目录 / 模式已从库读齐。
     pub fn tool_context(
         &self,
         tool_use_id: &str,
         whitelist: std::collections::HashMap<String, bool>,
-        mode: Option<crate::models::agent_types::ModeConfig>,
     ) -> ToolContext {
         ToolContext::new(
             self.spec.session_id.to_string(),
             tool_use_id,
-            &self.live,
+            Arc::clone(&self.live),
             Arc::clone(&self.state.staging),
             self.state.registry.clone(),
             whitelist,
         )
-        .with_mode(mode)
     }
 }

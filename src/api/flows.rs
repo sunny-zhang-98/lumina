@@ -42,9 +42,8 @@ pub async fn start_flow(
     let session_id = Uuid::parse_str(&body.session_id).map_err(|_| bad("invalid session_id"))?;
 
     let engine = state.flow_engine.clone();
-    let ctx = state.flow_ctx();
     tokio::spawn(async move {
-        if let Err(e) = engine.start_flow(&ctx, role_id, session_id).await {
+        if let Err(e) = engine.start_flow(&state, role_id, session_id).await {
             // 没配 start 节点是常态（纯对话角色），只记一行
             eprintln!("ℹ️ [flow] 未启动 {session_id}: {e}");
         }
@@ -70,9 +69,8 @@ pub async fn next(
         Uuid::parse_str(&body.target_step_id).map_err(|_| bad("invalid target_step_id"))?;
 
     let engine = state.flow_engine.clone();
-    let ctx = state.flow_ctx();
     tokio::spawn(async move {
-        if let Err(e) = engine.next(&ctx, session_id, target_step_id).await {
+        if let Err(e) = engine.next(&state, session_id, target_step_id).await {
             eprintln!("⚠️ [flow] 推进 {session_id} 失败: {e}");
         }
     });
@@ -90,10 +88,9 @@ pub async fn flow_state(
 
     // 进度只看 DB：当前位置在 `sessions.step_id`，没记录就是 SOP 的 entry。
     // 这套判断全在 `current_step` 里，这里不再各补一遍。
-    let ctx = state.flow_ctx();
     let Some(step) = state
         .flow_engine
-        .current_step(&ctx, session_id)
+        .current_step(&state, session_id)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
     else {
@@ -114,7 +111,7 @@ pub async fn flow_state(
 
         for target_id in &cur.next {
             let target_id = *target_id;
-            let Some(t) = ctx.sops.node(target_id) else { continue };
+            let Some(t) = state.sops.node(target_id) else { continue };
             // 分支按钮的文字就是目标节点的标题 —— 连线本身不存名字。
             let mut label = t.title.clone();
             // 切工作模式节点：把目标模式名拼进 label，让流程条按钮上直接显示「切到谁」。
@@ -125,7 +122,7 @@ pub async fn flow_state(
                     .and_then(|v| v.as_str())
                     .and_then(|s| Uuid::parse_str(s).ok())
                 {
-                    if let Some(m) = ctx
+                    if let Some(m) = state
                         .sops
                         .get_by_step(target_id)
                         .and_then(|s| s.spec.modes.get(&mid).cloned())
@@ -148,7 +145,7 @@ pub async fn flow_state(
         let jump = cur.jump_to();
         if let Some(target_id) = jump {
             if !seen.contains(&target_id) {
-                if let Some(t) = ctx.sops.node(target_id) {
+                if let Some(t) = state.sops.node(target_id) {
                     out.push(serde_json::json!({
                         "target_step_id": target_id,
                         "label": if t.title.is_empty() { "直达".to_string() } else { t.title.clone() },

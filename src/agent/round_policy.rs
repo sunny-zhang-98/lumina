@@ -5,60 +5,20 @@
 
 use crate::models::agent_types::{ModeConfig, SopConfig};
 use crate::tools::ToolRegistry;
-use sea_orm::EntityTrait;
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::env::RunEnv;
 
-/// 会话行的运行时开关，一次查询取回。
+/// 本轮生效的状态勾选：会话覆盖优先，没有就用角色默认。
 ///
-/// 走 entity 而非 `Session` DTO：DTO 里没有 `mode_id` / `state_selection`。
-pub struct SessionSnapshot {
-    /// 优先级：`RunSpec` 已解析的 > 库里现读。
-    pub sop_name: Option<String>,
-    /// `None` = 跟随角色默认。
-    pub mode_id: Option<Uuid>,
-    /// `None` = 跟随角色默认。
-    pub state_selection: Option<Vec<String>>,
-}
-
-impl SessionSnapshot {
-    pub async fn load(env: &RunEnv) -> Self {
-        // 读失败当作「什么都没设」：走角色默认，是安全的一侧。
-        let row = crate::repositories::session::entity::Entity::find_by_id(env.spec.session_id)
-            .one(&env.state.sea_db)
-            .await
-            .ok()
-            .flatten();
-
-        Self {
-            sop_name: env
-                .spec
-                .sop_name
-                .clone()
-                .or_else(|| row.as_ref().and_then(|s| s.sop_name.clone())),
-            mode_id: row.as_ref().and_then(|s| s.mode_id),
-            state_selection: row
-                .as_ref()
-                .and_then(|s| s.state_selection.clone())
-                .and_then(|v| serde_json::from_value(v).ok()),
-        }
-    }
-
-    /// 会话覆盖优先，没有就用角色默认。
-    pub fn state_selection(&self, role: &Option<SopConfig>) -> Vec<String> {
-        self.state_selection
-            .clone()
-            .unwrap_or_else(|| role_states(role))
-    }
-}
-
-fn role_states(sop_config: &Option<SopConfig>) -> Vec<String> {
-    sop_config
-        .as_ref()
-        .map(|c| c.state_selection.clone())
-        .unwrap_or_default()
+/// 会话那份来自 `SessionLive`（起 run 前已读齐），角色默认来自 `SopConfig`。
+pub fn state_selection(live: &crate::agent::hub::SessionLive, role: &Option<SopConfig>) -> Vec<String> {
+    live.state_selection().unwrap_or_else(|| {
+        role.as_ref()
+            .map(|c| c.state_selection.clone())
+            .unwrap_or_default()
+    })
 }
 
 /// 一轮对话的配置视图。
@@ -78,13 +38,11 @@ pub struct RoundPolicy<'a> {
 
 impl<'a> RoundPolicy<'a> {
     /// **每轮调一次，不要缓存。** `effective` 每轮重建、绝不写回 `role`。
-    pub fn load(env: &'a RunEnv, snap: &SessionSnapshot) -> Self {
-        let mode = load_mode(
-            &env.state.sops,
-            snap.sop_name.as_deref(),
-            snap.mode_id,
-            &env.spec.sop_config,
-        );
+    ///
+    /// 模式从 `env.live` 现读 —— 会话状态在起 run 前已由 `SessionLive::load_state`
+    /// 读齐；中途切模式会 `set_mode` 更新它，所以下一轮读到新值（切完立即生效）。
+    pub fn load(env: &'a RunEnv) -> Self {
+        let mode = env.live.mode();
         let effective = merged(&env.spec.sop_config, mode.as_ref());
         Self { role: &env.spec.sop_config, effective, mode }
     }
@@ -118,10 +76,10 @@ fn merged(sop_config: &Option<SopConfig>, mode: Option<&ModeConfig>) -> Option<S
 }
 
 /// 从 SOP 定义组装工作模式的运行时形态。**不查库** —— `sop_name` / `mode_id`
-/// 由调用方从 [`SessionSnapshot`] 传入。
+/// 由调用方从 `SessionLive` 传入（`load_state` 时已解析）。
 ///
 /// 读不到就返回 `None`，那时策略一律拒绝，是安全的一侧。
-fn load_mode(
+pub(crate) fn load_mode(
     sops: &crate::sop::SopRegistry,
     sop_name: Option<&str>,
     session_mode_id: Option<Uuid>,

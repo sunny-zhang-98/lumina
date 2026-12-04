@@ -1,10 +1,14 @@
 //! 三个节点执行器。
 //!
 //! 执行器只做「把本节点该干的事干完」，然后返回下一步要启动的端点列表。
-//! 外部能力（DB、跑一轮消息循环、切角色）都通过 `FlowCtx` 传入，执行器本身不持有全局状态。
+//! 外部能力从 `AppState` 拿：全局的东西（DB、SOP、广播、run 能力）在 `state` 上，
+//! 会话状态在 `state.runs.sessions` 上。执行器本身不持有全局状态。
+//!
+//! 以前这里有一层 `FlowCtx`，把 `db` / `sops` / `flow_state_tx` / `runs` 从
+//! `AppState` 抄一遍 —— 那些字段本来就是 `AppState` 的，抄一份只是平行结构。
 
 use crate::flow::StepExecutor;
-use sea_orm::DatabaseConnection;
+use crate::AppState;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -88,33 +92,18 @@ pub struct SendCommandConfig {
     pub keep_turn: bool,
 }
 
-/// 执行器运行时依赖。
-#[derive(Clone)]
-pub struct FlowCtx {
-    pub db: DatabaseConnection,
-    pub runner: Arc<dyn RunRunner>,
-    /// SOP 注册表：节点的定义（类型、配置、下游）都从这里读，不再查 DB。
-    pub sops: Arc<crate::sop::SopRegistry>,
-    /// 流程状态广播：节点切换/结束时推整份状态给前端。
-    pub flow_state_tx: tokio::sync::broadcast::Sender<(Uuid, serde_json::Value)>,
-    /// 会话运行时表。流程推进要按会话加锁（`SessionHolder::flow_lock`）。
-    pub runs: crate::agent::hub::RunManager,
-}
-
-impl FlowCtx {
-    /// 某节点的下游端点列表（空 = 无下游）。
-    ///
-    /// 下游定义在节点自己身上（`sop.yaml` 的 `next`），不再查连线表。
-    /// `jump_to` 是节点配置里的直达出口，一并算作下游去重。
-    fn downstream(&self, node: &crate::sop::StepNode) -> Vec<Uuid> {
-        let mut out: Vec<Uuid> = node.next.clone();
-        if let Some(j) = node.jump_to() {
-            if !out.contains(&j) {
-                out.push(j);
-            }
+/// 某节点的下游端点列表（空 = 无下游）。
+///
+/// 下游定义在节点自己身上（`sop.yaml` 的 `next`），不再查连线表。
+/// `jump_to` 是节点配置里的直达出口，一并算作下游去重。
+fn downstream(node: &crate::sop::StepNode) -> Vec<Uuid> {
+    let mut out: Vec<Uuid> = node.next.clone();
+    if let Some(j) = node.jump_to() {
+        if !out.contains(&j) {
+            out.push(j);
         }
-        out
     }
+    out
 }
 
 /// ── switch_mode ──
@@ -127,7 +116,7 @@ pub struct SwitchModeExecutor;
 impl StepExecutor for SwitchModeExecutor {
     async fn execute(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String> {
@@ -138,7 +127,8 @@ impl StepExecutor for SwitchModeExecutor {
             .and_then(|s| Uuid::parse_str(s).ok())
             .ok_or_else(|| "switch_mode 缺少 mode_id".to_string())?;
 
-        ctx.runner.switch_mode(session_id, step, mode_id).await?;
+        let runner = crate::flow::runner(state);
+        runner.switch_mode(session_id, step, mode_id).await?;
 
         // 切完之后立刻把新模式摊开给模型看：免确认哪些、需确认哪些、哪些未授权。
         //
@@ -149,15 +139,14 @@ impl StepExecutor for SwitchModeExecutor {
         // 失败**不阻断流程**：这只是一条信息公告，工具没注册（比如 SOP 关了
         // `meta_tools`）时 `call_tool` 会报错，但模式已经切成功了，这里再把
         // 整个节点判成失败反而是倒退。所以只打日志。
-        if let Err(e) = ctx
-            .runner
+        if let Err(e) = runner
             .call_tool(session_id, step.id, "flow.get_mode", serde_json::json!({}))
             .await
         {
             eprintln!("⚠️ 切换模式后播报 flow.get_mode 失败（不影响流程推进）: {e}");
         }
 
-        Ok(ctx.downstream(step))
+        Ok(downstream(step))
     }
 }
 
@@ -176,12 +165,12 @@ pub struct SceneExecutor;
 impl StepExecutor for SceneExecutor {
     async fn execute(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String> {
-        ctx.runner.record_scene(session_id, step).await?;
-        Ok(ctx.downstream(step))
+        crate::flow::runner(state).record_scene(session_id, step).await?;
+        Ok(downstream(step))
     }
 }
 
@@ -192,18 +181,18 @@ pub struct SendCommandExecutor;
 impl StepExecutor for SendCommandExecutor {
     async fn execute(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String> {
         let cfg: SendCommandConfig =
             serde_json::from_value(step.config.clone()).map_err(|e| e.to_string())?;
 
-        ctx.runner
+        crate::flow::runner(state)
             .run_once(session_id, step.id, cfg.content.clone(), cfg)
             .await?;
 
-        Ok(ctx.downstream(step))
+        Ok(downstream(step))
     }
 }
 
@@ -227,12 +216,12 @@ pub struct PruneExecutor;
 impl StepExecutor for PruneExecutor {
     async fn execute(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String> {
-        ctx.runner.prune_scene(session_id).await?;
-        Ok(ctx.downstream(step))
+        crate::flow::runner(state).prune_scene(session_id).await?;
+        Ok(downstream(step))
     }
 }
 
@@ -256,7 +245,7 @@ pub struct ToolCallExecutor;
 impl StepExecutor for ToolCallExecutor {
     async fn execute(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String> {
@@ -281,11 +270,11 @@ impl StepExecutor for ToolCallExecutor {
             params
         };
 
-        ctx.runner
+        crate::flow::runner(state)
             .call_tool(session_id, step.id, &tool, params)
             .await?;
 
-        Ok(ctx.downstream(step))
+        Ok(downstream(step))
     }
 }
 
@@ -299,11 +288,11 @@ pub struct UserTalkExecutor;
 impl StepExecutor for UserTalkExecutor {
     async fn execute(
         &self,
-        ctx: &FlowCtx,
+        _state: &Arc<AppState>,
         _session_id: Uuid,
         step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String> {
         // 下游 = 连线出口 + 可选的 jump_to 直达（已在 downstream 内去重合并）
-        Ok(ctx.downstream(step))
+        Ok(downstream(step))
     }
 }

@@ -8,7 +8,7 @@ mod context;
 mod env;
 mod r#loop;
 mod message;
-mod round_policy;
+pub(crate) mod round_policy;
 mod tool_exec;
 mod view;
 

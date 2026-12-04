@@ -24,17 +24,24 @@ pub mod executor;
 pub mod runner;
 
 use crate::models::flow::StepType;
-use executor::FlowCtx;
+use crate::AppState;
 use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
+
+/// 造一个绑定到 `state` 的 `RunRunner`。执行器用它起消息循环 / 切模式 / 记场景。
+///
+/// 以前这在 `FlowCtx` 里预先造好；现在执行器直接拿 `AppState`，用时现造。
+pub fn runner(state: &Arc<AppState>) -> runner::AppRunRunner {
+    runner::AppRunRunner { state: Arc::clone(state) }
+}
 
 /// 执行器接口。返回「下一步要启动的端点」列表，空 = 无下游。
 #[async_trait::async_trait]
 pub trait StepExecutor: Send + Sync {
     async fn execute(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
     ) -> Result<Vec<Uuid>, String>;
@@ -84,12 +91,12 @@ impl FlowEngine {
     ///
     /// 锁要包住「读位置 → 校验出口 → 写位置」整段，否则两个请求会各自通过校验、
     /// 各自往前推一步。
-    fn lock_flow(
+    async fn lock_flow(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
     ) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
-        let holder = ctx.runs.sessions.get_or_create(session_id);
+        let holder = state.runs.sessions.load_or_create(session_id, state.as_ref()).await;
         let lock = Arc::clone(&holder.flow_lock);
         lock.try_lock_owned()
             .map_err(|_| "流程正在推进中，请稍后".to_string())
@@ -103,16 +110,16 @@ impl FlowEngine {
     /// `None` = 会话没绑 SOP，或 SOP 未加载。
     pub async fn current_step(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
     ) -> Result<Option<crate::sop::StepNode>, String> {
-        let step_id = crate::repositories::session::SessionRepository::step_id(&ctx.db, session_id)
+        let step_id = crate::repositories::session::SessionRepository::step_id(&state.sea_db, session_id)
             .await
             .map_err(|e| e.to_string())?;
         let Some(step_id) = step_id else {
-            return self.start_step_of_session(ctx, session_id).await;
+            return self.start_step_of_session(state, session_id).await;
         };
-        Ok(ctx.sops.node(step_id))
+        Ok(state.sops.node(step_id))
     }
 
     /// 会话所属 SOP 的 entry 节点 id。
@@ -121,17 +128,17 @@ impl FlowEngine {
     /// `None` = 没绑 SOP / SOP 未加载 / entry 节点不存在 —— 此时流程无处可回。
     async fn entry_id_of_session(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
     ) -> Result<Option<Uuid>, String> {
         let Some(name) =
-            crate::repositories::session::SessionRepository::sop_name(&ctx.db, session_id)
+            crate::repositories::session::SessionRepository::sop_name(&state.sea_db, session_id)
                 .await
                 .map_err(|e| e.to_string())?
         else {
             return Ok(None);
         };
-        let Some(sop) = ctx.sops.get(&name) else {
+        let Some(sop) = state.sops.get(&name) else {
             return Ok(None);
         };
         let entry = sop.spec.entry;
@@ -144,29 +151,29 @@ impl FlowEngine {
     /// 会话所属 SOP 的 entry 节点。
     async fn start_step_of_session(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
     ) -> Result<Option<crate::sop::StepNode>, String> {
-        let Some(entry) = self.entry_id_of_session(ctx, session_id).await? else {
+        let Some(entry) = self.entry_id_of_session(state, session_id).await? else {
             return Ok(None);
         };
-        Ok(ctx.sops.node(entry))
+        Ok(state.sops.node(entry))
     }
 
     /// 启动流程：把 start 节点记成当前位置，然后推进。
     pub async fn start_flow(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         _role_id: Uuid,
         session_id: Uuid,
     ) -> Result<(), String> {
-        let _guard = self.lock_flow(ctx, session_id)?;
+        let _guard = self.lock_flow(state, session_id).await?;
         // 会话挂的 SOP 决定起点。`role_id` 只留给旧接口占位，不再参与。
-        let name = crate::repositories::session::SessionRepository::sop_name(&ctx.db, session_id)
+        let name = crate::repositories::session::SessionRepository::sop_name(&state.sea_db, session_id)
             .await
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "会话没有绑定 SOP".to_string())?;
-        let sop = ctx
+        let sop = state
             .sops
             .get(&name)
             .ok_or_else(|| format!("SOP 未加载: {name}"))?;
@@ -175,20 +182,20 @@ impl FlowEngine {
             return Err("SOP 的 entry 节点不存在".to_string());
         }
 
-        self.commit_and_drive(ctx, session_id, start).await?;
+        self.commit_and_drive(state, session_id, start).await?;
         Ok(())
     }
 
     /// 用户点出口卡片：把目标记成当前位置，然后推进。
     pub async fn next(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
         target_step_id: Uuid,
     ) -> Result<(), String> {
-        let _guard = self.lock_flow(ctx, session_id)?;
+        let _guard = self.lock_flow(state, session_id).await?;
         let cur = self
-            .current_step(ctx, session_id)
+            .current_step(state, session_id)
             .await?
             .ok_or_else(|| "当前没有在跑流程".to_string())?;
 
@@ -203,21 +210,21 @@ impl FlowEngine {
             return Err("不是当前节点的下游".to_string());
         }
 
-        self.commit_and_drive(ctx, session_id, target_step_id).await?;
+        self.commit_and_drive(state, session_id, target_step_id).await?;
         Ok(())
     }
 
     /// 记下「走到 target」并推进到底。
     async fn commit_and_drive(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
         target: Uuid,
     ) -> Result<(), String> {
-        crate::repositories::flow::FrameRepository::commit_position(&ctx.db, session_id, target)
+        crate::repositories::flow::FrameRepository::commit_position(&state.sea_db, session_id, target)
             .await
             .map_err(|e| e.to_string())?;
-        self.drive(ctx, session_id).await
+        self.drive(state, session_id).await
     }
 
     /// 从当前位置一路推到「需要外部输入」或「没有下游」。
@@ -227,27 +234,27 @@ impl FlowEngine {
     /// 前端只会看到「界面卡住不动」，完全不知道为什么 —— 这个坑踩过一次。
     async fn drive(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
     ) -> Result<(), String> {
-        let out = self.drive_inner(ctx, session_id).await;
+        let out = self.drive_inner(state, session_id).await;
         if let Err(e) = &out {
             // ① 记进当前位置那条 frame —— 广播是一次性的，用户刷新时早就没了。
             //    `flow_state` 每次都会读最后一条，所以错误能一直挂在那儿，
             //    直到有人推进流程（那时会 append 新的一条）才消失。
             if let Ok(Some(cur)) =
-                crate::repositories::flow::FrameRepository::current(&ctx.db, session_id).await
+                crate::repositories::flow::FrameRepository::current(&state.sea_db, session_id).await
             {
                 // 只改 payload，不新增一条：当前位置没变，变的只是「它为什么停在这」。
                 let _ = crate::repositories::flow::FrameRepository::set_error(
-                    &ctx.db,
+                    &state.sea_db,
                     cur.id,
                     e,
                 )
                 .await;
             }
             // ② 同时广播，正在看页面的人立刻看到。
-            let _ = ctx.flow_state_tx.send((
+            let _ = state.flow_state_tx.send((
                 session_id,
                 serde_json::json!({
                     "running": false,
@@ -263,11 +270,11 @@ impl FlowEngine {
     /// 每推一步都在同一事务里改 `sessions.step_id` 并追加一条轨迹。
     async fn drive_inner(
         &self,
-        ctx: &FlowCtx,
+        state: &Arc<AppState>,
         session_id: Uuid,
     ) -> Result<(), String> {
         loop {
-            let Some(step) = self.current_step(ctx, session_id).await? else {
+            let Some(step) = self.current_step(state, session_id).await? else {
                 return Err("流里还没有当前位置".to_string());
             };
 
@@ -279,7 +286,7 @@ impl FlowEngine {
             // 停下也要推一次状态 —— 否则前端不知道流已经到位了，会一直显示
             // 「未运行」，而实际上它正停在等用户点卡片。
             if ty == StepType::UserTalk {
-                let _ = ctx.flow_state_tx.send((
+                let _ = state.flow_state_tx.send((
                     session_id,
                     serde_json::json!({
                         "running": true,
@@ -292,7 +299,7 @@ impl FlowEngine {
             let Some(ex) = self.registry.get(ty) else {
                 return Err(format!("没有注册 {} 的执行器", step.r#type));
             };
-            let nexts = ex.execute(ctx, session_id, &step).await?;
+            let nexts = ex.execute(state, session_id, &step).await?;
 
             let Some(next) = nexts.first().copied() else {
                 // 无下游 = 这一圈走完了。**流程没有结束状态，也不该有**：
@@ -304,21 +311,21 @@ impl FlowEngine {
                 //
                 // entry 拿不到（SOP 未加载 / entry 节点没了）时保持原地不动：
                 // 宁可停在这个节点上，也不要写一个指向空节点的位置。
-                match self.entry_id_of_session(ctx, session_id).await? {
+                match self.entry_id_of_session(state, session_id).await? {
                     // entry 就是刚跑完的这个节点 —— 位置没变，不必再写一条同样的轨迹。
                     Some(entry) if entry == step.id => {
-                        let _ = ctx.flow_state_tx.send((
+                        let _ = state.flow_state_tx.send((
                             session_id,
                             serde_json::json!({ "running": false }),
                         ));
                     }
                     Some(entry) => {
                         crate::repositories::flow::FrameRepository::commit_position(
-                            &ctx.db, session_id, entry,
+                            &state.sea_db, session_id, entry,
                         )
                         .await
                         .map_err(|e| e.to_string())?;
-                        let _ = ctx.flow_state_tx.send((
+                        let _ = state.flow_state_tx.send((
                             session_id,
                             serde_json::json!({
                                 "running": true,
@@ -327,7 +334,7 @@ impl FlowEngine {
                         ));
                     }
                     None => {
-                        let _ = ctx.flow_state_tx.send((
+                        let _ = state.flow_state_tx.send((
                             session_id,
                             serde_json::json!({ "running": false }),
                         ));
@@ -338,14 +345,14 @@ impl FlowEngine {
 
             // 多下游时取第一条继续推 —— 其余出口是「用户可能选的路」，
             // 在 user_talk 那里由卡片表达，这里不铺开并行分支。
-            crate::repositories::flow::FrameRepository::commit_position(&ctx.db, session_id, next)
+            crate::repositories::flow::FrameRepository::commit_position(&state.sea_db, session_id, next)
                 .await
                 .map_err(|e| e.to_string())?;
 
             // 推的是**下一步**，不是刚走完的那个：前端拿它高亮当前位置。
             // current_step 的内容下轮开头会读到同一行，所以这里省一次查询，
             // 直接只报「到了哪个节点」——完整结构由前端按需拉 `flow_state`。
-            let _ = ctx.flow_state_tx.send((
+            let _ = state.flow_state_tx.send((
                 session_id,
                 serde_json::json!({
                     "running": true,

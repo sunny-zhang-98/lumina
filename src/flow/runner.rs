@@ -38,11 +38,31 @@ impl RunRunner for AppRunRunner {
         content: String,
         cfg: SendCommandConfig,
     ) -> Result<(), String> {
+        // 这是流程指令节点：先把指令落成一条 user 消息（框架不知道消息从哪来，
+        // 落库是节点自己的事），再起这一轮。
+        use crate::repositories::session::MessageRepository;
+        let blocks = vec![serde_json::json!({ "type": "text", "text": content })];
+        let msg = MessageRepository::create(
+            &self.state.sea_db,
+            session_id,
+            "user",
+            &blocks,
+            Some(step_id),
+            if cfg.keep_turn { Some("keep") } else { None },
+            None,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        // 广播出去：流程发指令没有前端点击，靠这条让前端长出气泡。
+        let _ = self.state.user_message_tx.send(crate::UserMessageNotice {
+            session_id,
+            message: serde_json::to_value(&msg).unwrap_or(serde_json::Value::Null),
+        });
+
         let handle = crate::agent::start_turn(
             &self.state,
             session_id,
             crate::agent::TurnRequest {
-                content: Some(content),
                 // 用会话绑定的那份 SOP —— 流程跑在哪个会话里，就用哪份 SOP。
                 sop_name: None,
                 thinking: cfg.thinking,
@@ -75,6 +95,20 @@ impl RunRunner for AppRunRunner {
         mode_id: Uuid,
     ) -> Result<(), String> {
         self.state.set_session_mode(session_id, mode_id).await?;
+
+        // 把新模式写进会话的运行时状态 —— **切完立即生效**，所有「要读模式」的
+        // 地方（裁决、`flow.get_mode`、`tool.list` 的标注列）都从这一份读。
+        // 先 `load` 保证 sop_name 已从库读齐，再解析出新模式，最后写回内存。
+        let live = self.state.runs.load(session_id, &self.state).await;
+        let sop_name = live.sop_name.read().unwrap().clone();
+        let cfg = sop_name.as_deref().and_then(|n| crate::sop_config(&self.state, n));
+        let parsed = crate::agent::round_policy::load_mode(
+            &self.state.sops,
+            sop_name.as_deref(),
+            Some(mode_id),
+            &cfg,
+        );
+        live.set_mode(parsed);
 
         // 只存模式 id，不存模式名 —— 名字可能被事后改，展示时按 id 现查。
         let step_name = scene_name(step);
@@ -141,9 +175,7 @@ impl RunRunner for AppRunRunner {
             return Err(format!("tool_call 节点要调的工具没注册: {tool}"));
         };
 
-        let live = self.state.runs.live(&session_id);
-        // 工作目录落库，内存里的可能还没对齐（进程重启后），先跟库对齐一次。
-        live.ensure_workspace_root(&self.state.sea_db, session_id).await;
+        self.state.runs.load(session_id, &self.state).await;
         // 节点直调工具，不经元工具；授权表用不上（`tool.list` 在节点里也调不到）。
         let tctx = self.state.tool_context(session_id, &Uuid::new_v4().to_string());
 

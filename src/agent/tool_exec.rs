@@ -194,20 +194,12 @@ impl<'a> InCall<'a> {
             return Flow::Next;
         }
 
-        // 工作目录是**落库**的，而 `SessionLive` 是进程内状态 —— 进程重启后
-        // 内存是空的，得先跟库对齐一次，否则工具会误报「没有工作目录」。
-        // 已经加载过的话这一步是空操作，不查库。
-        self.env
-            .live
-            .ensure_workspace_root(&self.env.state.sea_db, self.env.spec.session_id)
-            .await;
-
         // 元工具（`tool.list` / `tool.detail`）要从这里拿工具表和授权表 ——
         // 它们不再经 runner 注入，而是和会话上下文一样随 `ToolContext` 走。
         // 授权表用 `effective` 那张（含模式工具），模型才看得见模式里的工具。
         let tctx = self
             .env
-            .tool_context(self.id, self.whitelist.clone(), self.mode.clone());
+            .tool_context(self.id, self.whitelist.clone());
 
         let (auto_run, ask_reason, ask_danger) = match &verdict {
             Verdict::Allow => (true, None, false),

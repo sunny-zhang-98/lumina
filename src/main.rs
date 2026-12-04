@@ -208,19 +208,6 @@ impl AppState {
         .map_err(|e| e.to_string())
     }
 
-    /// 构造执行器运行时依赖（DB + run 能力 + 等待表）。
-    ///
-    /// `waits` 必须与引擎里那份是同一个，否则 `next` 唤不醒执行器 —— 所以从引擎取。
-    pub(crate) fn flow_ctx(self: &Arc<Self>) -> flow::executor::FlowCtx {
-        flow::executor::FlowCtx {
-            db: self.sea_db.clone(),
-            runner: Arc::new(flow::runner::AppRunRunner { state: Arc::clone(self) }),
-            sops: Arc::clone(&self.sops),
-            flow_state_tx: self.flow_state_tx.clone(),
-            runs: self.runs.clone(),
-        }
-    }
-
     /// 工具视角的只读快照 —— **不经 agent loop** 的入口（工具预览、流程节点直调）用它。
     ///
     /// 存在的理由：`ToolContext::new` 要六个参数，以前 chat / flow 两处各手填一遍，
@@ -233,7 +220,7 @@ impl AppState {
         tools::ToolContext::new(
             session_id.to_string(),
             tool_use_id,
-            &live,
+            live,
             Arc::clone(&self.staging),
             self.registry.clone(),
             // 预览 / 流程直调都不经元工具，授权表用不上。

@@ -15,8 +15,6 @@ use uuid::Uuid;
 /// 起一轮时需要的输入。字段全部可选 —— 谁给谁说了算。
 #[derive(Default)]
 pub struct TurnRequest {
-    /// 要落库的用户消息正文。`None` = 消息已由别处（post_message）落过，不重复落。
-    pub content: Option<String>,
     /// 本轮用的 SOP 名。`None` = 用会话绑定的那份。
     pub sop_name: Option<String>,
     /// 思考开关。`None` = 用会话/默认；`Some` = 强制覆盖。
@@ -86,32 +84,7 @@ pub async fn start_turn(
     session_id: Uuid,
     req: TurnRequest,
 ) -> Result<TurnHandle, String> {
-    // 1. 落消息（可选）。
-    if let Some(text) = req.content.clone() {
-        use crate::repositories::session::MessageRepository;
-        let blocks = vec![serde_json::json!({ "type": "text", "text": text })];
-        // `step_id` 记产生这条消息的流程节点；用户手打的消息不是节点产生的，为 `None`。
-        // `keep_turn` 直接落成 `action = keep`：插入即带标记，不做后续补标。
-        let msg = MessageRepository::create(
-            &state.sea_db,
-            session_id,
-            "user",
-            &blocks,
-            req.step_id,
-            if req.keep_turn { Some("keep") } else { None },
-            None,
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-        // 广播出去：流程发指令没有前端点击，只能靠这条让前端长出气泡。
-        // 自己打字时前端会按 message.id 去重，重复收到不会长出两条。
-        let _ = state.user_message_tx.send(crate::UserMessageNotice {
-            session_id,
-            message: serde_json::to_value(&msg).unwrap_or(serde_json::Value::Null),
-        });
-    }
-
-    // 2. 排队（可选）再起 run。
+    // 1. 排队（可选）再起 run。
     if req.wait_for_idle {
         wait_until_idle(state, session_id).await;
     }
@@ -181,9 +154,10 @@ pub async fn start_turn(
 
     // 4. spawn 跑；用 run 生命周期做完成通知。
     //
-    // 执行环境在这一步绑定：`RunSpec` 是本轮解析出的全部规格，进程级资源与运行
-    // 通道由 `RunEnv::bind` 收拢 —— 之后 loop 与工具执行只认这一个上下文，
-    // 不再各自拆一遍参数。
+    // 先把会话状态从库里读齐（`sop_name` / 工作目录 / 模式）—— loop 每轮要现读
+    // 这些（改目录立即生效），不能指望它们在内存里已经就位。
+    state.runs.load(session_id, state).await;
+
     let spec = super::env::RunSpec {
         session_id,
         step_id: req.step_id,

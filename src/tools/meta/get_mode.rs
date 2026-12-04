@@ -55,7 +55,7 @@ impl Tool for FlowGetMode {
         _input: Value,
         ctx: &ToolContext,
     ) -> Result<ToolOutcome, String> {
-        let Some(mode) = &ctx.mode else {
+        let Some(mode) = ctx.mode() else {
             return Ok(ToolOutcome::text(
                 "当前会话没有工作模式：除角色直接授权的工具外，其余工具一律不可用。".to_string(),
             ));
@@ -125,9 +125,16 @@ mod tests {
     use crate::models::agent_types::ModeConfig;
 
     fn ctx_with(mode: Option<ModeConfig>) -> ToolContext {
-        let mut ctx = ToolContext::default();
-        ctx.mode = mode;
-        ctx
+        let live = std::sync::Arc::new(crate::agent::hub::SessionLive::default());
+        live.set_mode(mode);
+        ToolContext::new(
+            "s".to_string(),
+            "t".to_string(),
+            live,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        )
     }
 
     /// 没有模式时要明说「没有」，不能含糊成空字符串。
