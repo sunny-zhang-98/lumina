@@ -350,6 +350,8 @@ const loadingSession = ref(false)
 const creatingSession = ref(false)
 /** 新建角色弹窗（创建会话面板里的「＋ 新建角色」） */
 const showCreateRole = ref(false)
+/** 创建会话面板「编辑」某份 SOP 时用它单独开一个弹窗，别和会话里那个共用。 */
+const showEditSop = ref(false)
 /** 角色编辑面板开着吗 —— 顶部「角色设置」进去的 */
 const showRoleEditor = ref(false)
 
@@ -1067,6 +1069,24 @@ function openRoleEditor(): void {
   showRoleEditor.value = true
 }
 
+/** 创建会话面板上的「＋ 新建 SOP」：复用同一个 create 模式弹窗。 */
+function openCreateRole(): void {
+  showCreateRole.value = true
+}
+
+/**
+ * 卡片上的「编辑」：打开同一份弹窗，但要先把它指向要编的那份 SOP。
+ *
+ * 弹窗是 `edit` 模式，靠 `:sopName` 决定编辑谁 —— 所以不能复用
+ * `sessionSopName`（当前会话的），那会在没会话时是 null、有会话时是别人。
+ */
+const editTargetSop = ref<string | null>(null)
+
+function openEditSop(sopName: string): void {
+  editTargetSop.value = sopName
+  showEditSop.value = true
+}
+
 /**
  * 保存角色后刷新。
  *
@@ -1587,6 +1607,9 @@ onBeforeUnmount(() => {
       :sops="sops"
       :creating="creatingSession"
       @create="handleCreateSession"
+      @createSop="openCreateRole"
+      @editSop="openEditSop"
+      @deleted="refreshSops"
     />
 
     <main v-else class="chat-view">
@@ -1957,6 +1980,17 @@ onBeforeUnmount(() => {
       :allTools="allTools"
       :providers="providers"
       @saved="handleRoleCreated"
+      @refreshTools="refreshTools"
+    />
+
+    <!-- ═══ 编辑 SOP（创建会话面板卡片的「编辑」）═══ -->
+    <RoleSettingsDialog
+      v-model="showEditSop"
+      mode="edit"
+      :sopName="editTargetSop"
+      :allTools="allTools"
+      :providers="providers"
+      @saved="refreshRolesAndRole"
       @refreshTools="refreshTools"
     />
 

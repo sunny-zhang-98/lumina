@@ -8,9 +8,13 @@
  *
  * SOP 是纯文件，没有 id —— 提交给后端的是 `sop_name`（也就是 `sop.name`）。
  * 会话标题可以自填，不填就等第一条消息自动截。
+ *
+ * 「还剩什么没得选」也归它管：一份 SOP 都没有时可从这里直接新建。
  */
 import { computed, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { SopItem } from '@/api/chat'
+import { deleteSop } from '@/api/flow'
 
 const props = defineProps<{
   /** 只该传能加载的 SOP（`ok === true`），失败的滤掉。 */
@@ -21,6 +25,12 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   create: [sopName: string, title: string]
+  /** 打开「新建 SOP」弹窗 */
+  createSop: []
+  /** 编辑某份 SOP（父组件打开角色设置弹窗） */
+  editSop: [sopName: string]
+  /** 删掉了一份 SOP（父组件负责刷新列表） */
+  deleted: []
 }>()
 
 const pickedName = ref<string | null>(null)
@@ -44,6 +54,36 @@ function submit(): void {
   if (!canCreate.value || !pickedName.value) return
   emit('create', pickedName.value, title.value.trim())
 }
+
+/** 正在删的那份，按钮转圈 / 防连点。 */
+const deleting = ref<string | null>(null)
+
+async function remove(s: SopItem): Promise<void> {
+  if (deleting.value) return
+  const label = s.title || s.name
+  try {
+    await ElMessageBox.confirm(
+      `删除 SOP「${label}」（${s.name}）会把整个目录连同节点、模式、策略、脚本一起删掉，无法恢复。`,
+      '确认删除',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return // 用户取消
+  }
+
+  deleting.value = s.name
+  try {
+    await deleteSop(s.name)
+    // 删的正好是选中的那份 —— 清掉选择，别让「创建会话」指向一份不存在的 SOP
+    if (pickedName.value === s.name) pickedName.value = null
+    ElMessage.success(`已删除 SOP「${label}」`)
+    emit('deleted')
+  } catch (e) {
+    ElMessage.error(`删除失败：${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    deleting.value = null
+  }
+}
 </script>
 
 <template>
@@ -63,18 +103,45 @@ function submit(): void {
         :class="['cp-sop', { active: pickedName === s.name }]"
         @click="pick(s)"
       >
-        <span class="cp-sop-name">{{ label(s) }}</span>
+        <span class="cp-sop-head">
+          <span class="cp-sop-name">{{ label(s) }}</span>
+          <!-- 卡片上的两个小动作：@click.stop 免得顺带选中这张卡 -->
+          <span
+            class="cp-sop-act"
+            role="button"
+            tabindex="0"
+            title="编辑提示词 / 工具 / 模式"
+            @click.stop="emit('editSop', s.name)"
+            @keydown.enter.stop="emit('editSop', s.name)"
+          >编辑</span>
+          <span
+            class="cp-sop-act cp-sop-del"
+            role="button"
+            tabindex="0"
+            title="删除这份 SOP"
+            @click.stop="remove(s)"
+            @keydown.enter.stop="remove(s)"
+          >{{ deleting === s.name ? '…' : '删除' }}</span>
+        </span>
         <span class="cp-sop-meta">
           {{ s.node_count ?? 0 }} 个节点<template v-if="s.entry_title"> · 从「{{ s.entry_title }}」开始</template>
         </span>
         <span v-if="s.description" class="cp-sop-desc">{{ s.description.slice(0, 90) }}</span>
         <span class="cp-sop-path">{{ s.name }}</span>
       </button>
-      <div v-if="sops.length === 0" class="cp-empty">
-        还没有可用的 SOP。把一份 <code>sop.yaml</code> 放进
-        <code>~/.lumina/sops/&lt;名字&gt;/</code> 再刷新，目录名必须等于 <code>name</code>。
-      </div>
+
+      <!-- 建会话的唯一前置就是「有一份 SOP」，所以新建入口必须在这一屏里 -->
+      <button type="button" class="cp-sop cp-sop-new" @click="emit('createSop')">
+        <span class="cp-sop-name">＋ 新建 SOP</span>
+        <span class="cp-sop-meta">写一份新的流程，建完就能直接选来开会话</span>
+      </button>
     </section>
+
+    <div v-if="sops.length === 0" class="cp-empty">
+      还没有可用的 SOP。点上面的「＋ 新建 SOP」建一份，或者把一份
+      <code>sop.yaml</code> 放进 <code>~/.lumina/sops/&lt;名字&gt;/</code> 再刷新，
+      目录名必须等于 <code>name</code>。
+    </div>
 
     <section class="cp-form">
       <label class="cp-label" for="cp-title">会话标题（可留空）</label>
@@ -149,9 +216,53 @@ function submit(): void {
   background: var(--ds-primary-bg);
 }
 
+/* 新建卡片：虚线框，和「选已有」在视觉上区分开 */
+.cp-sop-new {
+  border-style: dashed;
+  background: transparent;
+}
+.cp-sop-new .cp-sop-name {
+  color: var(--ds-primary);
+}
+
 .cp-sop-name {
   font-weight: 600;
   font-size: 0.95rem;
+}
+
+/* 标题行：名字靠左，删除靠右 */
+.cp-sop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cp-sop-head .cp-sop-name {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 删除平时不显眼，hover 卡片才浮出来 —— 别让「选一份开始对话」变成删按钮面板 */
+.cp-sop-act {
+  flex: none;
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: var(--ds-text-dim);
+  padding: 1px 6px;
+  border-radius: var(--ds-r-sm, 4px);
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s, background 0.15s;
+}
+.cp-sop:hover .cp-sop-act,
+.cp-sop-act:focus-visible {
+  opacity: 1;
+}
+.cp-sop-act:hover {
+  color: var(--ds-text-strong);
+  background: var(--ds-fill, rgba(127, 127, 127, 0.12));
+}
+.cp-sop-del:hover {
+  color: var(--ds-danger, #d9534f);
+  background: var(--ds-danger-bg, rgba(217, 83, 79, 0.1));
 }
 .cp-sop-meta {
   font-size: 0.75rem;
@@ -176,7 +287,6 @@ function submit(): void {
 .cp-empty {
   color: var(--ds-text-dim);
   font-size: 0.88rem;
-  padding: 24px 0;
 }
 
 .cp-form {

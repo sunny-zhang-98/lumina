@@ -211,6 +211,18 @@ export function patchSopMode(
   })
 }
 
+/**
+ * 删掉一份 SOP 的整个目录。**不可恢复**，调用方必须先二次确认。
+ *
+ * 只删磁盘上的文件，不动数据库：已绑这条 SOP 的会话记录还在，
+ * 只是它们之后再加载就找不到 spec 了。
+ */
+export function deleteSop(name: string): Promise<{ deleted: boolean; name: string }> {
+  return req<{ deleted: boolean; name: string }>(`/api/sops/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+  })
+}
+
 // ── 运行态（这两条没变，仍然按 session 查） ──
 
 export interface FlowChoice {
