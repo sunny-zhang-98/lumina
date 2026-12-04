@@ -64,13 +64,16 @@ impl Tool for FlowGetMode {
             mode.name.as_str()
         };
 
-        let mut auto: Vec<&str> = Vec::new();
-        let mut ask: Vec<&str> = Vec::new();
+        // 报给模型的一律是 **API 名**（下划线），和 `tool.list` / `tool_use` 一致；
+        // 表里的 key 是内部名（带点），只在内部查表用，不往外抛。
+        let mut auto: Vec<String> = Vec::new();
+        let mut ask: Vec<String> = Vec::new();
         for (tool, is_auto) in &mode.tool_auto_run {
+            let api = crate::tools::to_api_name(tool);
             if *is_auto {
-                auto.push(tool);
+                auto.push(api);
             } else {
-                ask.push(tool);
+                ask.push(api);
             }
         }
         // 名字排序：同一份模式每次报出来的顺序必须一致，否则模型会把它
@@ -92,10 +95,10 @@ impl Tool for FlowGetMode {
 
         // 危险策略是**全局的**、不归某个模式 —— 但要报，因为它才是真正会让
         // 免确认工具被拦下来的那层，不说清楚模型会以为「免确认 = 一定放行」。
-        let mut danger_tools: Vec<&str> = mode
+        let mut danger_tools: Vec<String> = mode
             .global_danger
             .iter()
-            .map(|p| p.tool.as_str())
+            .map(|p| crate::tools::to_api_name(&p.tool))
             .filter(|t| !t.is_empty())
             .collect();
         danger_tools.sort_unstable();
@@ -116,7 +119,7 @@ impl Tool for FlowGetMode {
 }
 
 /// 逗号连接；空表给一个明确的占位，别留一行空白让人以为是漏了。
-fn join_or_none(items: &[&str]) -> String {
+fn join_or_none(items: &[String]) -> String {
     if items.is_empty() {
         "（无）".to_string()
     } else {
@@ -174,12 +177,12 @@ mod tests {
         assert!(out.content.contains("当前模式：只读"), "{}", out.content);
         // 排序后在报错里也是这个顺序
         assert!(
-            out.content.contains("fs.list_dir、fs.read_file"),
+            out.content.contains("fs_list_dir、fs_read_file"),
             "{}",
             out.content
         );
         assert!(
-            out.content.contains("需确认（1 个）：fs.run_command"),
+            out.content.contains("需确认（1 个）：fs_run_command"),
             "{}",
             out.content
         );
@@ -207,7 +210,7 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            out.content.contains("危险策略覆盖：fs.run_command"),
+            out.content.contains("危险策略覆盖：fs_run_command"),
             "{}",
             out.content
         );
@@ -216,6 +219,45 @@ mod tests {
             "{}",
             out.content
         );
+    }
+
+    /// 报给模型的是 API 名（下划线），不是内部名（带点）—— 模型拿内部名去
+    /// `tool_use` 会直接查不到工具。
+    #[tokio::test]
+    async fn reports_api_names() {
+        let mut mode = ModeConfig {
+            name: "只读".into(),
+            ..Default::default()
+        };
+        mode.tool_auto_run.insert("gitlab.create_issue".into(), true);
+        mode.tool_auto_run.insert("fs.read_file".into(), false);
+        mode.global_danger.push(crate::agent::policy::Policy {
+            name: "rm".into(),
+            tool: "fs.run_command".into(),
+            kind: "danger".into(),
+            script: "function check(p) return 'safe' end".into(),
+        });
+
+        let out = FlowGetMode
+            .execute_with(serde_json::json!({}), &ctx_with(Some(mode)))
+            .await
+            .unwrap();
+        assert!(
+            out.content.contains("免确认（1 个）：gitlab_create_issue"),
+            "{}",
+            out.content
+        );
+        assert!(
+            out.content.contains("需确认（1 个）：fs_read_file"),
+            "{}",
+            out.content
+        );
+        assert!(
+            out.content.contains("危险策略覆盖：fs_run_command"),
+            "{}",
+            out.content
+        );
+        assert!(!out.content.contains('.'), "不应出现内部名: {}", out.content);
     }
 
     /// 模式名空着（YAML 里漏写）时给占位，不要报出一行「当前模式：」。
