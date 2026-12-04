@@ -41,10 +41,9 @@ use std::sync::Mutex;
 
 /// `run_command` 的默认超时。
 ///
-/// 25 秒是原来客户端时期定的（要明显小于主系统下发 `invoke` 的 30 秒）。现在内置了，
-/// 没有那道 RPC 超时，但保留这个数仍然合理：桌面版用户等一条命令不该超过它，
-/// 真要跑长任务应该在别处开终端。
-pub const COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
+/// 原来是 25 秒（要明显小于主系统下发 `invoke` 的 30 秒）。现在内置了，没有那道
+/// RPC 超时，25 秒对 `cargo build`、`pnpm install` 这类命令太容易踩线，放宽到 10 分钟。
+pub const COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// 沙箱缓存。同一个根只 `canonicalize` 一次。
 ///
