@@ -144,6 +144,6 @@ pub(crate) async fn session_context_tokens(
     State(state): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, String> {
-    let total = context_token_estimate(&state.sea_db, id).await?;
+    let total = context_token_estimate(&state.sea_db, id, &state.registry).await?;
     Ok(Json(serde_json::json!({ "total": total })))
 }

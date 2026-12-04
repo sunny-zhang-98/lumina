@@ -159,7 +159,12 @@ impl<'a> AgentLoop<'a> {
             .rev()
             .find(|m| m.role == "assistant")
             .map(|m| m.id.to_string());
-        self.messages = apply_actions(&msgs, session.win_from, session.win_summarize);
+        self.messages = apply_actions(
+            &msgs,
+            session.win_from,
+            session.win_summarize,
+            &env.state.registry,
+        );
         Ok(())
     }
 

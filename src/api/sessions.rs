@@ -61,8 +61,12 @@ pub(crate) async fn get_session(
     // 「这次到底喂了什么」：上下文视图。前端「只看未排除」直接照它渲染 ——
     // 简写 / 压缩的轮会是一条合成文本，而不是原消息（否则会出现「用户消息
     // 留着、助手消息不见了」的错觉）。
-    let context_messages =
-        crate::agent::context_entries(&messages, session.win_from, session.win_summarize);
+    let context_messages = crate::agent::context_entries(
+        &messages,
+        session.win_from,
+        session.win_summarize,
+        &state.registry,
+    );
 
     // 实时开关：内存态，会话没有 run 时也会被创建，所以这里总能拿到
     let live = state.runs.live(&id, &state).await;

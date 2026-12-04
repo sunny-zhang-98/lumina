@@ -1,7 +1,9 @@
 use crate::models::agent_types::AnthropicMessage;
 use crate::models::session::Message;
 use crate::repositories::session::{MessageRepository, SessionRepository};
+use crate::tools::ToolRegistry;
 use sea_orm::DatabaseConnection;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -113,8 +115,9 @@ pub(super) fn apply_actions(
     msgs: &[Message],
     win_from: i32,
     win_summarize: i32,
+    registry: &ToolRegistry,
 ) -> Vec<AnthropicMessage> {
-    convert_messages(&render_messages(msgs, win_from, win_summarize))
+    convert_messages(&render_messages(msgs, win_from, win_summarize, registry))
 }
 
 /// 一轮的最终处置。**判定只在这里做**，渲染与「上下文视图」都调它，不各写一份。
@@ -136,6 +139,7 @@ fn disposition(
     win_from: i32,
     win_summarize: i32,
     turn_msgs: &[Message],
+    registry: &ToolRegistry,
 ) -> TurnDisposition {
     match anchor.action.as_deref() {
         Some("keep") => TurnDisposition::Keep,
@@ -147,13 +151,13 @@ fn disposition(
         Some("summarize") => match anchor.summarize_text.as_deref().filter(|s| !s.is_empty()) {
             Some(text) => TurnDisposition::Digest(text.to_string()),
             // 与窗口简写同一条路：标记只写 action，文本在渲染时现算（不写库、不排队）
-            None => TurnDisposition::Summarize(summarize_turn(turn_msgs)),
+            None => TurnDisposition::Summarize(summarize_turn(turn_msgs, registry)),
         },
         None => {
             if turn_no <= win_from {
                 TurnDisposition::Exclude
             } else if turn_no <= win_summarize {
-                TurnDisposition::Summarize(summarize_turn(turn_msgs))
+                TurnDisposition::Summarize(summarize_turn(turn_msgs, registry))
             } else {
                 TurnDisposition::Keep
             }
@@ -164,7 +168,12 @@ fn disposition(
 
 /// 渲染（窗口 + 标记 + 清洗）后的消息列表，未转成 AnthropicMessage。
 /// 供 `apply_actions` 与 token 估算共用。
-fn render_messages(msgs: &[Message], win_from: i32, win_summarize: i32) -> Vec<Message> {
+fn render_messages(
+    msgs: &[Message],
+    win_from: i32,
+    win_summarize: i32,
+    registry: &ToolRegistry,
+) -> Vec<Message> {
     let by_id: HashMap<Uuid, &Message> = msgs.iter().map(|m| (m.id, m)).collect();
     let turns = split_turns(msgs);
     let mut out: Vec<Message> = Vec::new();
@@ -175,7 +184,14 @@ fn render_messages(msgs: &[Message], win_from: i32, win_summarize: i32) -> Vec<M
             continue;
         };
         let turn_msgs = collect_turn(t, &by_id);
-        match disposition(anchor, turn_no, win_from, win_summarize, &turn_msgs) {
+        match disposition(
+            anchor,
+            turn_no,
+            win_from,
+            win_summarize,
+            &turn_msgs,
+            registry,
+        ) {
             TurnDisposition::Keep => render_keep(&mut out, t, &by_id),
             TurnDisposition::Exclude => render_exclude(&mut out, t, &by_id),
             TurnDisposition::Summarize(text) | TurnDisposition::Digest(text) => {
@@ -231,7 +247,12 @@ pub struct ContextEntry {
 /// 与 [`render_messages`] 共用 [`disposition`] 判定，所以看到的 == 喂进去的：
 /// 简写 / 压缩的轮显示成**一条合成的只读消息**，而不是原消息，也不会出现
 /// 「用户消息留着、助手消息全没了」。
-pub fn context_entries(msgs: &[Message], win_from: i32, win_summarize: i32) -> Vec<ContextEntry> {
+pub fn context_entries(
+    msgs: &[Message],
+    win_from: i32,
+    win_summarize: i32,
+    registry: &ToolRegistry,
+) -> Vec<ContextEntry> {
     let by_id: HashMap<Uuid, &Message> = msgs.iter().map(|m| (m.id, m)).collect();
     let turns = split_turns(msgs);
     let mut out: Vec<ContextEntry> = Vec::new();
@@ -248,7 +269,14 @@ pub fn context_entries(msgs: &[Message], win_from: i32, win_summarize: i32) -> V
             continue;
         };
         let turn_msgs = collect_turn(t, &by_id);
-        match disposition(anchor, turn_no, win_from, win_summarize, &turn_msgs) {
+        match disposition(
+            anchor,
+            turn_no,
+            win_from,
+            win_summarize,
+            &turn_msgs,
+            registry,
+        ) {
             TurnDisposition::Keep => {
                 for id in &t.db_ids {
                     let Some(m) = by_id.get(id) else { continue };
@@ -336,11 +364,11 @@ fn collect_turn(t: &TurnSpan, by_id: &HashMap<Uuid, &Message>) -> Vec<Message> {
 /// 助手文本的首尾截断长度：开头 / 结尾各取这么多字。
 const ASSISTANT_EDGE: usize = 200;
 
-/// 把一轮消息压成一行「工具简写」文本（summarize 动作 / 窗口简写层）。
+/// 把一轮消息压成一段「工具简写」文本（summarize 动作 / 窗口简写层）。
 ///
-/// 纯规则变换，不调模型：留完整的用户意图、调用了哪些工具，
-/// 以及助手首个文本的开头与结尾各一段。
-fn summarize_turn(msgs: &[Message]) -> String {
+/// 纯规则变换，不调模型：留完整的用户意图、调用了哪些工具（按工具的
+/// `params_text` 渲染成一句人话），以及助手首个文本的开头与结尾各一段。
+fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
     let mut intent = String::new();
     let mut tools: Vec<String> = Vec::new();
     let mut reply = String::new();
@@ -356,8 +384,9 @@ fn summarize_turn(msgs: &[Message]) -> String {
                     }
                 }
                 "tool_use" => {
-                    let name = b["name"].as_str().unwrap_or("工具").replacen('_', ".", 1);
-                    tools.push(name);
+                    let api = b["name"].as_str().unwrap_or("");
+                    let input = &b["input"];
+                    tools.push(render_tool_call(registry, api, input));
                 }
                 "tool_result" => {}
                 _ => {}
@@ -370,12 +399,42 @@ fn summarize_turn(msgs: &[Message]) -> String {
         parts.push(format!("用户：{intent}"));
     }
     if !tools.is_empty() {
-        parts.push(format!("调用 {}", tools.join("、")));
+        parts.push(format!("调用：\n{}", tools.join("\n")));
     }
     if !reply.is_empty() {
         parts.push(format!("助手：{}", head_tail(&reply)));
     }
     parts.join("\n")
+}
+
+/// 一次工具调用压成一行：`fs.read_file: 读取 src/main.rs`。
+///
+/// 前缀是 **API 名**（下划线，和 `tool_use` 里写的、`tool_list` 报的同一套）。
+/// 模板取工具自己的 `params_text`，语法与前端 `toolTemplate.ts` 同源
+/// （`{{ var }}` + `{% if var %}`）；没有模板或渲染失败就只留工具名。
+fn render_tool_call(registry: &ToolRegistry, api_name: &str, input: &Value) -> String {
+    let Some(tool) = registry.lookup_by_api_name(api_name) else {
+        return api_name.to_string();
+    };
+    let template = &tool.def().params_text;
+    if template.trim().is_empty() {
+        return api_name.to_string();
+    }
+    match render_params_text(template, input) {
+        Some(s) if !s.trim().is_empty() => format!("{api_name}: {}", s.trim()),
+        _ => api_name.to_string(),
+    }
+}
+
+/// 用 tera 渲染 `params_text`。模板写错不该让整轮简写失败，出错就退回工具名。
+fn render_params_text(template: &str, input: &Value) -> Option<String> {
+    let mut ctx = tera::Context::new();
+    if let Some(obj) = input.as_object() {
+        for (k, v) in obj {
+            ctx.insert(k, v);
+        }
+    }
+    tera::Tera::one_off(template, &ctx, false).ok()
 }
 
 /// 取文本首尾各 `ASSISTANT_EDGE` 字，中间省略；不够长则原样返回。
@@ -500,6 +559,7 @@ fn estimate_message_tokens(m: &Message) -> i64 {
 pub async fn context_token_estimate(
     db: &DatabaseConnection,
     session_id: Uuid,
+    registry: &ToolRegistry,
 ) -> Result<i64, String> {
     let session = SessionRepository::find_by_id(db, session_id)
         .await
@@ -509,7 +569,7 @@ pub async fn context_token_estimate(
     let msgs = MessageRepository::find_path(db, session_id, session.active_branch_id, false)
         .await
         .map_err(|e| format!("db: {e}"))?;
-    let rendered = render_messages(&msgs, session.win_from, session.win_summarize);
+    let rendered = render_messages(&msgs, session.win_from, session.win_summarize, registry);
     Ok(rendered.iter().map(estimate_message_tokens).sum())
 }
 
@@ -610,7 +670,7 @@ mod tests {
         msgs[4].summarize_text = Some("[摘要3]".into());
 
         // 窗口传 0/0：这一条只测锚点标记，不要让轮次窗口也参与裁剪。
-        let out = apply_actions(&msgs, 0, 0);
+        let out = apply_actions(&msgs, 0, 0, &ToolRegistry::default());
         assert_eq!(out.len(), 3);
         assert_eq!(out[0].role, "user");
         assert_eq!(out[1].role, "assistant");
