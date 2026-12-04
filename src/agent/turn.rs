@@ -88,8 +88,10 @@ pub async fn start_turn(
     if req.wait_for_idle {
         wait_until_idle(state, session_id).await;
     }
+    // 状态先读齐 —— `start` 只要 `live`，读库这一步归这里。
+    let live = state.runs.live(&session_id, state).await;
     let guard = loop {
-        match state.runs.start(session_id) {
+        match state.runs.start(Arc::clone(&live)) {
             Ok(g) => break g,
             Err(_) => {
                 if !req.wait_for_idle {
@@ -139,7 +141,11 @@ pub async fn start_turn(
         let resolver = state.model_resolver.read().await;
         let model_id = req
             .model_id
-            .or_else(|| sop_config.as_ref().and_then(|rc| rc.default_model_id.clone()))
+            .or_else(|| {
+                sop_config
+                    .as_ref()
+                    .and_then(|rc| rc.default_model_id.clone())
+            })
             .unwrap_or_else(|| resolver.default_model_id.clone());
         let entry = resolver
             .resolve(&model_id)
@@ -156,7 +162,7 @@ pub async fn start_turn(
     //
     // 先把会话状态从库里读齐（`sop_name` / 工作目录 / 模式）—— loop 每轮要现读
     // 这些（改目录立即生效），不能指望它们在内存里已经就位。
-    state.runs.load(session_id, state).await;
+    state.runs.live(&session_id, state).await;
 
     let spec = super::env::RunSpec {
         session_id,

@@ -12,13 +12,13 @@ mod repositories;
 mod sop;
 mod tools;
 
-use models::agent_types::{LlmClient, SopConfig};
 use axum::{
     extract::Request,
     response::Response,
     routing::{get, patch, post, put},
     Router,
 };
+use models::agent_types::{LlmClient, SopConfig};
 use rust_embed::RustEmbed;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Notify;
@@ -44,7 +44,9 @@ async fn log_errors(req: Request, next: axum::middleware::Next) -> Response {
 
     // 响应体得先读出来才能打日志，读完再包回去。
     let (parts, body) = resp.into_parts();
-    let bytes = axum::body::to_bytes(body, 64 * 1024).await.unwrap_or_default();
+    let bytes = axum::body::to_bytes(body, 64 * 1024)
+        .await
+        .unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes);
     eprintln!("❌ {method} {path} -> {status}: {text}");
     Response::from_parts(parts, axum::body::Body::from(bytes))
@@ -214,9 +216,15 @@ impl AppState {
     /// 漏填一处就变成「工具报没有工作目录」，而错误现场离漏填的地方很远。
     /// loop 内部走的是 `agent::RunEnv::tool_context`，同一个构造函数。
     ///
-    /// 工作目录由调用方先与库对齐（`live.ensure_workspace_root`）。
+    /// 工作目录由调用方先与库对齐（`runs.live(...).await`）。
+    ///
+    /// 同步取：拿不到就是调用方漏了那一步对齐。
     pub(crate) fn tool_context(&self, session_id: Uuid, tool_use_id: &str) -> tools::ToolContext {
-        let live = self.runs.live(&session_id);
+        let live = self
+            .runs
+            .sessions
+            .get(session_id)
+            .expect("AppState::tool_context：调用方必须先 runs.live() 读齐会话状态");
         tools::ToolContext::new(
             session_id.to_string(),
             tool_use_id,
@@ -350,7 +358,10 @@ async fn main() {
     // 之前排查「本机工具不见了」时最费时间的一步就是要先确定这一点。
     println!("🔧 内置工具 {} 个", registry.len());
 
-    let plugin_manager = Arc::new(plugins::PluginManager::new(registry.clone(), sea_db.clone()));
+    let plugin_manager = Arc::new(plugins::PluginManager::new(
+        registry.clone(),
+        sea_db.clone(),
+    ));
 
     // 启动时**不做**任何插件恢复：v2 里工具来自活连接，没有可恢复的东西。
     // v1 的 `restore_from_db` 会按库里的清单凭空重建工具、指向一个可能早已不在的
@@ -419,33 +430,29 @@ async fn main() {
     //
     // 监听起不来不算致命：接口每次现扫盘，读写都不受影响，只是内存快照要等
     // 手动 `POST /api/sops/reload` 才更新。所以这里只告警，不中断启动。
-    if let Err(e) = sop::watch::spawn(
-        state.sops.clone(),
-        state.sop_changed_tx.clone(),
-        {
-            let registry = state.registry.clone();
-            let sops = state.sops.clone();
-            move |name: &str| {
-                // 脚本可能被删了：先摘掉这份 SOP 名下所有 `lua.*`，
-                // 再按新内容重新注册，避免删掉的工具留在 registry 里。
-                let gone: Vec<String> = registry
-                    .all_names()
-                    .into_iter()
-                    .filter(|n| n.starts_with("lua."))
-                    .filter(|n| {
-                        sops.get(name)
-                            .is_some_and(|s| !s.spec.scripts.contains_key(&n["lua.".len()..]))
-                    })
-                    .collect();
-                for n in gone {
-                    registry.unregister(&n);
-                }
-                if let Some(sop) = sops.get(name) {
-                    tools::luatool::sync_spec(&registry, &sops, &sop.spec);
-                }
+    if let Err(e) = sop::watch::spawn(state.sops.clone(), state.sop_changed_tx.clone(), {
+        let registry = state.registry.clone();
+        let sops = state.sops.clone();
+        move |name: &str| {
+            // 脚本可能被删了：先摘掉这份 SOP 名下所有 `lua.*`，
+            // 再按新内容重新注册，避免删掉的工具留在 registry 里。
+            let gone: Vec<String> = registry
+                .all_names()
+                .into_iter()
+                .filter(|n| n.starts_with("lua."))
+                .filter(|n| {
+                    sops.get(name)
+                        .is_some_and(|s| !s.spec.scripts.contains_key(&n["lua.".len()..]))
+                })
+                .collect();
+            for n in gone {
+                registry.unregister(&n);
             }
-        },
-    ) {
+            if let Some(sop) = sops.get(name) {
+                tools::luatool::sync_spec(&registry, &sops, &sop.spec);
+            }
+        }
+    }) {
         eprintln!("⚠️ SOP 文件监听未启用（外部改动需手动 POST /api/sops/reload）: {e}");
     }
 
@@ -461,31 +468,49 @@ async fn main() {
             "/api/config/providers",
             get(api::config::get_providers).put(api::config::put_providers),
         )
-        .route("/api/chat/message", axum::routing::post(api::chat::post_message))
+        .route(
+            "/api/chat/message",
+            axum::routing::post(api::chat::post_message),
+        )
         .route("/api/chat/stream", get(api::chat::chat_stream))
-        .route("/api/chat/approve", axum::routing::post(api::chat::approve_tool))
+        .route(
+            "/api/chat/approve",
+            axum::routing::post(api::chat::approve_tool),
+        )
         .route("/api/chat/abort", axum::routing::post(api::chat::abort_run))
         // 流程存 SOP 文件里：整张图的读写走 /api/sops/{name}，这里只留运行时。
-        .route("/api/roles/{id}/start", axum::routing::post(api::flows::start_flow))
+        .route(
+            "/api/roles/{id}/start",
+            axum::routing::post(api::flows::start_flow),
+        )
         .route("/api/flows/next", axum::routing::post(api::flows::next))
         .route("/api/flows/state/{session_id}", get(api::flows::flow_state))
         .route("/api/ws", get(api::ws::agent_ws))
         .route("/api/preview", get(api::chat::tool_preview))
         .route("/api/tools", get(api::tools::list_tools))
         .route("/api/plugins", get(api::plugins::list_plugins))
-        .route("/api/plugins/{plugin_id}", axum::routing::delete(api::plugins::forget_plugin))
+        .route(
+            "/api/plugins/{plugin_id}",
+            axum::routing::delete(api::plugins::forget_plugin),
+        )
         .route(
             "/api/plugins/{plugin_id}/state-probe",
             axum::routing::post(api::plugins::probe_plugin_states),
         )
         .route("/api/plugin-ws", get(api::plugins::plugin_ws))
-        .route("/api/instructions", get(api::instructions::list).post(api::instructions::create))
+        .route(
+            "/api/instructions",
+            get(api::instructions::list).post(api::instructions::create),
+        )
         .route("/api/instructions/suggest", get(api::instructions::suggest))
         .route(
             "/api/instructions/{id}",
             patch(api::instructions::update).delete(api::instructions::remove),
         )
-        .route("/api/instructions/{id}/use", axum::routing::post(api::instructions::touch))
+        .route(
+            "/api/instructions/{id}/use",
+            axum::routing::post(api::instructions::touch),
+        )
         .route("/api/sops", get(api::sops::list_sops))
         .route("/api/sops/reload", post(api::sops::reload_sops))
         .route(
@@ -495,7 +520,10 @@ async fn main() {
                 .delete(api::sops::delete_sop),
         )
         // 专用写接口：每个编辑面只改自己那段，避免「保存 A 把 B 抹了」。
-        .route("/api/sops/{name}/meta", axum::routing::patch(api::sops::patch_meta))
+        .route(
+            "/api/sops/{name}/meta",
+            axum::routing::patch(api::sops::patch_meta),
+        )
         .route(
             "/api/sops/{name}/modes/{mode_id}",
             axum::routing::patch(api::sops::patch_mode),
@@ -508,24 +536,51 @@ async fn main() {
             "/api/lua-tools/{name}",
             put(api::lua_tools::update).delete(api::lua_tools::delete),
         )
-        .route("/api/sessions", get(api::sessions::list_sessions).post(api::sessions::create_session))
-        .route("/api/sessions/{id}", get(api::sessions::get_session).delete(api::sessions::delete_session))
-        .route("/api/sessions/{id}/state-selection", put(api::sessions::set_state_selection))
-        .route("/api/sessions/{id}/trust-level", put(api::sessions::set_trust_level))
+        .route(
+            "/api/sessions",
+            get(api::sessions::list_sessions).post(api::sessions::create_session),
+        )
+        .route(
+            "/api/sessions/{id}",
+            get(api::sessions::get_session).delete(api::sessions::delete_session),
+        )
+        .route(
+            "/api/sessions/{id}/state-selection",
+            put(api::sessions::set_state_selection),
+        )
+        .route(
+            "/api/sessions/{id}/trust-level",
+            put(api::sessions::set_trust_level),
+        )
         .route("/api/sessions/{id}/live", patch(api::sessions::set_live))
         // 选工作目录用的只读目录浏览。**不受会话沙箱限制** —— 选目录的时候
         // 恰恰还没有目录。详见 `api/fs.rs` 的模块头。
         .route("/api/fs/list", get(api::fs::list_dirs))
-        .route("/api/sessions/{id}/turns", get(api::sessions::list_session_turns))
-        .route("/api/sessions/{id}/context-tokens", get(api::actions::session_context_tokens))
-        .route("/api/messages/actions", put(api::actions::set_message_actions))
-        .route("/api/messages/{id}/action", put(api::actions::set_message_action))
+        .route(
+            "/api/sessions/{id}/turns",
+            get(api::sessions::list_session_turns),
+        )
+        .route(
+            "/api/sessions/{id}/context-tokens",
+            get(api::actions::session_context_tokens),
+        )
+        .route(
+            "/api/messages/actions",
+            put(api::actions::set_message_actions),
+        )
+        .route(
+            "/api/messages/{id}/action",
+            put(api::actions::set_message_action),
+        )
         .route("/api/sessions/{id}/windows", put(api::actions::set_windows))
         .route(
             "/api/sessions/{id}/branches",
             get(api::branches::list_branches).post(api::branches::create_branch),
         )
-        .route("/api/sessions/{id}/active-branch", put(api::branches::set_active_branch))
+        .route(
+            "/api/sessions/{id}/active-branch",
+            put(api::branches::set_active_branch),
+        )
         .route("/api/sessions/{id}/path", get(api::branches::session_path))
         .route("/api/trust-levels", get(api::misc::list_trust_levels))
         .route(
@@ -537,11 +592,25 @@ async fn main() {
         .route("/api/exp/recent", get(experience_api::recent))
         .route("/api/exp/tags", get(experience_api::list_tags))
         .route("/api/exp/tags/stats", get(experience_api::tag_stats))
-        .route("/api/exp/tags/{id}", axum::routing::delete(experience_api::delete_tag))
+        .route(
+            "/api/exp/tags/{id}",
+            axum::routing::delete(experience_api::delete_tag),
+        )
         .route("/api/exp/search", get(experience_api::search))
-        .route("/api/exp/conclusions", get(experience_api::list_conclusions).post(experience_api::add_conclusion))
-        .route("/api/exp/conclusions/{id}", get(experience_api::conclusion_detail).put(experience_api::edit_conclusion).delete(experience_api::delete_conclusion))
-        .route("/api/exp/conclusions/{id}/status", axum::routing::post(experience_api::conclusion_status))
+        .route(
+            "/api/exp/conclusions",
+            get(experience_api::list_conclusions).post(experience_api::add_conclusion),
+        )
+        .route(
+            "/api/exp/conclusions/{id}",
+            get(experience_api::conclusion_detail)
+                .put(experience_api::edit_conclusion)
+                .delete(experience_api::delete_conclusion),
+        )
+        .route(
+            "/api/exp/conclusions/{id}/status",
+            axum::routing::post(experience_api::conclusion_status),
+        )
         // ── 灵感 / 目标（SeaORM，见 experience_graph_api.rs）──────────
         .route(
             "/api/exp/ideas",

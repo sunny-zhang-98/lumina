@@ -43,15 +43,28 @@ pub struct RunEnv {
 
 impl RunEnv {
     /// `live` 从 `state.runs` 取，保证与 API 层写的是同一份。
+    ///
+    /// 调用方必须**先** `state.runs.live(&session_id, &state).await` 把状态读齐；
+    /// 这里同步取，拿不到就是调用方漏了那一步（`expect` 直接炸出来，比悄悄
+    /// 用一个空壳继续跑好查）。
     pub fn bind(state: Arc<AppState>, tx: RunTx, spec: RunSpec) -> Self {
-        let live = state.runs.live(&spec.session_id);
-        Self { state, spec, tx, live }
+        let live = state
+            .runs
+            .sessions
+            .get(spec.session_id)
+            .expect("RunEnv::bind：调用方必须先 runs.live() 读齐会话状态");
+        Self {
+            state,
+            spec,
+            tx,
+            live,
+        }
     }
 
     /// 工具视角的只读快照。`whitelist` 是本轮裁决表（含工作模式），
     /// `tool.list` 靠它过滤；`mode` 给元工具报「当前模式 + 谁免确认」。
     ///
-    /// 调用方负责先 `runs.load(session_id, state)`，保证工作目录 / 模式已从库读齐。
+    /// 调用方负责先 `runs.live(&session_id, state).await`，保证工作目录 / 模式已从库读齐。
     pub fn tool_context(
         &self,
         tool_use_id: &str,

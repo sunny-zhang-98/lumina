@@ -94,7 +94,7 @@ pub(crate) async fn call_tool_once(
         return Err(format!("tool_call 节点要调的工具没注册: {tool}"));
     };
 
-    state.runs.load(session_id, state).await;
+    state.runs.live(&session_id, state).await;
     // 节点直调工具，不经元工具；授权表用不上（`tool.list` 在节点里也调不到）。
     let tctx = state.tool_context(session_id, &Uuid::new_v4().to_string());
 

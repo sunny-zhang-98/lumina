@@ -61,14 +61,11 @@ pub(crate) async fn get_session(
     // 「这次到底喂了什么」：上下文视图。前端「只看未排除」直接照它渲染 ——
     // 简写 / 压缩的轮会是一条合成文本，而不是原消息（否则会出现「用户消息
     // 留着、助手消息不见了」的错觉）。
-    let context_messages = crate::agent::context_entries(
-        &messages,
-        session.win_from,
-        session.win_summarize,
-    );
+    let context_messages =
+        crate::agent::context_entries(&messages, session.win_from, session.win_summarize);
 
     // 实时开关：内存态，会话没有 run 时也会被创建，所以这里总能拿到
-    let live = state.runs.live(&id);
+    let live = state.runs.live(&id, &state).await;
 
     // `null` = 这个会话跟随角色默认的勾选（与 `[]`「一个都不要」不同）
     let state_selection = SessionRepository::state_selection(&state.sea_db, id)
@@ -158,7 +155,7 @@ pub(crate) async fn set_live(
     Path(id): Path<Uuid>,
     Json(body): Json<LiveBody>,
 ) -> Result<Json<serde_json::Value>, String> {
-    let live = state.runs.live(&id);
+    let live = state.runs.live(&id, &state).await;
     if let Some(v) = body.thinking {
         live.thinking.store(v, std::sync::atomic::Ordering::Relaxed);
     }
@@ -371,14 +368,19 @@ pub(crate) async fn create_session(
         }
     };
 
-    let session =
-        SessionRepository::create_with_sop(&state.sea_db, title, sop_name, step_id)
-            .await
-            .map_err(|e| format!("db: {e}"))?;
+    let session = SessionRepository::create_with_sop(&state.sea_db, title, sop_name, step_id)
+        .await
+        .map_err(|e| format!("db: {e}"))?;
 
     // 内存态跟着写一份：agent loop 每轮从 `live` 现读 SOP 名，
     // 不写的话这一轮拿不到 prompt / tools。
-    *state.runs.live(&session.id).sop_name.write().unwrap() = sop_name.map(str::to_string);
+    *state
+        .runs
+        .live(&session.id, &state)
+        .await
+        .sop_name
+        .write()
+        .unwrap() = sop_name.map(str::to_string);
 
     // 默认工作模式：只写库。`load_mode` 每轮现读库，不读内存。
     if let Some(mid) = default_mode {
@@ -393,7 +395,13 @@ pub(crate) async fn create_session(
         Some(m) => m,
         None => state.model_resolver.read().await.default_model_id.clone(),
     };
-    *state.runs.live(&session.id).model_id.write().unwrap() = Some(model);
+    *state
+        .runs
+        .live(&session.id, &state)
+        .await
+        .model_id
+        .write()
+        .unwrap() = Some(model);
 
     Ok(Json(session))
 }
@@ -411,4 +419,3 @@ pub(crate) async fn delete_session(
     state.runs.drop_live(&id);
     Ok(Json(serde_json::json!({"ok": true})))
 }
-

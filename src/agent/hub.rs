@@ -114,7 +114,9 @@ impl Run {
             sinks.retain(|id, tx| {
                 let ok = tx.try_send((self.session_id, seq, ev.clone())).is_ok();
                 if !ok {
-                    eprintln!("⚠️ [hub] 连接 {id} 的队列拒收（满/已关），把它从 run 的订阅表里摘掉");
+                    eprintln!(
+                        "⚠️ [hub] 连接 {id} 的队列拒收（满/已关），把它从 run 的订阅表里摘掉"
+                    );
                 }
                 ok
             });
@@ -265,7 +267,6 @@ impl SessionLive {
     /// **这是「会话状态只有一份、且只在加载时读一次」的落点**：读齐之后，
     /// 只有「切换」会改它们（`set_mode`、改目录、改模型），其余地方直接读内存。
     pub async fn load_state(&self, state: &crate::AppState) {
-        
         use sea_orm::EntityTrait;
         let row = crate::repositories::session::entity::Entity::find_by_id(self.session_id)
             .one(&state.sea_db)
@@ -285,16 +286,14 @@ impl SessionLive {
         let cfg = sop_name
             .as_deref()
             .and_then(|n| crate::sop_config(state, n));
-        let mode = crate::agent::round_policy::load_mode(
-            &state.sops,
-            sop_name.as_deref(),
-            mode_id,
-            &cfg,
-        );
+        let mode =
+            crate::agent::round_policy::load_mode(&state.sops, sop_name.as_deref(), mode_id, &cfg);
         eprintln!(
             "-------------------------------- load state {}, {}, {}",
             sop_name.as_deref().unwrap_or("None"),
-            mode_id.map(|id| id.to_string()).unwrap_or("None".to_string()),
+            mode_id
+                .map(|id| id.to_string())
+                .unwrap_or("None".to_string()),
             workspace_root.as_deref().unwrap_or("None")
         );
 
@@ -304,8 +303,7 @@ impl SessionLive {
 
         // 空数组 / 反序列化失败都归成 `None`（跟随角色默认），和旧
         // `SessionSnapshot` 的行为一致：只有勾选里真有东西才覆盖。
-        *self.state_selection.write().unwrap() =
-            state_selection.filter(|v| !v.is_empty());
+        *self.state_selection.write().unwrap() = state_selection.filter(|v| !v.is_empty());
     }
 
     pub fn thinking(&self) -> bool {
@@ -364,40 +362,20 @@ impl SessionTable {
     pub async fn create(&self, session_id: Uuid, state: &crate::AppState) -> Arc<SessionLive> {
         let live = Arc::new(SessionLive::new(session_id));
         live.load_state(state).await;
-        Arc::clone(
-            self.map
-                .lock()
-                .unwrap()
-                .entry(session_id)
-                .or_insert(live),
-        )
-    }
-
-    /// 取（必要时创建）某会话的状态。**同步，只建壳不查库**。
-    ///
-    /// 给那些「会话一定已经存在 / 不关心状态」的调用方用；要状态的走
-    /// [`SessionTable::load_or_create`]。
-    pub fn get_or_create(&self, session_id: Uuid) -> Arc<SessionLive> {
-        Arc::clone(
-            self.map
-                .lock()
-                .unwrap()
-                .entry(session_id)
-                .or_insert_with(|| Arc::new(SessionLive::new(session_id))),
-        )
+        Arc::clone(self.map.lock().unwrap().entry(session_id).or_insert(live))
     }
 
     /// 取（必要时创建）某会话的状态，**保证状态已从库读齐**。
     ///
-    /// 会话首次被访问、或进程重启后第一次访问旧会话时，内存是空的 —— 这里
-    /// 查库补上。之后的调用走 `get` 命中缓存，不再查库。
+    /// **唯一的创建入口**：会话首次被访问、或进程重启后第一次访问旧会话时，
+    /// 内存是空的 —— 这里查库补上。命中缓存就直接返回，不重复查库：读齐只在
+    /// 第一次发生，之后只有「切换」会改这些字段。
     pub async fn load_or_create(
         &self,
         session_id: Uuid,
         state: &crate::AppState,
     ) -> Arc<SessionLive> {
         if let Some(existing) = self.get(session_id) {
-            existing.load_state(state).await;
             return existing;
         }
         self.create(session_id, state).await
@@ -413,7 +391,6 @@ impl SessionTable {
         self.map.lock().unwrap().values().cloned().collect()
     }
 }
-
 
 /// 活跃 run 表。`Clone` 是故意的：`RunGuard` 要拿着它才能在 Drop 里摘掉自己。
 #[derive(Clone, Default)]
@@ -439,10 +416,10 @@ impl RunManager {
     /// 同一会话已有 run 时**拒绝** —— 两个 loop 同时往一个会话写库会产生交错的
     /// 消息历史，`tool_use` / `tool_result` 的配对也会错乱。
     ///
-    /// **不查库**：起 run 只需要 `run` 槽和连接表，与会话状态无关。状态读齐
-    /// 由真正需要它的地方（loop 开始前）负责。
-    pub fn start(&self, session_id: Uuid) -> Result<RunGuard, String> {
-        let live = self.sessions.get_or_create(session_id);
+    /// **不查库**：起 run 只需要 `run` 槽和连接表，与会话状态无关。`live` 由
+    /// 调用方先 `runs.live(&id, state).await` 取好再传进来。
+    pub fn start(&self, live: Arc<SessionLive>) -> Result<RunGuard, String> {
+        let session_id = live.session_id;
         let mut slot = live.run.lock().unwrap();
         if let Some(existing) = slot.as_ref() {
             return Err(format!(
@@ -477,17 +454,10 @@ impl RunManager {
         live.run.lock().unwrap().clone()
     }
 
-    /// 取（必要时创建）某会话的运行时状态。**不做淘汰** —— 会话数量级下这点内存
-    /// 不值得引入过期策略。
-    ///
-    /// 只建壳、不查库；要「状态已从库读齐」的调用方用 [`RunManager::load`]。
-    pub fn live(&self, session_id: &Uuid) -> Arc<SessionLive> {
-        self.sessions.get_or_create(*session_id)
-    }
-
-    /// 取某会话的运行时状态，**保证 `sop_name` / `workspace_root` / 模式已从库读齐**。
-    pub async fn load(&self, session_id: Uuid, state: &crate::AppState) -> Arc<SessionLive> {
-        self.sessions.load_or_create(session_id, state).await
+    /// 取（必要时创建）某会话的运行时状态。**不做淘汰** —— 会话数量���下这点内存
+    /// 不值得引入过期策略。状态保证已从库读齐。
+    pub async fn live(&self, session_id: &Uuid, state: &crate::AppState) -> Arc<SessionLive> {
+        self.sessions.load_or_create(*session_id, state).await
     }
 
     /// 会话删了，顺手丢掉它的开关。
@@ -524,10 +494,7 @@ impl RunManager {
             return;
         };
         let mut slot = live.run.lock().unwrap();
-        let same = slot
-            .as_ref()
-            .map(|r| r.run_id() == run_id)
-            .unwrap_or(false);
+        let same = slot.as_ref().map(|r| r.run_id() == run_id).unwrap_or(false);
         if same {
             *slot = None;
         }

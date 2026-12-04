@@ -30,7 +30,7 @@ impl StepExecutor for SwitchModeExecutor {
         // 把新模式写进会话的运行时状态 —— **切完立即生效**，所有「要读模式」的
         // 地方（裁决、`flow.get_mode`、`tool.list` 的标注列）都从这一份读。
         // 先 `load` 保证 sop_name 已从库读齐，再解析出新模式，最后写回内存。
-        let live = state.runs.load(session_id, state).await;
+        let live = state.runs.live(&session_id, state).await;
         let sop_name = live.sop_name.read().unwrap().clone();
         let cfg = sop_name
             .as_deref()

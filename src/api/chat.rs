@@ -102,10 +102,16 @@ pub(crate) async fn tool_preview(
     // 只能查 `get`。用反了会静默拿不到工具、预览回空。
     let tool = if api_name == "tool.invoke" {
         let inner = input.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let params = input.get("params").cloned().unwrap_or_else(|| serde_json::json!({}));
+        let params = input
+            .get("params")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
         state.registry.get(inner).map(|t| (t, params))
     } else {
-        state.registry.lookup_by_api_name(&api_name).map(|t| (t, input))
+        state
+            .registry
+            .lookup_by_api_name(&api_name)
+            .map(|t| (t, input))
     };
     let Some((tool, input)) = tool else {
         return Ok(none);
@@ -116,7 +122,7 @@ pub(crate) async fn tool_preview(
     let Ok(sid) = uuid::Uuid::parse_str(&q.session_id) else {
         return Ok(none);
     };
-    state.runs.load(sid, &state).await;
+    state.runs.live(&sid, &state).await;
     // 只算预览，不执行元工具 —— 不需要真工具表和授权表。
     let ctx = state.tool_context(sid, &q.tool_use_id);
     let Some(outcome) = tool.preview(input, &ctx).await else {
@@ -167,7 +173,12 @@ pub(crate) async fn approve_tool(
         );
     }
 
-    if let Some(notify) = state.pending_notifies.lock().unwrap().get(&body.tool_use_id) {
+    if let Some(notify) = state
+        .pending_notifies
+        .lock()
+        .unwrap()
+        .get(&body.tool_use_id)
+    {
         notify.notify_one();
     }
 
@@ -315,7 +326,6 @@ pub(crate) async fn chat_stream(
     let session_id = Uuid::parse_str(sid)
         .map_err(|_| (StatusCode::BAD_REQUEST, "invalid session_id".to_string()))?;
 
-
     // ── 单会话单 run ──
     //
     // 已有对话在跑就**订阅它**，不再起第二个 loop。这顺带修掉了「刷新页面会另起一个
@@ -418,6 +428,3 @@ pub(crate) fn sse_response(
             .text("keep-alive"),
     )
 }
-
-
-

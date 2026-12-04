@@ -80,52 +80,56 @@ pub async fn collect_stream(
                     _ => {}
                 }
             }
-            Ok(SseData::ContentBlockDelta { delta, .. }) => {
-                match delta {
-                    Delta::TextDelta { text } => {
-                        current_text.push_str(&text);
-                        let _ = tx.send(SseEvent::TextDelta { text }).await;
+            Ok(SseData::ContentBlockDelta { delta, .. }) => match delta {
+                Delta::TextDelta { text } => {
+                    current_text.push_str(&text);
+                    let _ = tx.send(SseEvent::TextDelta { text }).await;
+                }
+                Delta::ThinkingDelta { thinking } => {
+                    let _ = tx
+                        .send(SseEvent::Thinking {
+                            thinking: thinking.clone(),
+                        })
+                        .await;
+                    if let Some(ContentBlock::Thinking { thinking: t, .. }) = all_content
+                        .iter_mut()
+                        .rev()
+                        .find(|b| matches!(b, ContentBlock::Thinking { .. }))
+                    {
+                        t.push_str(&thinking);
                     }
-                    Delta::ThinkingDelta { thinking } => {
-                        let _ = tx
-                            .send(SseEvent::Thinking {
-                                thinking: thinking.clone(),
-                            })
-                            .await;
-                        if let Some(ContentBlock::Thinking { thinking: t, .. }) =
-                            all_content.iter_mut().rev().find(|b| matches!(b, ContentBlock::Thinking { .. }))
-                        {
-                            t.push_str(&thinking);
-                        }
+                }
+                Delta::SignatureDelta { signature } => {
+                    if let Some(ContentBlock::Thinking { signature: s, .. }) = all_content
+                        .iter_mut()
+                        .rev()
+                        .find(|b| matches!(b, ContentBlock::Thinking { .. }))
+                    {
+                        *s = signature;
                     }
-                    Delta::SignatureDelta { signature } => {
-                        if let Some(ContentBlock::Thinking { signature: s, .. }) =
-                            all_content.iter_mut().rev().find(|b| matches!(b, ContentBlock::Thinking { .. }))
-                        {
-                            *s = signature;
-                        }
-                    }
-                    Delta::Unknown => {}
-                    Delta::InputJsonDelta { partial_json } => {
-                        if let Some(ContentBlock::ToolUse { input, .. }) =
-                            all_content.iter_mut().rev().find(|b| matches!(b, ContentBlock::ToolUse { .. }))
-                        {
-                            if let Some(current) = input.as_str() {
-                                let combined = format!("{current}{partial_json}");
-                                if let Ok(parsed) = serde_json::from_str::<Value>(&combined) {
-                                    *input = parsed;
-                                } else {
-                                    *input = serde_json::json!(combined);
-                                }
-                            } else if let Ok(parsed) = serde_json::from_str::<Value>(&partial_json) {
+                }
+                Delta::Unknown => {}
+                Delta::InputJsonDelta { partial_json } => {
+                    if let Some(ContentBlock::ToolUse { input, .. }) = all_content
+                        .iter_mut()
+                        .rev()
+                        .find(|b| matches!(b, ContentBlock::ToolUse { .. }))
+                    {
+                        if let Some(current) = input.as_str() {
+                            let combined = format!("{current}{partial_json}");
+                            if let Ok(parsed) = serde_json::from_str::<Value>(&combined) {
                                 *input = parsed;
                             } else {
-                                *input = serde_json::json!(partial_json);
+                                *input = serde_json::json!(combined);
                             }
+                        } else if let Ok(parsed) = serde_json::from_str::<Value>(&partial_json) {
+                            *input = parsed;
+                        } else {
+                            *input = serde_json::json!(partial_json);
                         }
                     }
                 }
-            }
+            },
             // 实测里这份 usage 是**完整快照**（input / cache / output 都带），
             // 而且 output_tokens 只在这里拿到 —— `message_start` 里那个恒为 0。
             Ok(SseData::MessageDelta { delta, usage }) => {
@@ -152,7 +156,6 @@ mod tests {
     use super::*;
     use crate::models::agent_types::TokenUsage;
     use futures::stream;
-    
 
     // 下面两条是**逐字节抓下来的真实载荷**（DeepSeek 的 Anthropic 兼容层，
     // 第二次调用 —— prompt 命中缓存）。不要「顺手简化」成手写的形状：
@@ -165,10 +168,13 @@ mod tests {
     /// 把几条原始 SSE 载荷喂进 `collect_stream`，返回结束状态。
     async fn collect(payloads: &[&str]) -> StreamOutcome {
         // 真跑的时候事件会推给各连接，这里没有连接，起个 run 只为拿到发送端。
-        let mgr = crate::agent::hub::RunManager::with_sessions(
-            crate::agent::hub::SessionTable::new(),
-        );
-        let guard = mgr.start(uuid::Uuid::new_v4()).unwrap();
+        let mgr =
+            crate::agent::hub::RunManager::with_sessions(crate::agent::hub::SessionTable::new());
+        let guard = mgr
+            .start(std::sync::Arc::new(crate::agent::hub::SessionLive::new(
+                uuid::Uuid::new_v4(),
+            )))
+            .unwrap();
         let tx = guard.tx();
         let events: Vec<Result<SseData, String>> = payloads
             .iter()
