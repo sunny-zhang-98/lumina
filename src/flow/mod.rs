@@ -21,20 +21,12 @@
 //! 会话级 `flow_lock`，拿不到就直接返回「正在推进」。
 
 pub mod executor;
-pub mod runner;
 
 use crate::models::flow::StepType;
 use crate::AppState;
 use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
-
-/// 造一个绑定到 `state` 的 `RunRunner`。执行器用它起消息循环 / 切模式 / 记场景。
-///
-/// 以前这在 `FlowCtx` 里预先造好；现在执行器直接拿 `AppState`，用时现造。
-pub fn runner(state: &Arc<AppState>) -> runner::AppRunRunner {
-    runner::AppRunRunner { state: Arc::clone(state) }
-}
 
 /// 执行器接口。返回「下一步要启动的端点」列表，空 = 无下游。
 #[async_trait::async_trait]
