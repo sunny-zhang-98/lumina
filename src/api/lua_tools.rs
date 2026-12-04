@@ -86,10 +86,7 @@ fn sync(state: &Arc<AppState>, sop_name: &str) {
 }
 
 /// GET /api/lua-tools[?sop=name]
-pub(crate) async fn list(
-    State(state): State<Arc<AppState>>,
-    Query(q): Query<ListQuery>,
-) -> R {
+pub(crate) async fn list(State(state): State<Arc<AppState>>, Query(q): Query<ListQuery>) -> R {
     let names = match q.sop.filter(|s| !s.trim().is_empty()) {
         Some(one) => vec![one],
         None => state.sops.names(),
@@ -129,10 +126,7 @@ fn empty_obj() -> Value {
 }
 
 /// POST /api/lua-tools
-pub(crate) async fn create(
-    State(state): State<Arc<AppState>>,
-    Json(b): Json<Body>,
-) -> R {
+pub(crate) async fn create(State(state): State<Arc<AppState>>, Json(b): Json<Body>) -> R {
     let name = b.name.trim().to_string();
     let full = crate::tools::luatool::full_name(&name).map_err(bad)?;
     if b.script.trim().is_empty() {
@@ -148,11 +142,18 @@ pub(crate) async fn create(
         return Err((StatusCode::NOT_FOUND, format!("SOP `{sop_name}` 不存在")));
     };
     if sop.spec.scripts.contains_key(&name) {
-        return Err((StatusCode::CONFLICT, format!("工具 `{full}` 在该 SOP 里已存在")));
+        return Err((
+            StatusCode::CONFLICT,
+            format!("工具 `{full}` 在该 SOP 里已存在"),
+        ));
     }
 
     let def = ScriptDef {
-        chinese_name: if b.chinese_name.is_empty() { name.clone() } else { b.chinese_name },
+        chinese_name: if b.chinese_name.is_empty() {
+            name.clone()
+        } else {
+            b.chinese_name
+        },
         group: b.group,
         description: b.description,
         parameters: b.parameters,
@@ -173,7 +174,9 @@ pub(crate) async fn create(
         .map_err(store_err)?;
     sync(&state, &sop_name);
 
-    Ok(Json(json!({ "sop": sop_name, "name": name, "full_name": full })))
+    Ok(Json(
+        json!({ "sop": sop_name, "name": name, "full_name": full }),
+    ))
 }
 
 /// PUT /api/lua-tools/{name}?sop=xxx
@@ -243,7 +246,9 @@ pub(crate) async fn update(
     }
     sync(&state, &sop_name);
 
-    Ok(Json(json!({ "sop": sop_name, "name": new_name, "full_name": full })))
+    Ok(Json(
+        json!({ "sop": sop_name, "name": new_name, "full_name": full }),
+    ))
 }
 
 /// DELETE /api/lua-tools/{name}?sop=xxx

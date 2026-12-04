@@ -22,8 +22,7 @@ impl ActiveModelBehavior for ActiveModel {}
 
 use crate::repositories::experience::goal;
 use sea_orm::{
-    ActiveModelTrait, DatabaseConnection, EntityTrait, QueryOrder, Set,
-    TransactionTrait,
+    ActiveModelTrait, DatabaseConnection, EntityTrait, QueryOrder, Set, TransactionTrait,
 };
 
 /// 记一条灵感，返回新 id。
@@ -73,8 +72,19 @@ pub async fn promote(
     db.transaction::<_, i32, sea_orm::DbErr>(move |txn| {
         Box::pin(async move {
             Entity::delete_by_id(idea_id).exec(txn).await?;
-            let goal_id =
-                goal::create(txn, &title, &description, expected_value, 0.0, 0.0, None, None, None, None).await?;
+            let goal_id = goal::create(
+                txn,
+                &title,
+                &description,
+                expected_value,
+                0.0,
+                0.0,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await?;
             Ok(goal_id)
         })
     })

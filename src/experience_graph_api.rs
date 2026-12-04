@@ -44,7 +44,9 @@ pub async fn create_idea(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CreateIdeaBody>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let id = idea::create(&state.sea_db, &body.content).await.map_err(db_err)?;
+    let id = idea::create(&state.sea_db, &body.content)
+        .await
+        .map_err(db_err)?;
     Ok(Json(json!({ "id": id })))
 }
 

@@ -23,12 +23,12 @@
 
 pub(crate) mod frame;
 
+use crate::models::agent_types::SseEvent;
 use crate::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::response::IntoResponse;
 use frame::{ClientFrame, ServerFrame};
-use crate::models::agent_types::SseEvent;
 use futures::stream::SplitSink;
 use futures::{SinkExt, StreamExt};
 use std::sync::Arc;
@@ -49,7 +49,6 @@ const PING_INTERVAL: Duration = Duration::from_secs(15);
 /// 3 × `PING_INTERVAL`：容忍两次丢包/卡顿。超过就主动关 —— 否则小工和出口队列
 /// 会一起泄漏，而且用户看着「连着」其实什么都收不到。
 const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
-
 
 /// 出站队列容量。小工和插件转发共用 —— 满了会阻塞最慢的那个生产者，而 loop 本身
 /// 用的是无界 `Vec`，不受影响（背压不会传染给 LLM 调用）。
@@ -86,7 +85,10 @@ async fn run_connection(socket: WebSocket, state: Arc<AppState>) {
             })
             .collect();
         let conn_id = state.runs.register_conn(run_tx);
-        eprintln!("🔌 [ws] 连接 {conn_id} 已登记，待补历史 run 数={}", snapshot.len());
+        eprintln!(
+            "🔌 [ws] 连接 {conn_id} 已登记，待补历史 run 数={}",
+            snapshot.len()
+        );
 
         let worker_tx = up_tx.clone();
         tokio::spawn(async move {
@@ -96,14 +98,22 @@ async fn run_connection(socket: WebSocket, state: Arc<AppState>) {
                     if seq > upto {
                         break; // 这一条登记后已经推过来了，别发两遍
                     }
-                    let frame = ServerFrame::Event { session_id, seq, event };
+                    let frame = ServerFrame::Event {
+                        session_id,
+                        seq,
+                        event,
+                    };
                     if worker_tx.send(frame).await.is_err() {
                         return; // 连接没了
                     }
                 }
             }
             while let Some((session_id, seq, event)) = run_rx.recv().await {
-                let frame = ServerFrame::Event { session_id, seq, event };
+                let frame = ServerFrame::Event {
+                    session_id,
+                    seq,
+                    event,
+                };
                 if worker_tx.send(frame).await.is_err() {
                     return;
                 }
@@ -120,7 +130,11 @@ async fn run_connection(socket: WebSocket, state: Arc<AppState>) {
         loop {
             match plugin_rx.recv().await {
                 Ok(event) => {
-                    if plugin_tx.send(ServerFrame::PluginStatus { event }).await.is_err() {
+                    if plugin_tx
+                        .send(ServerFrame::PluginStatus { event })
+                        .await
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -160,7 +174,10 @@ async fn run_connection(socket: WebSocket, state: Arc<AppState>) {
             match user_message_rx.recv().await {
                 Ok(n) => {
                     if user_message_tx2
-                        .send(ServerFrame::UserMessage { session_id: n.session_id, message: n.message })
+                        .send(ServerFrame::UserMessage {
+                            session_id: n.session_id,
+                            message: n.message,
+                        })
                         .await
                         .is_err()
                     {

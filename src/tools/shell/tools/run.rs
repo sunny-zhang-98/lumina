@@ -39,7 +39,8 @@ impl RunCommand {
 #[async_trait]
 impl Tool for RunCommand {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.run_command".into(),
             chinese_name: "执行命令".into(),
             group: "系统.命令".into(),
@@ -55,6 +56,7 @@ impl Tool for RunCommand {
             params_html: r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem"><div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">执行</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ command }}</code></div>{% if cwd %}<div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">目录</span><span>{{ cwd }}</span></div>{% endif %}</div>"#.into(),
             params_text: "$ {{ command }}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -63,11 +65,7 @@ impl Tool for RunCommand {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let cmd = require_str(&input, "command")?.to_string();
         let cwd = Self::cwd(sandbox.root(), &input);
@@ -94,12 +92,14 @@ impl Tool for RunCommand {
             format!("[退出码 {}]\n", output.status.code().unwrap_or(-1))
         };
 
-        Ok(ToolOutcome::text(match (stdout.is_empty(), stderr.is_empty()) {
-            (true, true) => format!("{head}(无输出)"),
-            (false, true) => format!("{head}{stdout}"),
-            (true, false) => format!("{head}[stderr]\n{stderr}"),
-            (false, false) => format!("{head}[stdout]\n{stdout}\n[stderr]\n{stderr}"),
-        }))
+        Ok(ToolOutcome::text(
+            match (stdout.is_empty(), stderr.is_empty()) {
+                (true, true) => format!("{head}(无输出)"),
+                (false, true) => format!("{head}{stdout}"),
+                (true, false) => format!("{head}[stderr]\n{stderr}"),
+                (false, false) => format!("{head}[stdout]\n{stdout}\n[stderr]\n{stderr}"),
+            },
+        ))
     }
 
     /// 预览**不执行**命令，只把「将要跑什么、在哪跑」摆出来。
@@ -177,10 +177,7 @@ mod tests {
     }
 
     async fn run(ctx: &ToolContext, input: Value) -> Result<String, String> {
-        RunCommand
-            .execute_with(input, ctx)
-            .await
-            .map(|o| o.content)
+        RunCommand.execute_with(input, ctx).await.map(|o| o.content)
     }
 
     /// 默认就在会话工作目录里跑 —— 这是「agent 改我手边这个项目」的前提。
@@ -239,7 +236,11 @@ mod tests {
             .preview(json!({"command":"touch created-by-preview.txt"}), &c)
             .await
             .expect("run_command 必须有预览");
-        assert!(pv.content.contains("touch"), "预览要说明将执行什么: {}", pv.content);
+        assert!(
+            pv.content.contains("touch"),
+            "预览要说明将执行什么: {}",
+            pv.content
+        );
         assert!(
             !d.join("created-by-preview.txt").exists(),
             "预览阶段绝不能真的执行命令"

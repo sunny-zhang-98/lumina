@@ -34,7 +34,10 @@ enum Verdict {
     /// 直接执行
     Allow,
     /// 转人工，附上为什么要问
-    Ask { reason: Option<String>, danger: bool },
+    Ask {
+        reason: Option<String>,
+        danger: bool,
+    },
     /// 拒绝，文案直接回给模型
     Deny(String),
 }
@@ -108,7 +111,20 @@ impl<'a> InCall<'a> {
             .as_ref()
             .map(|c| c.tool_auto_run.clone())
             .unwrap_or_default();
-        Self { env, msg_id, id, api_name, input, tool, internal_name, via_invoke, judged_name, judged_input, whitelist, mode }
+        Self {
+            env,
+            msg_id,
+            id,
+            api_name,
+            input,
+            tool,
+            internal_name,
+            via_invoke,
+            judged_name,
+            judged_input,
+            whitelist,
+            mode,
+        }
     }
 
     /// 段二：定结论。
@@ -152,12 +168,17 @@ impl<'a> InCall<'a> {
         // 工作模式已由调用方合并进 `sop_config`（传进来的就是 `effective`），
         // 角色工具与模式工具共用同一份数据源 —— 不再有「外层 / 内层」两套表。
         let (auto_run, chains, danger) = (
-            sop_config.as_ref().and_then(|c| c.auto_run_for(&self.judged_name)),
+            sop_config
+                .as_ref()
+                .and_then(|c| c.auto_run_for(&self.judged_name)),
             sop_config
                 .as_ref()
                 .and_then(|c| c.tool_policies.get(&self.judged_name).cloned())
                 .unwrap_or_default(),
-            sop_config.as_ref().map(|c| c.global_danger.clone()).unwrap_or_default(),
+            sop_config
+                .as_ref()
+                .map(|c| c.global_danger.clone())
+                .unwrap_or_default(),
         );
 
         let Some(auto_run) = auto_run else {
@@ -167,12 +188,24 @@ impl<'a> InCall<'a> {
             ));
         };
 
-        match crate::agent::policy::evaluate(&chains, &danger, &self.judged_name, auto_run, &self.judged_input) {
+        match crate::agent::policy::evaluate(
+            &chains,
+            &danger,
+            &self.judged_name,
+            auto_run,
+            &self.judged_input,
+        ) {
             crate::agent::policy::Decision::Execute => Verdict::Allow,
             crate::agent::policy::Decision::Deny(reason) => Verdict::Deny(if reason.is_empty() {
-                format!("🚫 工具策略拒绝了 `{}` 的这次调用，已拒绝执行。", self.judged_name)
+                format!(
+                    "🚫 工具策略拒绝了 `{}` 的这次调用，已拒绝执行。",
+                    self.judged_name
+                )
             } else {
-                format!("🚫 工具策略拒绝了 `{}` 的这次调用：{reason}", self.judged_name)
+                format!(
+                    "🚫 工具策略拒绝了 `{}` 的这次调用：{reason}",
+                    self.judged_name
+                )
             }),
             crate::agent::policy::Decision::AskUser { reason, danger } => Verdict::Ask {
                 reason: Some(reason).filter(|s| !s.is_empty()),
@@ -184,11 +217,7 @@ impl<'a> InCall<'a> {
     /// 段三：审批 + 执行。结果直接进 `results`，只回来一个「还继续吗」。
     ///
     /// 中断时不补结果：补齐要知道「本批还剩哪些」，那是调用方的视角。
-    async fn execute(
-        &self,
-        verdict: Verdict,
-        results: &mut Vec<ContentBlock>,
-    ) -> Flow {
+    async fn execute(&self, verdict: Verdict, results: &mut Vec<ContentBlock>) -> Flow {
         if let Verdict::Deny(msg) = verdict {
             self.fail(msg, results).await;
             return Flow::Next;
@@ -197,9 +226,7 @@ impl<'a> InCall<'a> {
         // 元工具（`tool.list` / `tool.detail`）要从这里拿工具表和授权表 ——
         // 它们不再经 runner 注入，而是和会话上下文一样随 `ToolContext` 走。
         // 授权表用 `effective` 那张（含模式工具），模型才看得见模式里的工具。
-        let tctx = self
-            .env
-            .tool_context(self.id, self.whitelist.clone());
+        let tctx = self.env.tool_context(self.id, self.whitelist.clone());
 
         let (auto_run, ask_reason, ask_danger) = match &verdict {
             Verdict::Allow => (true, None, false),
@@ -232,35 +259,59 @@ impl<'a> InCall<'a> {
                     eprintln!("⚠️ 预览落库失败（不影响审批）: {e}");
                 }
             }
-            let _ = self.env.tx.send(SseEvent::ToolApprovalRequired {
-                message_id: self.msg_id.to_string(),
-                id: self.id.to_string(),
-                name: self.judged_name.clone(),
-                input: self.judged_input.clone(),
-                summary: preview.as_ref().map(|p| p.content.clone()),
-                render: preview.and_then(|p| p.render),
-                policy_note: ask_reason.filter(|s| !s.is_empty()),
-                danger: ask_danger,
-            }).await;
+            let _ = self
+                .env
+                .tx
+                .send(SseEvent::ToolApprovalRequired {
+                    message_id: self.msg_id.to_string(),
+                    id: self.id.to_string(),
+                    name: self.judged_name.clone(),
+                    input: self.judged_input.clone(),
+                    summary: preview.as_ref().map(|p| p.content.clone()),
+                    render: preview.and_then(|p| p.render),
+                    policy_note: ask_reason.filter(|s| !s.is_empty()),
+                    danger: ask_danger,
+                })
+                .await;
 
             let notify = {
                 let mut map = self.env.state.pending_notifies.lock().unwrap();
-                map.entry(self.id.to_string()).or_insert_with(|| Arc::new(tokio::sync::Notify::new())).clone()
+                map.entry(self.id.to_string())
+                    .or_insert_with(|| Arc::new(tokio::sync::Notify::new()))
+                    .clone()
             };
             let alive = tokio::select! {
                 _ = notify.notified() => true,
                 _ = self.env.tx.cancelled() => false,
             };
-            let settled = !alive && self.env.state.approvals.lock().unwrap().contains_key(self.id);
+            let settled = !alive
+                && self
+                    .env
+                    .state
+                    .approvals
+                    .lock()
+                    .unwrap()
+                    .contains_key(self.id);
             if !alive && !settled {
                 return Flow::Cut;
             }
-            self.env.state.pending_notifies.lock().unwrap().remove(self.id);
-            let decision = self.env.state.approvals
+            self.env
+                .state
+                .pending_notifies
+                .lock()
+                .unwrap()
+                .remove(self.id);
+            let decision = self
+                .env
+                .state
+                .approvals
                 .lock()
                 .unwrap()
                 .remove(self.id)
-                .unwrap_or(crate::agent::ApprovalDecision { approved: false, reason: None });
+                .unwrap_or(crate::agent::ApprovalDecision {
+                    approved: false,
+                    reason: None,
+                });
             approved = decision.approved;
             reject_reason = Some(format!(
                 "🚫 已拒绝：{}",
@@ -295,13 +346,17 @@ impl<'a> InCall<'a> {
                 true,
             ),
         };
-        let _ = self.env.tx.send(SseEvent::ToolResult {
-            tool_use_id: self.id.to_string(),
-            content: outcome.content.clone(),
-            render: outcome.render.clone(),
-            is_error,
-            display_name: outcome.display_name.clone(),
-        }).await;
+        let _ = self
+            .env
+            .tx
+            .send(SseEvent::ToolResult {
+                tool_use_id: self.id.to_string(),
+                content: outcome.content.clone(),
+                render: outcome.render.clone(),
+                is_error,
+                display_name: outcome.display_name.clone(),
+            })
+            .await;
         if let Err(e) = save_tool_result(
             &self.env.state.sea_db,
             self.env.spec.session_id,
@@ -327,13 +382,17 @@ impl<'a> InCall<'a> {
     /// 一条失败结果：发事件、落库、进本批结果。五个拦截点共用。
     async fn fail(&self, msg: String, results: &mut Vec<ContentBlock>) {
         let name = self.inner_display();
-        let _ = self.env.tx.send(SseEvent::ToolResult {
-            tool_use_id: self.id.to_string(),
-            content: msg.clone(),
-            render: None,
-            is_error: true,
-            display_name: name.clone(),
-        }).await;
+        let _ = self
+            .env
+            .tx
+            .send(SseEvent::ToolResult {
+                tool_use_id: self.id.to_string(),
+                content: msg.clone(),
+                render: None,
+                is_error: true,
+                display_name: name.clone(),
+            })
+            .await;
         if let Err(e) = save_tool_result(
             &self.env.state.sea_db,
             self.env.spec.session_id,
@@ -393,7 +452,11 @@ fn check_params(def: &crate::tools::ToolDef, input: &Value) -> Result<(), String
         .iter_errors(input)
         .map(|e| {
             let at = e.instance_path.to_string();
-            if at.is_empty() { e.to_string() } else { format!("{at}: {e}") }
+            if at.is_empty() {
+                e.to_string()
+            } else {
+                format!("{at}: {e}")
+            }
         })
         .collect();
     if errors.is_empty() {
@@ -422,14 +485,24 @@ pub(crate) async fn resolve_tool_uses(
 
     for (id, api_name, input, via_invoke) in tool_uses {
         let call = InCall::new(
-            env, msg_id, id, api_name, input, *via_invoke, sop_config, mode.cloned(),
+            env,
+            msg_id,
+            id,
+            api_name,
+            input,
+            *via_invoke,
+            sop_config,
+            mode.cloned(),
         );
-        let _ = env.tx.send(SseEvent::ToolCall {
-            id: id.clone(),
-            name: call.internal_name.clone(),
-            input: input.clone(),
-            via_invoke: call.via_invoke,
-        }).await;
+        let _ = env
+            .tx
+            .send(SseEvent::ToolCall {
+                id: id.clone(),
+                name: call.internal_name.clone(),
+                input: input.clone(),
+                via_invoke: call.via_invoke,
+            })
+            .await;
 
         let verdict = call.decide(sop_config);
         flow = call.execute(verdict, &mut results).await;
@@ -447,13 +520,16 @@ pub(crate) async fn resolve_tool_uses(
                 "用户拒绝了工具 {rest_api_name} 的执行。不要重试，也不要改用其他工具绕过；\
                 请停下，用一句话说明你原本打算做什么，然后等待用户指示。"
             );
-            let _ = env.tx.send(SseEvent::ToolResult {
-                tool_use_id: rest_id.clone(),
-                content: msg.clone(),
-                render: None,
-                is_error: true,
-                display_name: None,
-            }).await;
+            let _ = env
+                .tx
+                .send(SseEvent::ToolResult {
+                    tool_use_id: rest_id.clone(),
+                    content: msg.clone(),
+                    render: None,
+                    is_error: true,
+                    display_name: None,
+                })
+                .await;
             if let Err(e) = save_tool_result(
                 &env.state.sea_db,
                 env.spec.session_id,
@@ -528,7 +604,9 @@ async fn save_tool_result(
                 "tool_use_id": tool_use_id,
                 "content": format!("⚠️ 工具结果未能持久化：{e}"),
             });
-            let _ = MessageRepository::create(db, session_id, "user", &[fallback], step_id, None, None).await;
+            let _ =
+                MessageRepository::create(db, session_id, "user", &[fallback], step_id, None, None)
+                    .await;
             Err(format!("save tool result: {e}"))
         }
     }

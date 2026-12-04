@@ -204,11 +204,8 @@ fn load_one(dir: &Path, dir_name: &str, yaml: &Path) -> Result<LoadedSop, Vec<St
         return Err(errs);
     }
 
-    let nodes: HashMap<Uuid, super::spec::StepNode> = spec
-        .nodes
-        .iter()
-        .map(|n| (n.id, n.clone()))
-        .collect();
+    let nodes: HashMap<Uuid, super::spec::StepNode> =
+        spec.nodes.iter().map(|n| (n.id, n.clone())).collect();
 
     let order = spec.nodes.iter().map(|n| n.id).collect();
 
@@ -266,8 +263,15 @@ nodes:
     fn loads_good_sop() {
         let root = scaffold("demo", GOOD);
         let report = load_dir(&root);
-        assert!(report.iter().all(|e| e.failure().is_none()), "不应失败: {:?}", report);
-        let sop = report.iter().find_map(|e| e.loaded()).expect("应当加载到 demo");
+        assert!(
+            report.iter().all(|e| e.failure().is_none()),
+            "不应失败: {:?}",
+            report
+        );
+        let sop = report
+            .iter()
+            .find_map(|e| e.loaded())
+            .expect("应当加载到 demo");
         assert_eq!(sop.order.len(), 2);
         assert_eq!(sop.entry().title, "开始");
         assert_eq!(sop.node(Uuid::from_u128(1)).unwrap().next.len(), 1);
@@ -323,7 +327,11 @@ nodes:
         let report = load_dir(&root);
         let failed: Vec<_> = report.iter().filter_map(|e| e.failure()).collect();
         assert_eq!(failed.len(), 1);
-        assert!(failed[0].errors.len() >= 2, "应当多条: {:?}", failed[0].errors);
+        assert!(
+            failed[0].errors.len() >= 2,
+            "应当多条: {:?}",
+            failed[0].errors
+        );
     }
 
     // 测什么：连线只写一个纯 id，不带 { target, label } 那层包装。
@@ -349,7 +357,11 @@ nodes:
 "#;
         let root = scaffold("bare", yaml);
         let report = load_dir(&root);
-        assert!(report.iter().all(|e| e.failure().is_none()), "不应失败: {:?}", report);
+        assert!(
+            report.iter().all(|e| e.failure().is_none()),
+            "不应失败: {:?}",
+            report
+        );
         let sop = report.iter().find_map(|e| e.loaded()).unwrap();
         assert_eq!(
             sop.node(Uuid::from_u128(1)).unwrap().next[0],
@@ -357,4 +369,3 @@ nodes:
         );
     }
 }
-

@@ -69,7 +69,9 @@ pub(crate) async fn set_active_branch(
     SessionRepository::set_active_branch(&state.sea_db, id, body.branch_id)
         .await
         .map_err(|e| format!("db: {e}"))?;
-    Ok(Json(serde_json::json!({ "ok": true, "active_branch_id": body.branch_id })))
+    Ok(Json(
+        serde_json::json!({ "ok": true, "active_branch_id": body.branch_id }),
+    ))
 }
 
 /// GET /api/sessions/:id/path — 当前分支的完整消息路径（前端渲染用）。

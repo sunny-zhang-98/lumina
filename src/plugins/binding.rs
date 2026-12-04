@@ -150,7 +150,11 @@ impl BindingTable {
             if bound.is_none() || switched {
                 println!(
                     "⇄ 会话 {session_id} {}插件 `{plugin_id}` 的实例 `{}`",
-                    if switched { "改绑到" } else { "自动绑定" },
+                    if switched {
+                        "改绑到"
+                    } else {
+                        "自动绑定"
+                    },
                     conn.instance_id()
                 );
             }
@@ -223,22 +227,34 @@ mod tests {
     #[test]
     fn bound_instance_wins_even_with_others_online() {
         let b = BindingTable::default();
-        let t = table(&[conn("editor", "tab-1", "a.ts"), conn("editor", "tab-2", "b.ts")]);
+        let t = table(&[
+            conn("editor", "tab-1", "a.ts"),
+            conn("editor", "tab-2", "b.ts"),
+        ]);
         b.set("sess", "editor", "tab-2");
 
-        assert_eq!(b.resolve("sess", "editor", &t).unwrap().instance_id(), "tab-2");
+        assert_eq!(
+            b.resolve("sess", "editor", &t).unwrap().instance_id(),
+            "tab-2"
+        );
     }
 
     /// 多个实例且没绑过 → 不能瞎猜，必须让用户选。
     #[test]
     fn multiple_instances_without_binding_is_an_error() {
         let b = BindingTable::default();
-        let t = table(&[conn("editor", "tab-1", "a.ts"), conn("editor", "tab-2", "b.ts")]);
+        let t = table(&[
+            conn("editor", "tab-1", "a.ts"),
+            conn("editor", "tab-2", "b.ts"),
+        ]);
 
         let err = b.resolve("sess", "editor", &t).err().unwrap();
         assert!(err.contains("还没有选择"), "实际是: {err}");
         // 错误里要列出可选项，否则用户不知道该选什么
-        assert!(err.contains("tab-1") && err.contains("tab-2"), "实际是: {err}");
+        assert!(
+            err.contains("tab-1") && err.contains("tab-2"),
+            "实际是: {err}"
+        );
         assert!(b.get("sess", "editor").is_none(), "失败时不该留下绑定");
     }
 
@@ -249,7 +265,10 @@ mod tests {
         let t = table(&[conn("editor", "tab-2", "b.ts")]);
         b.set("sess", "editor", "tab-1"); // tab-1 已经不在表里了
 
-        assert_eq!(b.resolve("sess", "editor", &t).unwrap().instance_id(), "tab-2");
+        assert_eq!(
+            b.resolve("sess", "editor", &t).unwrap().instance_id(),
+            "tab-2"
+        );
         assert_eq!(b.get("sess", "editor").as_deref(), Some("tab-2"));
     }
 
@@ -258,30 +277,49 @@ mod tests {
     #[test]
     fn stale_binding_with_multiple_online_reports_the_stale_one() {
         let b = BindingTable::default();
-        let t = table(&[conn("editor", "tab-2", "b.ts"), conn("editor", "tab-3", "c.ts")]);
+        let t = table(&[
+            conn("editor", "tab-2", "b.ts"),
+            conn("editor", "tab-3", "c.ts"),
+        ]);
         b.set("sess", "editor", "tab-1");
 
         let err = b.resolve("sess", "editor", &t).err().unwrap();
-        assert!(err.contains("tab-1") && err.contains("已离线"), "实际是: {err}");
+        assert!(
+            err.contains("tab-1") && err.contains("已离线"),
+            "实际是: {err}"
+        );
     }
 
     #[test]
     fn offline_plugin_is_an_error() {
         let b = BindingTable::default();
         let t = ConnectionTable::default();
-        assert!(b.resolve("sess", "editor", &t).err().unwrap().contains("没有实例在线"));
+        assert!(b
+            .resolve("sess", "editor", &t)
+            .err()
+            .unwrap()
+            .contains("没有实例在线"));
     }
 
     /// 绑定是**按会话**的：同一份角色在两个标签页里可以操作不同实例。
     #[test]
     fn bindings_are_per_session() {
         let b = BindingTable::default();
-        let t = table(&[conn("editor", "tab-1", "a.ts"), conn("editor", "tab-2", "b.ts")]);
+        let t = table(&[
+            conn("editor", "tab-1", "a.ts"),
+            conn("editor", "tab-2", "b.ts"),
+        ]);
         b.set("sess-a", "editor", "tab-1");
         b.set("sess-b", "editor", "tab-2");
 
-        assert_eq!(b.resolve("sess-a", "editor", &t).unwrap().instance_id(), "tab-1");
-        assert_eq!(b.resolve("sess-b", "editor", &t).unwrap().instance_id(), "tab-2");
+        assert_eq!(
+            b.resolve("sess-a", "editor", &t).unwrap().instance_id(),
+            "tab-1"
+        );
+        assert_eq!(
+            b.resolve("sess-b", "editor", &t).unwrap().instance_id(),
+            "tab-2"
+        );
     }
 
     /// 没有会话上下文（空 id）时不能写表，但仍要能用唯一实例。
@@ -361,7 +399,10 @@ mod tests {
     #[test]
     fn cleared_binding_falls_back_to_automatic_resolution() {
         let b = BindingTable::default();
-        let t = table(&[conn("editor", "tab-1", "a.ts"), conn("editor", "tab-2", "b.ts")]);
+        let t = table(&[
+            conn("editor", "tab-1", "a.ts"),
+            conn("editor", "tab-2", "b.ts"),
+        ]);
         b.set("sess", "editor", "tab-2");
         assert!(b.clear("sess", "editor"));
 
@@ -370,6 +411,9 @@ mod tests {
 
         // 只剩一个 → 自动用它（resolve 会重新写回绑定）
         let t = table(&[conn("editor", "tab-1", "a.ts")]);
-        assert_eq!(b.resolve("sess", "editor", &t).unwrap().instance_id(), "tab-1");
+        assert_eq!(
+            b.resolve("sess", "editor", &t).unwrap().instance_id(),
+            "tab-1"
+        );
     }
 }

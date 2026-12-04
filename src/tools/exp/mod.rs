@@ -24,8 +24,6 @@ fn str_arg(input: &Value, key: &str) -> String {
         .to_string()
 }
 
-
-
 /// 读取字符串数组参数（如标签）。
 fn str_array_arg(input: &Value, key: &str) -> Vec<String> {
     input
@@ -75,9 +73,10 @@ impl Tool for SearchTool {
         let goals = crate::repositories::experience::goal::list(&self.sea_db)
             .await
             .map_err(|e| e.to_string())?;
-        let conclusions = crate::repositories::experience::conclusion::list(&self.sea_db, None, None, None)
-            .await
-            .map_err(|e| e.to_string())?;
+        let conclusions =
+            crate::repositories::experience::conclusion::list(&self.sea_db, None, None, None)
+                .await
+                .map_err(|e| e.to_string())?;
 
         let mut hits: Vec<(f64, String)> = Vec::new();
         for g in &goals {
@@ -159,14 +158,17 @@ impl Tool for AddConclusionTool {
     }
 }
 
-
 // ── 注册 ──────────────────────────────────────────────────────────────────
 
 /// 把所有经验工具注册进 `registry`。由 `tools::create_registry` 调用。
 pub fn register_all(registry: &ToolRegistry, sea_db: &DatabaseConnection) {
     let tools: Vec<Arc<dyn Tool>> = vec![
-        Arc::new(SearchTool { sea_db: sea_db.clone() }),
-        Arc::new(AddConclusionTool { sea_db: sea_db.clone() }),
+        Arc::new(SearchTool {
+            sea_db: sea_db.clone(),
+        }),
+        Arc::new(AddConclusionTool {
+            sea_db: sea_db.clone(),
+        }),
     ];
     for tool in tools {
         if let Err(e) = registry.register(tool) {

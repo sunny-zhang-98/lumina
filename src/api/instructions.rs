@@ -51,10 +51,7 @@ fn order_of(o: Option<&str>) -> Order {
 }
 
 /// GET /api/instructions?q=&limit=10 —— 输入框搜索：已存指令 + 历史候选补位。
-pub(crate) async fn list(
-    State(state): State<Arc<AppState>>,
-    Query(q): Query<ListQuery>,
-) -> R {
+pub(crate) async fn list(State(state): State<Arc<AppState>>, Query(q): Query<ListQuery>) -> R {
     let limit = q.limit.unwrap_or(20).min(1000) as usize;
     let rows = instruction::list(
         &sea(&state),
@@ -91,10 +88,7 @@ pub(crate) struct Body {
 }
 
 /// GET /api/instructions/suggest?q=&limit=10 —— 输入框候选：已存指令 + 历史补位。
-pub(crate) async fn suggest(
-    State(state): State<Arc<AppState>>,
-    Query(q): Query<ListQuery>,
-) -> R {
+pub(crate) async fn suggest(State(state): State<Arc<AppState>>, Query(q): Query<ListQuery>) -> R {
     let limit = q.limit.unwrap_or(10).min(200) as usize;
     let kw = q.q.trim().to_string();
     if kw.is_empty() {
@@ -170,19 +164,13 @@ pub(crate) async fn update(
 }
 
 /// DELETE /api/instructions/{id}
-pub(crate) async fn remove(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-) -> R {
+pub(crate) async fn remove(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> R {
     instruction::delete(&sea(&state), id).await.map_err(err)?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 /// POST /api/instructions/{id}/use —— 计一次使用。
-pub(crate) async fn touch(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-) -> R {
+pub(crate) async fn touch(State(state): State<Arc<AppState>>, Path(id): Path<i64>) -> R {
     let model = instruction::touch(&sea(&state), id).await.map_err(err)?;
     Ok(Json(serde_json::json!(model)))
 }

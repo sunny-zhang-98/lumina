@@ -24,7 +24,8 @@ fn def() -> ToolDef {
         chinese_name: "查询当前工作模式".into(),
         group: "元.工具".into(),
         description: "查当前工作模式：模式名、哪些工具免确认、哪些需要用户点头、\
-哪些未授权。流程切换模式后会自动调用一次，其余时候也可以随时主动查。".into(),
+哪些未授权。流程切换模式后会自动调用一次，其余时候也可以随时主动查。"
+            .into(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {}
@@ -50,11 +51,7 @@ impl Tool for FlowGetMode {
         Err("flow.get_mode 需要执行者上下文，请通过 agent loop 调用".into())
     }
 
-    async fn execute_with(
-        &self,
-        _input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, _input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let Some(mode) = ctx.mode() else {
             return Ok(ToolOutcome::text(
                 "当前会话没有工作模式：除角色直接授权的工具外，其余工具一律不可用。".to_string(),
@@ -82,8 +79,16 @@ impl Tool for FlowGetMode {
         ask.sort_unstable();
 
         let mut out = format!("当前模式：{name}\n");
-        out.push_str(&format!("免确认（{} 个）：{}\n", auto.len(), join_or_none(&auto)));
-        out.push_str(&format!("需确认（{} 个）：{}\n", ask.len(), join_or_none(&ask)));
+        out.push_str(&format!(
+            "免确认（{} 个）：{}\n",
+            auto.len(),
+            join_or_none(&auto)
+        ));
+        out.push_str(&format!(
+            "需确认（{} 个）：{}\n",
+            ask.len(),
+            join_or_none(&ask)
+        ));
 
         // 危险策略是**全局的**、不归某个模式 —— 但要报，因为它才是真正会让
         // 免确认工具被拦下来的那层，不说清楚模型会以为「免确认 = 一定放行」。
@@ -140,23 +145,44 @@ mod tests {
     /// 没有模式时要明说「没有」，不能含糊成空字符串。
     #[tokio::test]
     async fn reports_absent_mode() {
-        let out = FlowGetMode.execute_with(serde_json::json!({}), &ctx_with(None)).await.unwrap();
-        assert!(out.content.contains("没有工作模式"), "实际: {}", out.content);
+        let out = FlowGetMode
+            .execute_with(serde_json::json!({}), &ctx_with(None))
+            .await
+            .unwrap();
+        assert!(
+            out.content.contains("没有工作模式"),
+            "实际: {}",
+            out.content
+        );
     }
 
     /// 三张表都要出现：免确认 / 需确认 / 未授权说明。
     #[tokio::test]
     async fn splits_auto_and_ask() {
-        let mut mode = ModeConfig { name: "只读".into(), ..Default::default() };
+        let mut mode = ModeConfig {
+            name: "只读".into(),
+            ..Default::default()
+        };
         mode.tool_auto_run.insert("fs.list_dir".into(), true);
         mode.tool_auto_run.insert("fs.read_file".into(), true);
         mode.tool_auto_run.insert("fs.run_command".into(), false);
 
-        let out = FlowGetMode.execute_with(serde_json::json!({}), &ctx_with(Some(mode))).await.unwrap();
+        let out = FlowGetMode
+            .execute_with(serde_json::json!({}), &ctx_with(Some(mode)))
+            .await
+            .unwrap();
         assert!(out.content.contains("当前模式：只读"), "{}", out.content);
         // 排序后在报错里也是这个顺序
-        assert!(out.content.contains("fs.list_dir、fs.read_file"), "{}", out.content);
-        assert!(out.content.contains("需确认（1 个）：fs.run_command"), "{}", out.content);
+        assert!(
+            out.content.contains("fs.list_dir、fs.read_file"),
+            "{}",
+            out.content
+        );
+        assert!(
+            out.content.contains("需确认（1 个）：fs.run_command"),
+            "{}",
+            out.content
+        );
         assert!(out.content.contains("未授权"), "{}", out.content);
     }
 
@@ -164,7 +190,10 @@ mod tests {
     /// 模型会把免确认理解成可以随便调。
     #[tokio::test]
     async fn mentions_danger_coverage() {
-        let mut mode = ModeConfig { name: "宽松".into(), ..Default::default() };
+        let mut mode = ModeConfig {
+            name: "宽松".into(),
+            ..Default::default()
+        };
         mode.tool_auto_run.insert("fs.run_command".into(), true);
         mode.global_danger.push(crate::agent::policy::Policy {
             name: "rm".into(),
@@ -173,16 +202,34 @@ mod tests {
             script: "function check(p) return 'safe' end".into(),
         });
 
-        let out = FlowGetMode.execute_with(serde_json::json!({}), &ctx_with(Some(mode))).await.unwrap();
-        assert!(out.content.contains("危险策略覆盖：fs.run_command"), "{}", out.content);
-        assert!(out.content.contains("命中会强制转人工确认"), "{}", out.content);
+        let out = FlowGetMode
+            .execute_with(serde_json::json!({}), &ctx_with(Some(mode)))
+            .await
+            .unwrap();
+        assert!(
+            out.content.contains("危险策略覆盖：fs.run_command"),
+            "{}",
+            out.content
+        );
+        assert!(
+            out.content.contains("命中会强制转人工确认"),
+            "{}",
+            out.content
+        );
     }
 
     /// 模式名空着（YAML 里漏写）时给占位，不要报出一行「当前模式：」。
     #[tokio::test]
     async fn empty_name_gets_placeholder() {
         let mode = ModeConfig::default();
-        let out = FlowGetMode.execute_with(serde_json::json!({}), &ctx_with(Some(mode))).await.unwrap();
-        assert!(out.content.contains("当前模式：（未命名）"), "{}", out.content);
+        let out = FlowGetMode
+            .execute_with(serde_json::json!({}), &ctx_with(Some(mode)))
+            .await
+            .unwrap();
+        assert!(
+            out.content.contains("当前模式：（未命名）"),
+            "{}",
+            out.content
+        );
     }
 }

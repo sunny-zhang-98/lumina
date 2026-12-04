@@ -147,7 +147,8 @@ CREATE TABLE {messages}_new (
         ))
         .await?;
 
-        db.execute_unprepared(&format!("DROP TABLE {messages}")).await?;
+        db.execute_unprepared(&format!("DROP TABLE {messages}"))
+            .await?;
         db.execute_unprepared(&format!("ALTER TABLE {messages}_new RENAME TO {messages}"))
             .await?;
 
@@ -196,7 +197,8 @@ CREATE TABLE {messages}_new (
         ))
         .await?;
 
-        db.execute_unprepared(&format!("DROP TABLE {messages}")).await?;
+        db.execute_unprepared(&format!("DROP TABLE {messages}"))
+            .await?;
         db.execute_unprepared(&format!("ALTER TABLE {messages}_new RENAME TO {messages}"))
             .await?;
 

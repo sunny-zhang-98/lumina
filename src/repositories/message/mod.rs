@@ -74,7 +74,8 @@ pub async fn create_tool_call_pair(
     is_error: bool,
     display_name: Option<&str>,
 ) -> Result<Vec<MessageDto>, sea_orm::DbErr> {
-    let branch = crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
+    let branch =
+        crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
 
     let use_block = serde_json::json!({
         "type": "tool_use",
@@ -101,8 +102,7 @@ pub async fn create_tool_call_pair(
         "is_error": is_error,
     });
     if let Some(render) = render {
-        result_block["render"] = serde_json::to_value(render)
-            .unwrap_or(serde_json::Value::Null);
+        result_block["render"] = serde_json::to_value(render).unwrap_or(serde_json::Value::Null);
     }
     if let Some(name) = display_name {
         result_block["display_name"] = serde_json::json!(name);
@@ -134,13 +134,24 @@ pub async fn create_scene(
     step_id: Uuid,
     step_name: &str,
 ) -> Result<MessageDto, sea_orm::DbErr> {
-    let branch = crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
+    let branch =
+        crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
     let content = vec![serde_json::json!({
         "type": "scene",
         "step_id": step_id,
         "step_name": step_name,
     })];
-    create(db, session_id, "scene", &content, Some(step_id), None, None, branch).await
+    create(
+        db,
+        session_id,
+        "scene",
+        &content,
+        Some(step_id),
+        None,
+        None,
+        branch,
+    )
+    .await
 }
 
 /// 插入一条**模式切换**记录（流程走到 `switch_mode` 节点时调）。
@@ -164,14 +175,25 @@ pub async fn create_mode(
     step_name: &str,
     mode_id: Uuid,
 ) -> Result<MessageDto, sea_orm::DbErr> {
-    let branch = crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
+    let branch =
+        crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
     let content = vec![serde_json::json!({
         "type": "mode",
         "step_id": step_id,
         "step_name": step_name,
         "mode_id": mode_id,
     })];
-    create(db, session_id, "mode", &content, Some(step_id), None, None, branch).await
+    create(
+        db,
+        session_id,
+        "mode",
+        &content,
+        Some(step_id),
+        None,
+        None,
+        branch,
+    )
+    .await
 }
 
 /// 「当前场景段」= 会话里**最后一条 `scene` 消息之后**的全部消息（含那条 scene 自身）。
@@ -193,10 +215,7 @@ pub async fn current_scene_span(
         .await?;
 
     // 从后往前找第一条 scene，它自己也算这一段。
-    let start = rows
-        .iter()
-        .rposition(|m| m.role == "scene")
-        .unwrap_or(0);
+    let start = rows.iter().rposition(|m| m.role == "scene").unwrap_or(0);
     Ok(rows[start..].iter().map(|m| m.id).collect())
 }
 
@@ -286,7 +305,9 @@ pub async fn recent_tool_calls(
         .await?;
     let mut out = Vec::new();
     for m in rows {
-        let serde_json::Value::Array(blocks) = m.content else { continue };
+        let serde_json::Value::Array(blocks) = m.content else {
+            continue;
+        };
         for b in blocks {
             let name = b.get("name").and_then(|n| n.as_str());
             let is_match = b.get("type").and_then(|t| t.as_str()) == Some("tool_use")
@@ -310,7 +331,10 @@ pub async fn recent_tool_calls(
 }
 
 /// 按 id 查一条。
-pub async fn find_by_id(db: &DatabaseConnection, id: Uuid) -> Result<Option<MessageDto>, sea_orm::DbErr> {
+pub async fn find_by_id(
+    db: &DatabaseConnection,
+    id: Uuid,
+) -> Result<Option<MessageDto>, sea_orm::DbErr> {
     Ok(Message::find_by_id(id).one(db).await?.map(to_dto))
 }
 
@@ -484,10 +508,7 @@ pub async fn find_path(
         // 这里是唯一需要改的地方，不会出现「新 role 悄悄漏进 LLM 上下文」。
         q = q.filter(entity::Column::Role.is_in(DISPLAY_ROLES).not());
     }
-    let all = q
-        .order_by_asc(entity::Column::CreatedAt)
-        .all(db)
-        .await?;
+    let all = q.order_by_asc(entity::Column::CreatedAt).all(db).await?;
     let all: Vec<MessageDto> = all.into_iter().map(to_dto).collect();
 
     // 根分支：branch IS NULL 的那些。

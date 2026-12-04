@@ -39,14 +39,12 @@ impl std::fmt::Display for Denied {
                 f,
                 "路径 `{p}` 含 `..`，不允许。所有路径都是相对工作目录的，直接用相对路径即可。"
             ),
-            Denied::AbsoluteOutside(p) => write!(
-                f,
-                "绝对路径 `{p}` 不在本会话的工作目录内，无法访问。"
-            ),
-            Denied::SymlinkEscape(p) => write!(
-                f,
-                "路径 `{p}` 经符号链接解析后落在工作目录之外，无法访问。"
-            ),
+            Denied::AbsoluteOutside(p) => {
+                write!(f, "绝对路径 `{p}` 不在本会话的工作目录内，无法访问。")
+            }
+            Denied::SymlinkEscape(p) => {
+                write!(f, "路径 `{p}` 经符号链接解析后落在工作目录之外，无法访问。")
+            }
             Denied::Io(msg) => write!(f, "{msg}"),
         }
     }
@@ -215,7 +213,9 @@ impl Sandbox {
                 // `rest` 为空表示祖先就是目标本身（文件已存在）—— 直接用 `real`，
                 // 不能再 `join("")`：那会拼出一个多余的尾部斜杠（`/root/x/`），
                 // 后续 `read_to_string` 会报 “Not a directory”。
-                let rest = joined.strip_prefix(ancestor).expect("祖先必是 joined 的前缀");
+                let rest = joined
+                    .strip_prefix(ancestor)
+                    .expect("祖先必是 joined 的前缀");
                 if rest.as_os_str().is_empty() {
                     return Ok(real);
                 }
@@ -293,10 +293,16 @@ mod tests {
     fn absolute_path_outside_root_is_rejected() {
         let d = tmpdir("abs");
         let s = Sandbox::new(&d).unwrap();
-        assert!(matches!(s.resolve("/etc/passwd"), Err(Denied::AbsoluteOutside(_))));
+        assert!(matches!(
+            s.resolve("/etc/passwd"),
+            Err(Denied::AbsoluteOutside(_))
+        ));
         // root 的兄弟目录（前缀相同但不是子路径）同样要拒
         let sibling = format!("{}-sibling", d.display());
-        assert!(matches!(s.resolve(&sibling), Err(Denied::AbsoluteOutside(_))));
+        assert!(matches!(
+            s.resolve(&sibling),
+            Err(Denied::AbsoluteOutside(_))
+        ));
     }
 
     /// 绝对路径只要真的在 root 之下就放行 —— 模型经常直接吐绝对路径。
@@ -324,7 +330,10 @@ mod tests {
             "穿过指向外部的符号链接必须被拒"
         );
         assert!(matches!(s.resolve("passwd"), Err(Denied::SymlinkEscape(_))));
-        assert!(matches!(s.resolve_dir("escape"), Err(Denied::SymlinkEscape(_))));
+        assert!(matches!(
+            s.resolve_dir("escape"),
+            Err(Denied::SymlinkEscape(_))
+        ));
         // 写路径同样要拒：目标不存在时校验父目录，父目录就是那个逃逸链接
         assert!(matches!(
             s.resolve_for_write("escape/new-file", false),
@@ -343,7 +352,11 @@ mod tests {
         let s = Sandbox::new(&d).unwrap();
 
         let got = s.resolve("alias/a.txt").unwrap();
-        assert_eq!(got, d.join("real/a.txt"), "应解析到真实位置而不是符号链接本身");
+        assert_eq!(
+            got,
+            d.join("real/a.txt"),
+            "应解析到真实位置而不是符号链接本身"
+        );
     }
 
     #[test]
@@ -351,7 +364,10 @@ mod tests {
         let d = tmpdir("new");
         let s = Sandbox::new(&d).unwrap();
         // 不建目录 → 父目录不存在，报错
-        assert!(matches!(s.resolve_for_write("sub/new.txt", false), Err(Denied::Io(_))));
+        assert!(matches!(
+            s.resolve_for_write("sub/new.txt", false),
+            Err(Denied::Io(_))
+        ));
         // 建目录 → 成功，且落在 root 之下
         let p = s.resolve_for_write("sub/new.txt", true).unwrap();
         assert_eq!(p, s.root().join("sub/new.txt"));

@@ -21,7 +21,8 @@ fn def() -> ToolDef {
         chinese_name: "执行工具".into(),
         group: "元.工具".into(),
         description: "执行一个工具。参数用 tool.detail 查到的 schema 构造。\
-目标工具是否放行由当前工作模式决定；被拒绝时不要换别的工具绕过，把原因告诉用户。".into(),
+目标工具是否放行由当前工作模式决定；被拒绝时不要换别的工具绕过，把原因告诉用户。"
+            .into(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -58,12 +59,12 @@ impl Tool for ToolInvoke {
     /// **不该被走到**：`loop` 已在落库前把每个 `tool.invoke` 展开成内层工具的
     /// 普通调用，执行段拿到的是内层工具本身。走到这里说明展开漏了 ——
     /// 与其模拟一遍执行（那会绕开审批），不如直接报错。
-    async fn execute_with(
-        &self,
-        input: Value,
-        _ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
-        let name = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    async fn execute_with(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutcome, String> {
+        let name = input
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         Err(format!(
             "tool.invoke 应在 agent loop 入口展开为普通调用，不应被直接执行（目标 `{name}`）"
         ))

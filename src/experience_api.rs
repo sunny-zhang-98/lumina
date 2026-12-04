@@ -24,12 +24,18 @@ use crate::AppState;
 pub async fn stats(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let goals = crate::repositories::experience::goal::list(&state.sea_db).await.map_err(sea_err)?;
-    let conclusions = crate::repositories::experience::conclusion::list(&state.sea_db, None, None, None)
+    let goals = crate::repositories::experience::goal::list(&state.sea_db)
         .await
         .map_err(sea_err)?;
+    let conclusions =
+        crate::repositories::experience::conclusion::list(&state.sea_db, None, None, None)
+            .await
+            .map_err(sea_err)?;
 
-    let verified = conclusions.iter().filter(|c| c.status == "verified").count();
+    let verified = conclusions
+        .iter()
+        .filter(|c| c.status == "verified")
+        .count();
     let unverified = conclusions.len() - verified;
     Ok(Json(json!({
         "total_goals": goals.len(),
@@ -56,13 +62,18 @@ pub async fn search(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let keyword = query.q.unwrap_or_default();
     if keyword.trim().is_empty() {
-        return Ok(Json(json!({ "keyword": "", "goals": [], "conclusions": [] })));
+        return Ok(Json(
+            json!({ "keyword": "", "goals": [], "conclusions": [] }),
+        ));
     }
 
-    let goals = crate::repositories::experience::goal::list(&state.sea_db).await.map_err(sea_err)?;
-    let conclusions = crate::repositories::experience::conclusion::list(&state.sea_db, None, None, None)
+    let goals = crate::repositories::experience::goal::list(&state.sea_db)
         .await
         .map_err(sea_err)?;
+    let conclusions =
+        crate::repositories::experience::conclusion::list(&state.sea_db, None, None, None)
+            .await
+            .map_err(sea_err)?;
 
     let mut goal_hits: Vec<Value> = goals
         .iter()
@@ -76,7 +87,10 @@ pub async fn search(
         .map(|(s, g)| json!({ "score": s, "entity": g }))
         .collect();
     goal_hits.sort_by(|a, b| {
-        b["score"].as_f64().partial_cmp(&a["score"].as_f64()).unwrap_or(std::cmp::Ordering::Equal)
+        b["score"]
+            .as_f64()
+            .partial_cmp(&a["score"].as_f64())
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
     let mut conclusion_hits: Vec<Value> = conclusions
@@ -91,7 +105,10 @@ pub async fn search(
         .map(|(s, c)| json!({ "score": s, "entity": c }))
         .collect();
     conclusion_hits.sort_by(|a, b| {
-        b["score"].as_f64().partial_cmp(&a["score"].as_f64()).unwrap_or(std::cmp::Ordering::Equal)
+        b["score"]
+            .as_f64()
+            .partial_cmp(&a["score"].as_f64())
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
     Ok(Json(json!({
@@ -100,7 +117,6 @@ pub async fn search(
         "conclusions": conclusion_hits,
     })))
 }
-
 
 // ── 写入 ──────────────────────────────────────────────────────────────────
 
@@ -143,7 +159,6 @@ pub struct FilterQuery {
     q: Option<String>,
 }
 
-
 /// GET /api/exp/conclusions?status=&tag= — 结论列表（可筛选）。
 pub async fn list_conclusions(
     State(state): State<Arc<AppState>>,
@@ -159,7 +174,6 @@ pub async fn list_conclusions(
     .map(Json)
     .map_err(sea_err)
 }
-
 
 /// GET /api/exp/conclusions/:id — 结论详情（含所属目标）。
 pub async fn conclusion_detail(
@@ -226,10 +240,13 @@ fn sea_err(e: sea_orm::DbErr) -> (StatusCode, String) {
 pub async fn recent(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let mut goals = crate::repositories::experience::goal::list(&state.sea_db).await.map_err(sea_err)?;
-    let mut conclusions = crate::repositories::experience::conclusion::list(&state.sea_db, None, None, None)
+    let mut goals = crate::repositories::experience::goal::list(&state.sea_db)
         .await
         .map_err(sea_err)?;
+    let mut conclusions =
+        crate::repositories::experience::conclusion::list(&state.sea_db, None, None, None)
+            .await
+            .map_err(sea_err)?;
     goals.truncate(5);
     conclusions.truncate(5);
     Ok(Json(json!({ "goals": goals, "conclusions": conclusions })))
@@ -302,5 +319,3 @@ pub async fn delete_conclusion(
         .map_err(sea_err)?;
     Ok(Json(json!({ "ok": true })))
 }
-
-

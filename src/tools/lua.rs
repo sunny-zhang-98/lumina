@@ -105,10 +105,16 @@ pub fn run_guard(script: &str, params: &Value) -> Verdict {
             if matches!(v.as_str(), "pass" | "ask" | "deny") {
                 Verdict { verdict: v, reason }
             } else {
-                Verdict { verdict: "deny".into(), reason: format!("策略返回值非法: {raw}") }
+                Verdict {
+                    verdict: "deny".into(),
+                    reason: format!("策略返回值非法: {raw}"),
+                }
             }
         }
-        Err(e) => Verdict { verdict: "deny".into(), reason: e },
+        Err(e) => Verdict {
+            verdict: "deny".into(),
+            reason: e,
+        },
     }
 }
 
@@ -120,10 +126,16 @@ pub fn run_danger(script: &str, params: &Value) -> Verdict {
             if matches!(v.as_str(), "safe" | "risky") {
                 Verdict { verdict: v, reason }
             } else {
-                Verdict { verdict: "risky".into(), reason: format!("策略返回值非法: {raw}") }
+                Verdict {
+                    verdict: "risky".into(),
+                    reason: format!("策略返回值非法: {raw}"),
+                }
             }
         }
-        Err(e) => Verdict { verdict: "risky".into(), reason: e },
+        Err(e) => Verdict {
+            verdict: "risky".into(),
+            reason: e,
+        },
     }
 }
 
@@ -146,11 +158,23 @@ mod tests {
 
     #[test]
     fn errors_fail_closed() {
-        assert_eq!(run_guard("function check(p) error('x') end", &json!({})).verdict, "deny");
+        assert_eq!(
+            run_guard("function check(p) error('x') end", &json!({})).verdict,
+            "deny"
+        );
         assert_eq!(run_guard("x = 1", &json!({})).verdict, "deny");
-        assert_eq!(run_guard("function check(p) return 1 end", &json!({})).verdict, "deny");
-        assert_eq!(run_guard("function check(p) return 'weird' end", &json!({})).verdict, "deny");
-        assert_eq!(run_danger("function check(p) return 'nb' end", &json!({})).verdict, "risky");
+        assert_eq!(
+            run_guard("function check(p) return 1 end", &json!({})).verdict,
+            "deny"
+        );
+        assert_eq!(
+            run_guard("function check(p) return 'weird' end", &json!({})).verdict,
+            "deny"
+        );
+        assert_eq!(
+            run_danger("function check(p) return 'nb' end", &json!({})).verdict,
+            "risky"
+        );
     }
 
     #[test]

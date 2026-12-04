@@ -43,7 +43,12 @@ impl Tool for ListTools {
     }
 
     async fn execute(&self, input: Value) -> Result<String, String> {
-        let filter = input.get("group").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let filter = input
+            .get("group")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
         let names = self.0.registry.all_names();
         if names.is_empty() {
             return Ok("当前没有任何已注册工具。".into());
@@ -51,7 +56,9 @@ impl Tool for ListTools {
         let mut out = String::new();
         let mut n = 0;
         for name in names {
-            let Some(tool) = self.0.registry.get(&name) else { continue };
+            let Some(tool) = self.0.registry.get(&name) else {
+                continue;
+            };
             let d = tool.def();
             if !filter.is_empty() && !d.group.starts_with(&filter) {
                 continue;

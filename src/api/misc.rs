@@ -31,4 +31,3 @@ pub(crate) async fn list_trust_levels() -> Json<serde_json::Value> {
         "levels": trust::TRUST_LEVELS,
     }))
 }
-

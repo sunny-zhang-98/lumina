@@ -96,7 +96,8 @@ fn plan_write_file(sandbox: &Sandbox, input: &Value) -> Result<Option<Preview>, 
 #[async_trait]
 impl Tool for WriteFile {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.write_file".into(),
             chinese_name: "写入文件".into(),
             group: "文件.写入".into(),
@@ -113,6 +114,7 @@ impl Tool for WriteFile {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">写入</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
             params_text: "写入 {{ path }}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -121,11 +123,7 @@ impl Tool for WriteFile {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_write_file).await?;
         Ok(ToolOutcome::text(text))
@@ -172,7 +170,12 @@ impl EditFile {
         }
 
         let p = hits[0];
-        Ok(format!("{}{}{}", &content[..p], new, &content[p + old.len()..]))
+        Ok(format!(
+            "{}{}{}",
+            &content[..p],
+            new,
+            &content[p + old.len()..]
+        ))
     }
 }
 
@@ -204,7 +207,8 @@ fn plan_edit_file(sandbox: &Sandbox, input: &Value) -> Result<Option<Preview>, S
 #[async_trait]
 impl Tool for EditFile {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.edit_file".into(),
             chinese_name: "编辑文件".into(),
             group: "文件.写入".into(),
@@ -221,6 +225,7 @@ impl Tool for EditFile {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">编辑</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
             params_text: "编辑 {{ path }}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -229,11 +234,7 @@ impl Tool for EditFile {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_edit_file).await?;
         Ok(ToolOutcome::text(text))
@@ -276,7 +277,8 @@ fn plan_create_file(sandbox: &Sandbox, input: &Value) -> Result<Option<Preview>,
 #[async_trait]
 impl Tool for CreateFile {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.create_file".into(),
             chinese_name: "创建文件".into(),
             group: "文件.写入".into(),
@@ -292,6 +294,7 @@ impl Tool for CreateFile {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">新建</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
             params_text: "新建 {{ path }}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -300,11 +303,7 @@ impl Tool for CreateFile {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_create_file).await?;
         Ok(ToolOutcome::text(text))
@@ -344,7 +343,8 @@ fn plan_delete_file(sandbox: &Sandbox, input: &Value) -> Result<Option<Preview>,
 #[async_trait]
 impl Tool for DeleteFile {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.delete_file".into(),
             chinese_name: "删除文件".into(),
             group: "文件.删除".into(),
@@ -359,6 +359,7 @@ impl Tool for DeleteFile {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">删除</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
             params_text: "删除 {{ path }}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -367,11 +368,7 @@ impl Tool for DeleteFile {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let text = apply_change(input, ctx, &sandbox, plan_delete_file).await?;
         Ok(ToolOutcome::text(text))
@@ -406,7 +403,7 @@ fn change_of(pv: &Preview) -> Change {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     use crate::tools::{ApprovalMode, ToolContext};
     use std::path::PathBuf;
 
@@ -518,7 +515,10 @@ mod tests {
         run(&WriteFile, &c, json!({"path":"a.txt","content":"direct\n"}))
             .await
             .unwrap();
-        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "direct\n");
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.txt")).unwrap(),
+            "direct\n"
+        );
     }
 
     /// 暂存用一次就该消失。否则同一个 tool_use_id 第二次执行会拿着已经过期的
@@ -573,7 +573,10 @@ mod tests {
         .await
         .unwrap_err();
         assert!(many.contains("2 处"), "多处匹配要报出数量: {many}");
-        assert!(many.contains("第 1, 2 行") || many.contains("第 1"), "要列出每一处的行号: {many}");
+        assert!(
+            many.contains("第 1, 2 行") || many.contains("第 1"),
+            "要列出每一处的行号: {many}"
+        );
 
         let none = run(
             &EditFile,
@@ -585,7 +588,10 @@ mod tests {
         assert!(none.contains("未找到匹配内容"), "{none}");
 
         // 而且都没动文件
-        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "dup\ndup\n");
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.txt")).unwrap(),
+            "dup\ndup\n"
+        );
     }
 
     /// 空 old_string = 插到文件开头。这是 `edit_file` 的一个约定用法。
@@ -614,12 +620,20 @@ mod tests {
     async fn create_file_refuses_to_overwrite() {
         let (c, d) = ctx("create", "t1");
         std::fs::write(d.join("a.txt"), "keep me\n").unwrap();
-        let err = run(&CreateFile, &c, json!({"path":"a.txt"})).await.unwrap_err();
+        let err = run(&CreateFile, &c, json!({"path":"a.txt"}))
+            .await
+            .unwrap_err();
         assert!(err.contains("已存在"), "{err}");
-        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "keep me\n");
+        assert_eq!(
+            std::fs::read_to_string(d.join("a.txt")).unwrap(),
+            "keep me\n"
+        );
 
         // 预览阶段同样要拒
-        assert!(CreateFile.preview(json!({"path":"a.txt"}), &c).await.is_none());
+        assert!(CreateFile
+            .preview(json!({"path":"a.txt"}), &c)
+            .await
+            .is_none());
     }
 
     #[tokio::test]
@@ -651,7 +665,9 @@ mod tests {
             e.contains("..") || e.contains("工作目录") || e.contains("无法访问")
         }
         for p in ["../outside.txt", "/etc/passwd", "sub/../../up.txt"] {
-            let e = run(&WriteFile, &c, json!({"path":p,"content":"x"})).await.unwrap_err();
+            let e = run(&WriteFile, &c, json!({"path":p,"content":"x"}))
+                .await
+                .unwrap_err();
             assert!(denied(&e), "write_file 放过了 `{p}`: {e}");
 
             let e = run(&CreateFile, &c, json!({"path":p})).await.unwrap_err();
@@ -676,9 +692,13 @@ mod tests {
     async fn nested_parent_escape_is_denied() {
         let (c, d) = ctx("nested", "t1");
         std::fs::create_dir(d.join("a")).unwrap();
-        let e = run(&WriteFile, &c, json!({"path":"a/../../x.txt","content":"x"}))
-            .await
-            .unwrap_err();
+        let e = run(
+            &WriteFile,
+            &c,
+            json!({"path":"a/../../x.txt","content":"x"}),
+        )
+        .await
+        .unwrap_err();
         assert!(e.contains("..") || e.contains("启动目录"), "{e}");
     }
 
@@ -694,7 +714,10 @@ mod tests {
         )
         .unwrap();
         let pv = WriteFile
-            .preview(json!({"path":"a.txt","content":"<script>alert(1)</script>\n"}), &c)
+            .preview(
+                json!({"path":"a.txt","content":"<script>alert(1)</script>\n"}),
+                &c,
+            )
             .await
             .unwrap();
         let html = match pv.render {
@@ -705,7 +728,10 @@ mod tests {
         for bad in ["src=\"http", "href=\"http", "<script"] {
             assert!(!html.contains(bad), "不该出现 `{bad}`：{html}");
         }
-        assert!(!html.contains("<script>alert"), "文件内容里的标签必须被转义");
+        assert!(
+            !html.contains("<script>alert"),
+            "文件内容里的标签必须被转义"
+        );
     }
 
     // ── 元信息 ────────────────────────────────────────────────────────────
@@ -716,7 +742,11 @@ mod tests {
     fn write_tools_declare_preview_and_host_approval() {
         fn assert_ok<T: Tool>(t: &T) {
             assert_eq!(t.approval_mode(), ApprovalMode::Host, "{}", t.def().name);
-            assert!(!t.def().params_text.is_empty(), "{} 缺 params_text", t.def().name);
+            assert!(
+                !t.def().params_text.is_empty(),
+                "{} 缺 params_text",
+                t.def().name
+            );
         }
         assert_ok(&WriteFile);
         assert_ok(&EditFile);

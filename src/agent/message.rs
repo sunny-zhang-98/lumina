@@ -1,4 +1,3 @@
-
 use crate::models::agent_types::{AnthropicMessage, ContentBlock};
 use crate::models::session::Message;
 
@@ -38,10 +37,7 @@ pub(super) fn convert_messages(msgs: &[Message]) -> Vec<AnthropicMessage> {
                     via_invoke: block["via_invoke"].as_bool().unwrap_or(false),
                 },
                 "tool_result" => ContentBlock::ToolResult {
-                    tool_use_id: block["tool_use_id"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_string(),
+                    tool_use_id: block["tool_use_id"].as_str().unwrap_or("").to_string(),
                     content: block["content"].as_str().unwrap_or("").to_string(),
                     // 从落库的 `is_error` 字段还原。写入端负责写对；
                     // 旧数据没这个字段时按 `false`（正常返回）处理。
@@ -64,4 +60,3 @@ pub(super) fn convert_messages(msgs: &[Message]) -> Vec<AnthropicMessage> {
 
     result
 }
-

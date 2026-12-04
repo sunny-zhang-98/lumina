@@ -23,7 +23,10 @@ async fn post_json(path: &str, body: Value) -> Result<Value, String> {
         .await
         .map_err(|e| format!("请求 Tavily {path} 失败：{e}"))?;
     let status = resp.status();
-    let text = resp.text().await.map_err(|e| format!("读取响应失败：{e}"))?;
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("读取响应失败：{e}"))?;
     if !status.is_success() {
         return Err(format!(
             "Tavily 返回 {status}：{}",
@@ -104,14 +107,20 @@ impl Tool for TavilySearch {
         )
         .await?;
 
-        let Some(results) = v.get("results").and_then(|r| r.as_array()).filter(|r| !r.is_empty())
+        let Some(results) = v
+            .get("results")
+            .and_then(|r| r.as_array())
+            .filter(|r| !r.is_empty())
         else {
             return Ok(format!("没有找到「{query}」的结果。"));
         };
 
         let mut out = format!("「{query}」的搜索结果（{} 条）：\n", results.len());
         for (i, r) in results.iter().enumerate() {
-            let title = r.get("title").and_then(|x| x.as_str()).unwrap_or("(无标题)");
+            let title = r
+                .get("title")
+                .and_then(|x| x.as_str())
+                .unwrap_or("(无标题)");
             let url = r.get("url").and_then(|x| x.as_str()).unwrap_or("");
             let content = r.get("content").and_then(|x| x.as_str()).unwrap_or("");
             out.push_str(&format!("\n{}. {title}\n   {url}\n   {content}\n", i + 1));
@@ -181,15 +190,24 @@ impl Tool for TavilyExtract {
         let mut out = String::new();
         if let Some(rows) = v.get("results").and_then(|r| r.as_array()) {
             for r in rows {
-                let url = r.get("url").and_then(|x| x.as_str()).unwrap_or("(未知 URL)");
+                let url = r
+                    .get("url")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("(未知 URL)");
                 let content = r.get("raw_content").and_then(|x| x.as_str()).unwrap_or("");
                 out.push_str(&format!("\n### {url}\n{content}\n"));
             }
         }
         if let Some(rows) = v.get("failed_results").and_then(|r| r.as_array()) {
             for r in rows {
-                let url = r.get("url").and_then(|x| x.as_str()).unwrap_or("(未知 URL)");
-                let err = r.get("error").and_then(|x| x.as_str()).unwrap_or("未知错误");
+                let url = r
+                    .get("url")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("(未知 URL)");
+                let err = r
+                    .get("error")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("未知错误");
                 out.push_str(&format!("\n### 抓取失败 {url}\n原因：{err}\n"));
             }
         }
@@ -347,7 +365,10 @@ impl Tool for TavilyMap {
         let v = post_json("/map", body).await?;
 
         // map 返回的是 URL 字符串数组（results），没有正文。
-        let Some(urls) = v.get("results").and_then(|r| r.as_array()).filter(|r| !r.is_empty())
+        let Some(urls) = v
+            .get("results")
+            .and_then(|r| r.as_array())
+            .filter(|r| !r.is_empty())
         else {
             return Ok(format!("没有梳理出 {url} 的任何页面。"));
         };
@@ -363,13 +384,23 @@ impl Tool for TavilyMap {
 
 /// crawl 的返回是 `[{url, raw_content}]`，统一拼成可读文本。
 fn fmt_pages(v: &Value, verb: &str, fallback_url: &str) -> Result<String, String> {
-    let base = v.get("base_url").and_then(|x| x.as_str()).unwrap_or(fallback_url);
-    let Some(rows) = v.get("results").and_then(|r| r.as_array()).filter(|r| !r.is_empty()) else {
+    let base = v
+        .get("base_url")
+        .and_then(|x| x.as_str())
+        .unwrap_or(fallback_url);
+    let Some(rows) = v
+        .get("results")
+        .and_then(|r| r.as_array())
+        .filter(|r| !r.is_empty())
+    else {
         return Ok(format!("{verb} {base} 没有返回任何页面。"));
     };
     let mut out = format!("{verb} {base} 的结果（{} 页）：\n", rows.len());
     for r in rows {
-        let u = r.get("url").and_then(|x| x.as_str()).unwrap_or("(未知 URL)");
+        let u = r
+            .get("url")
+            .and_then(|x| x.as_str())
+            .unwrap_or("(未知 URL)");
         let content = r.get("raw_content").and_then(|x| x.as_str()).unwrap_or("");
         out.push_str(&format!("\n### {u}\n{content}\n"));
     }

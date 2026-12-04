@@ -18,7 +18,8 @@ fn def() -> ToolDef {
         chinese_name: "申请添加工具".into(),
         group: "元.工具".into(),
         description: "申请把某个工具加入当前角色的工具列表（永久生效）。\
-需要用户确认。适用场景：你发现手头的工具做不了这件事，而 tool.list 里有更合适的。".into(),
+需要用户确认。适用场景：你发现手头的工具做不了这件事，而 tool.list 里有更合适的。"
+            .into(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -52,7 +53,11 @@ impl Tool for ToolRequest {
 
     async fn execute(&self, input: Value) -> Result<String, String> {
         let _ = &self.sea_db;
-        let name = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let name = input
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         if name.is_empty() {
             return Err("缺少 name 参数".into());
         }
@@ -61,15 +66,17 @@ impl Tool for ToolRequest {
         ))
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         // 至少先校验这个工具真的存在 —— 申请一个不存在的东西没有意义
-        let name = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let name = input
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         if !name.is_empty() && ctx.registry.lookup_by_api_name(name).is_none() {
-            return Ok(ToolOutcome::text(format!("没有名为 `{name}` 的工具，无法申请。")));
+            return Ok(ToolOutcome::text(format!(
+                "没有名为 `{name}` 的工具，无法申请。"
+            )));
         }
         self.execute(input).await.map(ToolOutcome::text)
     }

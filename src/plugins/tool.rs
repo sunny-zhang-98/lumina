@@ -111,8 +111,11 @@ impl Tool for PluginTool {
         // 目标实例在这里才解析：工具是类型级的，同一个工具会被不同会话
         // 绑定的不同实例执行。授权判定不在这里 —— 角色白名单已经在 agent loop
         // 里按类型级名字查过了，换实例不会改变它。
-        let conn = self.bindings.resolve(&ctx.session_id, &self.plugin_id, &self.table)?;
-        conn.invoke(&self.remote_name, input, ctx, self.timeout_ms).await
+        let conn = self
+            .bindings
+            .resolve(&ctx.session_id, &self.plugin_id, &self.table)?;
+        conn.invoke(&self.remote_name, input, ctx, self.timeout_ms)
+            .await
     }
 
     /// 预览走的是与执行**完全同一条**实例解析路径（同样要落到会话绑定的那个实例上），
@@ -124,7 +127,11 @@ impl Tool for PluginTool {
         if !self.preview_supported {
             return None;
         }
-        let conn = self.bindings.resolve(&ctx.session_id, &self.plugin_id, &self.table).ok()?;
-        conn.preview(&self.remote_name, input, ctx, DEFAULT_PREVIEW_TIMEOUT_MS).await
+        let conn = self
+            .bindings
+            .resolve(&ctx.session_id, &self.plugin_id, &self.table)
+            .ok()?;
+        conn.preview(&self.remote_name, input, ctx, DEFAULT_PREVIEW_TIMEOUT_MS)
+            .await
     }
 }

@@ -35,10 +35,7 @@ pub fn data_dir() -> PathBuf {
     };
 
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!(
-            "⚠️ 无法创建数据目录 {}（{e}），退回当前目录",
-            dir.display()
-        );
+        eprintln!("⚠️ 无法创建数据目录 {}（{e}），退回当前目录", dir.display());
         return PathBuf::from(".");
     }
     dir
@@ -61,7 +58,9 @@ fn system_data_dir() -> PathBuf {
             .map(|p| PathBuf::from(p).join(APP_NAME))
             .unwrap_or_else(|| home.join("AppData").join("Roaming").join(APP_NAME))
     } else if cfg!(target_os = "macos") {
-        home.join("Library").join("Application Support").join(APP_NAME)
+        home.join("Library")
+            .join("Application Support")
+            .join(APP_NAME)
     } else {
         // Linux：遵守 XDG 约定
         std::env::var_os("XDG_DATA_HOME")
@@ -142,7 +141,7 @@ pub struct ProviderInfo {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ModelInfo {
-    pub id: String,   // 全局唯一 model_id，如 "deepseek:deepseek-chat"
+    pub id: String, // 全局唯一 model_id，如 "deepseek:deepseek-chat"
     pub label: String,
 }
 
@@ -188,7 +187,11 @@ impl ModelResolver {
             }
             // 第一个标了 kind: embedding 的模型作为 embedding 模型
             if embedding_model_id.is_empty() {
-                if let Some(em) = provider.models.iter().find(|m| m.kind.as_deref() == Some("embedding")) {
+                if let Some(em) = provider
+                    .models
+                    .iter()
+                    .find(|m| m.kind.as_deref() == Some("embedding"))
+                {
                     embedding_model_id = format!("{}:{}", provider.id, em.id);
                 }
             }
@@ -217,7 +220,6 @@ impl ModelResolver {
     pub fn resolve(&self, model_id: &str) -> Option<&ModelEntry> {
         self.models.get(model_id)
     }
-
 }
 
 // ── 配置文件加载与落盘 ────────────────────────────────────────────────────
@@ -437,4 +439,3 @@ pub fn load_or_init_runtime(path: &Path) -> (RuntimeConfig, Option<String>) {
 
 /// 内置默认模板。编译进二进制，不依赖安装包里的任何文件。
 const DEFAULT_RUNTIME_TEMPLATE: &str = include_str!("../assets/config.default.yaml");
-

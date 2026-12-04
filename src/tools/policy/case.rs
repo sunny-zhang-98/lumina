@@ -62,11 +62,7 @@ impl Tool for ListCases {
         Err("策略工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let key = str_arg(&input, "key").trim().to_string();
         check_policy_key(&key)?;
@@ -138,11 +134,7 @@ impl Tool for AddCase {
         Err("策略工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let key = str_arg(&input, "key").trim().to_string();
         check_policy_key(&key)?;
@@ -160,7 +152,11 @@ impl Tool for AddCase {
                 return Err(vec![format!(
                     "kind={} 的 expect 不合法：{expect}（可选 {}）",
                     p.kind,
-                    if p.kind == "danger" { "safe / risky" } else { "pass / ask / deny" }
+                    if p.kind == "danger" {
+                        "safe / risky"
+                    } else {
+                        "pass / ask / deny"
+                    }
                 )]);
             }
             p.cases.push(PolicyCase { params, expect });
@@ -221,11 +217,7 @@ impl Tool for UpdateCase {
         Err("策略工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let key = str_arg(&input, "key").trim().to_string();
         check_policy_key(&key)?;
@@ -249,7 +241,11 @@ impl Tool for UpdateCase {
                     return Err(vec![format!(
                         "kind={} 的 expect 不合法：{e}（可选 {}）",
                         p.kind,
-                        if p.kind == "danger" { "safe / risky" } else { "pass / ask / deny" }
+                        if p.kind == "danger" {
+                            "safe / risky"
+                        } else {
+                            "pass / ask / deny"
+                        }
                     )]);
                 }
             }
@@ -303,11 +299,7 @@ impl Tool for DeleteCase {
         Err("策略工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let key = str_arg(&input, "key").trim().to_string();
         check_policy_key(&key)?;

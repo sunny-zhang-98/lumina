@@ -26,8 +26,6 @@ pub struct ApprovalDecision {
 
 // 对外接口：保持原有路径不变（`crate::agent::run_agent_loop` 等），
 // 内部实现按职责拆到 loop / context / view / message 各子模块。
-pub use context::{
-    context_entries, context_token_estimate, turn_summaries, TurnSummary,
-};
+pub use context::{context_entries, context_token_estimate, turn_summaries, TurnSummary};
 pub use r#loop::run_agent_loop;
 pub use view::run_compress_jobs;

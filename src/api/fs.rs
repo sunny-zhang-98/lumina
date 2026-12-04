@@ -45,8 +45,8 @@ pub(crate) async fn list_dirs(
     // canonicalize 一次：这样返回的 `path` 和 `parent` 前后自洽 ——
     // 不 canonicalize 的话，从符号链接目录点「上一层」会跳到一个文字上
     // 相关、实际不相干的位置，用户点几下就迷路了。
-    let path = std::fs::canonicalize(&path)
-        .map_err(|e| format!("`{}` 无法访问: {e}", path.display()))?;
+    let path =
+        std::fs::canonicalize(&path).map_err(|e| format!("`{}` 无法访问: {e}", path.display()))?;
 
     let mut dirs: Vec<Value> = Vec::new();
     let mut truncated = false;
@@ -86,7 +86,10 @@ pub(crate) async fn list_dirs(
     // 按名字排序，而不是按 inode / 目录顺序 —— 后者在不同文件系统上完全没规律，
     // 每次刷新顺序都可能不一样。
     dirs.sort_by(|a, b| {
-        let (x, y) = (a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or(""));
+        let (x, y) = (
+            a["name"].as_str().unwrap_or(""),
+            b["name"].as_str().unwrap_or(""),
+        );
         x.to_lowercase().cmp(&y.to_lowercase())
     });
 
@@ -106,13 +109,17 @@ pub(crate) struct ListQuery {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_dir())
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
 }
 
 /// 把开头的 `~` 展开成 home。只认 `~` 和 `~/xxx`，不认 `~user` ——
 /// `~user` 在跨平台下没有可靠实现，遇到时原样交给下一层去报错，比猜错好。
 fn expand_tilde(p: &Path) -> PathBuf {
-    let Some(s) = p.to_str() else { return p.to_path_buf() };
+    let Some(s) = p.to_str() else {
+        return p.to_path_buf();
+    };
     if s == "~" {
         return home_dir().unwrap_or_else(|| p.to_path_buf());
     }
@@ -137,9 +144,11 @@ mod tests {
     }
 
     async fn list(path: &str) -> Value {
-        let r = list_dirs(axum::extract::Query(ListQuery { path: Some(path.into()) }))
-            .await
-            .expect("应能列出目录");
+        let r = list_dirs(axum::extract::Query(ListQuery {
+            path: Some(path.into()),
+        }))
+        .await
+        .expect("应能列出目录");
         r.0
     }
 

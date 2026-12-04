@@ -93,7 +93,9 @@ impl SopRegistry {
             let Some(sop) = entry.loaded() else { continue };
             for id in &sop.order {
                 // 节点 id 跨 SOP 重名不拦，只记第一个。
-                step_index.entry(*id).or_insert_with(|| sop.spec.name.clone());
+                step_index
+                    .entry(*id)
+                    .or_insert_with(|| sop.spec.name.clone());
             }
         }
         for entry in &report {
@@ -169,10 +171,7 @@ impl SopRegistry {
     /// `pub(super)`：热加载（[`watch`]）也要拿它 —— 那边「读盘 → 换索引」
     /// 同样不能和写盘交错。
     pub(super) fn write_lock(&self, name: &str) -> Arc<std::sync::Mutex<()>> {
-        let mut m = self
-            .write_locks
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut m = self.write_locks.write().unwrap_or_else(|e| e.into_inner());
         m.entry(name.to_string())
             .or_insert_with(|| Arc::new(std::sync::Mutex::new(())))
             .clone()
@@ -186,11 +185,7 @@ impl SopRegistry {
     ///
     /// 全程持本份 SOP 的写锁：`store::save` 是「读盘 → 比对指纹 → 写 tmp →
     /// rename」，两个请求交错跑会各写各的 tmp，后 rename 的吃掉先的。
-    pub fn save(
-        &self,
-        spec: &SopSpec,
-        expect_hash: Option<&str>,
-    ) -> Result<(), store::StoreError> {
+    pub fn save(&self, spec: &SopSpec, expect_hash: Option<&str>) -> Result<(), store::StoreError> {
         let lock = self.write_lock(&spec.name);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let loaded = store::save(&self.root, spec, expect_hash)?;
@@ -238,7 +233,9 @@ impl SopRegistry {
         for entry in &report {
             let Some(sop) = entry.loaded() else { continue };
             for id in &sop.order {
-                step_index.entry(*id).or_insert_with(|| sop.spec.name.clone());
+                step_index
+                    .entry(*id)
+                    .or_insert_with(|| sop.spec.name.clone());
             }
             by_name.insert(sop.spec.name.clone(), Arc::new(sop.clone()));
         }
@@ -383,8 +380,12 @@ nodes:
         let root = std::env::temp_dir().join("lumina-reg-test-partial");
         let _ = std::fs::remove_dir_all(&root);
         write_sop(&root, "alpha", SOP);
-        write_sop(&root, "broken", "apiVersion: [
-");
+        write_sop(
+            &root,
+            "broken",
+            "apiVersion: [
+",
+        );
 
         let (reg, report) = SopRegistry::load_from(&root);
         assert_eq!(reg.len(), 1, "好的应当能用");

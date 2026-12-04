@@ -33,7 +33,11 @@ pub(crate) struct PolicyCtx {
 }
 
 pub(crate) fn str_arg(input: &Value, key: &str) -> String {
-    input.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+    input
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
 }
 
 pub(crate) fn opt_str_arg(input: &Value, key: &str) -> Option<String> {

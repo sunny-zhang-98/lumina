@@ -61,22 +61,47 @@ impl MigrationTrait for Migration {
         // 每张表是独立的 Iden 枚举，不能塞进同一个数组（元素类型不同），
         // 所以逐条写。顺序不能乱：子表必须排在父表前面。
         manager
-            .drop_table(Table::drop().table(ExpCapitals::Table).if_exists().to_owned())
+            .drop_table(
+                Table::drop()
+                    .table(ExpCapitals::Table)
+                    .if_exists()
+                    .to_owned(),
+            )
             .await?;
         manager
-            .drop_table(Table::drop().table(ExpConclusionTags::Table).if_exists().to_owned())
+            .drop_table(
+                Table::drop()
+                    .table(ExpConclusionTags::Table)
+                    .if_exists()
+                    .to_owned(),
+            )
             .await?;
         manager
             .drop_table(Table::drop().table(ExpTags::Table).if_exists().to_owned())
             .await?;
         manager
-            .drop_table(Table::drop().table(ExpConclusionLinks::Table).if_exists().to_owned())
+            .drop_table(
+                Table::drop()
+                    .table(ExpConclusionLinks::Table)
+                    .if_exists()
+                    .to_owned(),
+            )
             .await?;
         manager
-            .drop_table(Table::drop().table(ExpConclusions::Table).if_exists().to_owned())
+            .drop_table(
+                Table::drop()
+                    .table(ExpConclusions::Table)
+                    .if_exists()
+                    .to_owned(),
+            )
             .await?;
         manager
-            .drop_table(Table::drop().table(ExpGoalDeps::Table).if_exists().to_owned())
+            .drop_table(
+                Table::drop()
+                    .table(ExpGoalDeps::Table)
+                    .if_exists()
+                    .to_owned(),
+            )
             .await?;
         manager
             .drop_table(Table::drop().table(ExpGoals::Table).if_exists().to_owned())
@@ -88,10 +113,20 @@ impl MigrationTrait for Migration {
             .drop_table(Table::drop().table(LuaTools::Table).if_exists().to_owned())
             .await?;
         manager
-            .drop_table(Table::drop().table(FlowFrames::Table).if_exists().to_owned())
+            .drop_table(
+                Table::drop()
+                    .table(FlowFrames::Table)
+                    .if_exists()
+                    .to_owned(),
+            )
             .await?;
         manager
-            .drop_table(Table::drop().table(PolicyTestCases::Table).if_exists().to_owned())
+            .drop_table(
+                Table::drop()
+                    .table(PolicyTestCases::Table)
+                    .if_exists()
+                    .to_owned(),
+            )
             .await?;
         manager
             .drop_table(Table::drop().table(Policies::Table).if_exists().to_owned())
@@ -100,7 +135,12 @@ impl MigrationTrait for Migration {
             .drop_table(Table::drop().table(Plugins::Table).if_exists().to_owned())
             .await?;
         manager
-            .drop_table(Table::drop().table(Instructions::Table).if_exists().to_owned())
+            .drop_table(
+                Table::drop()
+                    .table(Instructions::Table)
+                    .if_exists()
+                    .to_owned(),
+            )
             .await?;
         manager
             .drop_table(Table::drop().table(Messages::Table).if_exists().to_owned())
@@ -144,7 +184,12 @@ impl Migration {
                     .col(ColumnDef::new(Sessions::ModeId).uuid().null())
                     .col(ColumnDef::new(Sessions::ActiveBranchId).uuid().null())
                     // 绝对轮次，0 = 不排除 / 不简写。
-                    .col(ColumnDef::new(Sessions::WinFrom).integer().not_null().default(0))
+                    .col(
+                        ColumnDef::new(Sessions::WinFrom)
+                            .integer()
+                            .not_null()
+                            .default(0),
+                    )
                     .col(
                         ColumnDef::new(Sessions::WinSummarize)
                             .integer()
@@ -158,12 +203,12 @@ impl Migration {
                     .col(
                         ColumnDef::new(Sessions::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .col(
                         ColumnDef::new(Sessions::UpdatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .to_owned(),
             )
@@ -195,7 +240,7 @@ impl Migration {
                     .col(
                         ColumnDef::new(Branches::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .foreign_key(
                         ForeignKey::create()
@@ -254,8 +299,12 @@ impl Migration {
                             .string_len(20)
                             .null()
                             .check(Expr::col(Messages::Action).is_null().or(
-                                Expr::col(Messages::Action)
-                                    .is_in(["keep", "compress", "summarize", "exclude"]),
+                                Expr::col(Messages::Action).is_in([
+                                    "keep",
+                                    "compress",
+                                    "summarize",
+                                    "exclude",
+                                ]),
                             )),
                     )
                     .col(ColumnDef::new(Messages::CompressSummary).text().null())
@@ -288,7 +337,7 @@ impl Migration {
                     .col(
                         ColumnDef::new(Messages::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .foreign_key(
                         ForeignKey::create()
@@ -362,12 +411,12 @@ impl Migration {
                     .col(
                         ColumnDef::new(Instructions::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .col(
                         ColumnDef::new(Instructions::UpdatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .to_owned(),
             )
@@ -429,7 +478,7 @@ impl Migration {
                     .col(
                         ColumnDef::new(Plugins::UpdatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .to_owned(),
             )
@@ -449,19 +498,19 @@ impl Migration {
                     .table(Policies::Table)
                     .if_not_exists()
                     .col(ColumnDef::new(Policies::Id).uuid().not_null().primary_key())
-                    .col(ColumnDef::new(Policies::Name).text().not_null().unique_key())
                     .col(
-                        ColumnDef::new(Policies::Tool)
+                        ColumnDef::new(Policies::Name)
                             .text()
                             .not_null()
-                            .default(""),
+                            .unique_key(),
                     )
+                    .col(ColumnDef::new(Policies::Tool).text().not_null().default(""))
                     .col(ColumnDef::new(Policies::Kind).text().not_null())
                     .col(ColumnDef::new(Policies::Script).text().not_null())
                     .col(
                         ColumnDef::new(Policies::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .to_owned(),
             )
@@ -495,7 +544,7 @@ impl Migration {
                     .col(
                         ColumnDef::new(PolicyTestCases::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .foreign_key(
                         ForeignKey::create()
@@ -552,7 +601,7 @@ impl Migration {
                     .col(
                         ColumnDef::new(FlowFrames::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .to_owned(),
             )
@@ -582,7 +631,12 @@ impl Migration {
                     .table(LuaTools::Table)
                     .if_not_exists()
                     .col(ColumnDef::new(LuaTools::Id).uuid().not_null().primary_key())
-                    .col(ColumnDef::new(LuaTools::Name).text().not_null().unique_key())
+                    .col(
+                        ColumnDef::new(LuaTools::Name)
+                            .text()
+                            .not_null()
+                            .unique_key(),
+                    )
                     .col(
                         ColumnDef::new(LuaTools::ChineseName)
                             .text()
@@ -608,12 +662,12 @@ impl Migration {
                     .col(
                         ColumnDef::new(LuaTools::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .col(
                         ColumnDef::new(LuaTools::UpdatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .to_owned(),
             )
@@ -644,12 +698,12 @@ impl Migration {
                     .col(
                         ColumnDef::new(ExpIdeas::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .col(
                         ColumnDef::new(ExpIdeas::UpdatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .to_owned(),
             )
@@ -720,12 +774,12 @@ impl Migration {
                     .col(
                         ColumnDef::new(ExpGoals::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .col(
                         ColumnDef::new(ExpGoals::UpdatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .foreign_key(
                         ForeignKey::create()
@@ -755,7 +809,11 @@ impl Migration {
                     .table(ExpGoalDeps::Table)
                     .if_not_exists()
                     .col(ColumnDef::new(ExpGoalDeps::GoalId).integer().not_null())
-                    .col(ColumnDef::new(ExpGoalDeps::DependsOnId).integer().not_null())
+                    .col(
+                        ColumnDef::new(ExpGoalDeps::DependsOnId)
+                            .integer()
+                            .not_null(),
+                    )
                     .primary_key(
                         Index::create()
                             .col(ExpGoalDeps::GoalId)
@@ -775,10 +833,7 @@ impl Migration {
                             .to(ExpGoals::Table, ExpGoals::Id)
                             .on_delete(ForeignKeyAction::Cascade),
                     )
-                    .check(
-                        Expr::col(ExpGoalDeps::GoalId)
-                            .ne(Expr::col(ExpGoalDeps::DependsOnId)),
-                    )
+                    .check(Expr::col(ExpGoalDeps::GoalId).ne(Expr::col(ExpGoalDeps::DependsOnId)))
                     .to_owned(),
             )
             .await?;
@@ -819,20 +874,19 @@ impl Migration {
                             .not_null()
                             .default("unverified")
                             .check(
-                                Expr::col(ExpConclusions::Status)
-                                    .is_in(["unverified", "verified"]),
+                                Expr::col(ExpConclusions::Status).is_in(["unverified", "verified"]),
                             ),
                     )
                     .col(ColumnDef::new(ExpConclusions::GoalId).integer().null())
                     .col(
                         ColumnDef::new(ExpConclusions::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .col(
                         ColumnDef::new(ExpConclusions::UpdatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .foreign_key(
                         ForeignKey::create()
@@ -890,12 +944,12 @@ impl Migration {
                     .col(
                         ColumnDef::new(ExpConclusionLinks::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .col(
                         ColumnDef::new(ExpConclusionLinks::UpdatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .primary_key(
                         Index::create()
@@ -960,7 +1014,11 @@ impl Migration {
                             .integer()
                             .not_null(),
                     )
-                    .col(ColumnDef::new(ExpConclusionTags::TagId).integer().not_null())
+                    .col(
+                        ColumnDef::new(ExpConclusionTags::TagId)
+                            .integer()
+                            .not_null(),
+                    )
                     .primary_key(
                         Index::create()
                             .col(ExpConclusionTags::ConclusionId)
@@ -1013,12 +1071,12 @@ impl Migration {
                     .col(
                         ColumnDef::new(ExpCapitals::CreatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .col(
                         ColumnDef::new(ExpCapitals::UpdatedAt)
                             .timestamp_with_time_zone()
-                            .not_null()
+                            .not_null(),
                     )
                     .to_owned(),
             )

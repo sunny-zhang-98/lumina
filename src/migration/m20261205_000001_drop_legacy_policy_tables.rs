@@ -56,8 +56,18 @@ fn policies_table() -> TableCreateStatement {
     Table::create()
         .table(Policies::Table)
         .if_not_exists()
-        .col(ColumnDef::new(Alias::new("id")).uuid().not_null().primary_key())
-        .col(ColumnDef::new(Alias::new("name")).text().not_null().unique_key())
+        .col(
+            ColumnDef::new(Alias::new("id"))
+                .uuid()
+                .not_null()
+                .primary_key(),
+        )
+        .col(
+            ColumnDef::new(Alias::new("name"))
+                .text()
+                .not_null()
+                .unique_key(),
+        )
         .col(
             ColumnDef::new(Alias::new("tool"))
                 .text()
@@ -112,8 +122,18 @@ fn lua_tools_table() -> TableCreateStatement {
     Table::create()
         .table(LuaTools::Table)
         .if_not_exists()
-        .col(ColumnDef::new(Alias::new("id")).uuid().not_null().primary_key())
-        .col(ColumnDef::new(Alias::new("name")).text().not_null().unique_key())
+        .col(
+            ColumnDef::new(Alias::new("id"))
+                .uuid()
+                .not_null()
+                .primary_key(),
+        )
+        .col(
+            ColumnDef::new(Alias::new("name"))
+                .text()
+                .not_null()
+                .unique_key(),
+        )
         .col(
             ColumnDef::new(Alias::new("chinese_name"))
                 .text()

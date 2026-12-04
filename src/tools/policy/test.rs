@@ -39,11 +39,7 @@ impl Tool for TestPolicy {
         Err("策略工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = SopTarget::resolve(&self.0.sops, &self.0.sea_db, &tctx.session_id).await?;
         let key = str_arg(&input, "key").trim().to_string();
         check_policy_key(&key)?;
@@ -75,10 +71,19 @@ impl Tool for TestPolicy {
                 i + 1,
                 c.expect,
                 v.verdict,
-                if v.reason.is_empty() { String::new() } else { format!("（{}）", v.reason) },
+                if v.reason.is_empty() {
+                    String::new()
+                } else {
+                    format!("（{}）", v.reason)
+                },
                 c.params
             ));
         }
-        Ok(ToolOutcome::text(format!("{}/{}\n{}", pass, p.cases.len(), out)))
+        Ok(ToolOutcome::text(format!(
+            "{}/{}\n{}",
+            pass,
+            p.cases.len(),
+            out
+        )))
     }
 }

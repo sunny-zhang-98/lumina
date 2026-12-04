@@ -48,7 +48,11 @@ impl Tool for HistoryToolCalls {
     }
 
     async fn execute(&self, input: Value) -> Result<String, String> {
-        let tool = input.get("tool").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let tool = input
+            .get("tool")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         if tool.is_empty() {
             return Err("缺少 tool 参数".into());
         }

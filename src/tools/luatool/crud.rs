@@ -7,8 +7,8 @@ use serde_json::Value;
 use std::sync::LazyLock;
 
 use crate::sop::SopRegistry;
-use crate::tools::sopctx::SopTarget;
 use crate::tools::luatool::tool::ScriptDef;
+use crate::tools::sopctx::SopTarget;
 use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolRegistry};
 
 /// CRUD 工具共享的上下文。
@@ -84,11 +84,7 @@ impl Tool for Add {
         Err("组合工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let name = str_arg(&input, "name").trim().to_string();
         let full = super::full_name(&name)?;
@@ -134,9 +130,10 @@ fn list_def() -> ToolDef {
         name: "luamgr.list".into(),
         chinese_name: "列出组合工具".into(),
         group: "组合工具.管理".into(),
-        description: "列出当前会话所绑定 SOP 里定义的全部 Lua 组合工具（key、中文名、描述、脚本）。\
+        description:
+            "列出当前会话所绑定 SOP 里定义的全部 Lua 组合工具（key、中文名、描述、脚本）。\
 改之前先看现状。"
-            .into(),
+                .into(),
         parameters: serde_json::json!({"type": "object", "properties": {}}),
         params_html: String::new(),
         params_text: String::new(),
@@ -157,11 +154,7 @@ impl Tool for List {
         Err("组合工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        _input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, _input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let Some(sop) = self.0.sops.get(&t.sop_name) else {
             return Err(format!("SOP `{}` 不在已加载列表里", t.sop_name));
@@ -181,7 +174,11 @@ impl Tool for List {
                 "- key={} 中文名={} {}\n  描述：{}\n```lua\n{}\n```\n",
                 key,
                 def.chinese_name,
-                if granted { "已加入 tools" } else { "⚠️ 不在 tools 里，模型看不见" },
+                if granted {
+                    "已加入 tools"
+                } else {
+                    "⚠️ 不在 tools 里，模型看不见"
+                },
                 def.description,
                 def.script
             ));
@@ -238,11 +235,7 @@ impl Tool for Update {
         Err("组合工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let key = str_arg(&input, "key").trim().to_string();
         super::full_name(&key)?;
@@ -255,9 +248,17 @@ impl Tool for Update {
         // 一个字段都没给的话，`edit` 会原样写回 —— 用户以为改了、其实没改。
         // 白名单那几项空串也算「没给」，与下面的 `opt_str_arg` 一致。
         let has_change = new_key.is_some()
-            || ["chinese_name", "group", "description", "script", "params_html", "params_text", "result_html"]
-                .iter()
-                .any(|k| opt_str_arg(&input, k).is_some())
+            || [
+                "chinese_name",
+                "group",
+                "description",
+                "script",
+                "params_html",
+                "params_text",
+                "result_html",
+            ]
+            .iter()
+            .any(|k| opt_str_arg(&input, k).is_some())
             || input.get("parameters").is_some();
         if !has_change {
             return Err(
@@ -362,11 +363,7 @@ impl Tool for Delete {
         Err("组合工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let key = str_arg(&input, "key").trim().to_string();
         super::full_name(&key)?;
@@ -392,10 +389,12 @@ impl Tool for Delete {
 }
 
 fn str_arg(v: &Value, key: &str) -> String {
-    v.get(key).and_then(|x| x.as_str()).unwrap_or_default().to_string()
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn opt_str_arg(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(|x| x.as_str()).map(|s| s.to_string())
 }
-

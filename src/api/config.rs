@@ -23,9 +23,7 @@ pub(crate) struct ProvidersConfigResp {
 /// 所以不做脱敏；否则“改其他字段时把 key 误清空”的坑比泄露风险更实际。
 pub(crate) async fn get_providers(State(state): State<Arc<AppState>>) -> Json<ProvidersConfigResp> {
     let resolver = state.model_resolver.read().await;
-    let providers = resolver
-        .providers_raw()
-        .to_vec();
+    let providers = resolver.providers_raw().to_vec();
     Json(ProvidersConfigResp {
         path: config::providers_path().display().to_string(),
         providers,

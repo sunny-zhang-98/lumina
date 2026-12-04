@@ -11,7 +11,8 @@ fn def() -> ToolDef {
         chinese_name: "查询工具详情".into(),
         group: "元.工具".into(),
         description: "查一个工具的完整参数定义（JSON Schema）。\
-先用 tool.list 找到名字，再用这个看它要什么参数。".into(),
+先用 tool.list 找到名字，再用这个看它要什么参数。"
+            .into(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -41,12 +42,12 @@ impl Tool for ToolDetail {
         Err("tool.detail 需要执行者上下文，请通过 agent loop 调用".into())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
-        let name = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
+        let name = input
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         if name.is_empty() {
             return Err("缺少 name 参数".into());
         }

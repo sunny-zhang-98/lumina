@@ -1,4 +1,3 @@
-
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,8 +6,8 @@ use std::sync::{Arc, RwLock};
 
 use crate::plugins::protocol::ApprovalMode;
 
-pub mod exp;
 pub mod default;
+pub mod exp;
 pub mod lua;
 pub mod luatool;
 pub mod meta;
@@ -173,7 +172,11 @@ impl ToolContext {
 impl ToolOutcome {
     /// 纯文本结果，无富渲染
     pub fn text(content: impl Into<String>) -> Self {
-        Self { content: content.into(), render: None, display_name: None }
+        Self {
+            content: content.into(),
+            render: None,
+            display_name: None,
+        }
     }
 }
 
@@ -225,11 +228,7 @@ pub trait Tool: Send + Sync {
     ///
     /// 默认实现退回 `execute_rich`，于是只关心参数的工具有了工作目录、
     /// 暂存区，不必各自再写一遍。需要用到这些的工具（文件 / 命令类）覆写它。
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         self.execute_rich(input, ctx).await
     }
 
@@ -313,11 +312,19 @@ impl std::fmt::Display for RegisterError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RegisterError::InvalidName(msg) => write!(f, "工具名非法：{msg}"),
-            RegisterError::ApiNameConflict { api_name, existing, incoming } => write!(
+            RegisterError::ApiNameConflict {
+                api_name,
+                existing,
+                incoming,
+            } => write!(
                 f,
                 "API 名冲突：`{existing}` 与 `{incoming}` 都会映射到 `{api_name}`"
             ),
-            RegisterError::NamespaceConflict { namespace, existing, incoming } => write!(
+            RegisterError::NamespaceConflict {
+                namespace,
+                existing,
+                incoming,
+            } => write!(
                 f,
                 "命名空间冲突：`{namespace}` 已被 `{existing}` 占用，`{incoming}` 不能再用"
             ),
@@ -472,10 +479,7 @@ impl ToolRegistry {
             inner.api_to_internal.remove(&to_api_name(name));
         }
         // 命名空间没人用了就把归属也忘掉，否则提供者走了又回来会被自己挡住
-        let still_used = inner
-            .tools
-            .keys()
-            .any(|k| k.starts_with(&prefix));
+        let still_used = inner.tools.keys().any(|k| k.starts_with(&prefix));
         if !still_used {
             inner.namespace_owners.remove(ns);
         }
@@ -693,12 +697,24 @@ mod tests {
     #[test]
     fn rejects_malformed_names() {
         let r = ToolRegistry::new();
-        assert!(matches!(reg(&r, "nodot"), Err(RegisterError::InvalidName(_))));
-        assert!(matches!(reg(&r, "a.b.c"), Err(RegisterError::InvalidName(_))));
+        assert!(matches!(
+            reg(&r, "nodot"),
+            Err(RegisterError::InvalidName(_))
+        ));
+        assert!(matches!(
+            reg(&r, "a.b.c"),
+            Err(RegisterError::InvalidName(_))
+        ));
         // 命名空间含下划线 → 会让 API 名单射性失效
-        assert!(matches!(reg(&r, "a_b.c"), Err(RegisterError::InvalidName(_))));
+        assert!(matches!(
+            reg(&r, "a_b.c"),
+            Err(RegisterError::InvalidName(_))
+        ));
         // 命名空间含大写
-        assert!(matches!(reg(&r, "Fs.read_file"), Err(RegisterError::InvalidName(_))));
+        assert!(matches!(
+            reg(&r, "Fs.read_file"),
+            Err(RegisterError::InvalidName(_))
+        ));
         // 局部名为空
         assert!(matches!(reg(&r, "fs."), Err(RegisterError::InvalidName(_))));
         assert_eq!(r.len(), 0);
@@ -718,7 +734,10 @@ mod tests {
 
         // 约束把撞车的一方拒之门外，于是碰撞不可达
         let r = ToolRegistry::new();
-        assert!(matches!(reg(&r, "x_y.z"), Err(RegisterError::InvalidName(_))));
+        assert!(matches!(
+            reg(&r, "x_y.z"),
+            Err(RegisterError::InvalidName(_))
+        ));
         assert!(reg(&r, "x.y_z").is_ok());
 
         // 合法名可无损还原：第一个下划线即分隔符
@@ -831,7 +850,11 @@ mod tests {
         ));
         assert_eq!(r.len(), 2);
         assert!(r.lookup_by_api_name("fs_list_dir").is_none());
-        assert_eq!(r.plugin_id_of("fs.list_dir"), Some("host".into()), "归属没被抢走");
+        assert_eq!(
+            r.plugin_id_of("fs.list_dir"),
+            Some("host".into()),
+            "归属没被抢走"
+        );
     }
 
     /// `plugin_id_of` 是按**归属表**查的，不是按名字里第一个点之前猜的。
@@ -862,7 +885,11 @@ mod tests {
         let r = ToolRegistry::new();
         // 内置：`fs.read_file`
         reg(&r, "fs.read_file").unwrap();
-        assert_eq!(r.plugin_id_of("fs.read_file"), None, "内置工具不属于任何插件");
+        assert_eq!(
+            r.plugin_id_of("fs.read_file"),
+            None,
+            "内置工具不属于任何插件"
+        );
 
         // 插件来抢 `fs` → 必须拒绝，而不是静默覆盖
         let err = reg_owned(&r, "fs", "write_file", "host").unwrap_err();

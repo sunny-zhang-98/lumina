@@ -53,4 +53,3 @@ pub(crate) async fn list_tools(State(state): State<Arc<AppState>>) -> Json<Vec<s
         .collect();
     Json(tools)
 }
-

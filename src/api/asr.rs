@@ -12,7 +12,7 @@
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 /// FunASR 服务地址。`ASR_URL` 可覆盖，默认本机 8000 —— 与该服务 `server.py`
@@ -49,7 +49,13 @@ pub async fn proxy(req: Request) -> Response {
     let body = reqwest::Body::wrap_stream(req.into_body().into_data_stream());
 
     let client = reqwest::Client::new();
-    let upstream = match client.request(method, &url).headers(headers).body(body).send().await {
+    let upstream = match client
+        .request(method, &url)
+        .headers(headers)
+        .body(body)
+        .send()
+        .await
+    {
         Ok(r) => r,
         Err(e) => {
             // 服务没起来是最常见的情况，说清地址 —— 否则前端只看到一个 502

@@ -13,7 +13,8 @@ pub struct Glob;
 #[async_trait]
 impl Tool for Glob {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.glob".into(),
             chinese_name: "文件匹配".into(),
             group: "文件.搜索".into(),
@@ -29,6 +30,7 @@ impl Tool for Glob {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">匹配</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ pattern }}</code></div>"#.into(),
             params_text: "查找 {{ pattern }}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -37,11 +39,7 @@ impl Tool for Glob {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let pattern = require_str(&input, "pattern")?;
         let dir = sandbox.resolve_dir(input["directory"].as_str().unwrap_or("."))?;
@@ -119,7 +117,9 @@ mod tests {
     #[tokio::test]
     async fn glob_without_matches_says_so() {
         let (c, _d) = ctx("glob-none");
-        let out = run(&Glob, &c, json!({"pattern":"*.nomatch"})).await.unwrap();
+        let out = run(&Glob, &c, json!({"pattern":"*.nomatch"}))
+            .await
+            .unwrap();
         assert_eq!(out, "(无匹配文件)");
     }
 
@@ -162,7 +162,9 @@ mod tests {
     async fn search_denies_escapes() {
         let (c, _d) = ctx("escape");
         for p in ["../..", "/etc"] {
-            let e = run(&Glob, &c, json!({"pattern":"*","directory":p})).await.unwrap_err();
+            let e = run(&Glob, &c, json!({"pattern":"*","directory":p}))
+                .await
+                .unwrap_err();
             assert!(
                 e.contains("..") || e.contains("工作目录") || e.contains("无法访问"),
                 "`{p}` 应被拒: {e}"
@@ -192,7 +194,8 @@ pub struct Grep;
 #[async_trait]
 impl Tool for Grep {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.grep".into(),
             chinese_name: "代码搜索".into(),
             group: "文件.搜索".into(),
@@ -210,6 +213,7 @@ impl Tool for Grep {
             params_html: r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem"><div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">搜索</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ pattern }}</code></div><div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">目录</span><span>{{ directory }}</span>{% if include %}<span style="color:var(--ds-text-soft)">{{ include }}</span>{% endif %}</div></div>"#.into(),
             params_text: "在 {{ directory }} 里搜 {{ pattern }}{% if include %}（{{ include }}）{% endif %}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -218,11 +222,7 @@ impl Tool for Grep {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let directory = require_str(&input, "directory")?;
         let pattern = require_str(&input, "pattern")?;

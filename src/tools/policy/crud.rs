@@ -46,11 +46,7 @@ impl Tool for ListPolicies {
         Err("策略工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        _input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, _input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let sop = self
             .0
@@ -163,7 +159,9 @@ impl Tool for CreatePolicy {
         input: Value,
         ctx: &ToolContext,
     ) -> Result<crate::tools::ToolOutcome, String> {
-        self.create(input, ctx).await.map(crate::tools::ToolOutcome::text)
+        self.create(input, ctx)
+            .await
+            .map(crate::tools::ToolOutcome::text)
     }
 }
 
@@ -192,11 +190,19 @@ impl CreatePolicy {
         let mk = key.clone();
         t.edit(move |spec| {
             if spec.policies.contains_key(&mk) {
-                return Err(vec![format!("策略 `{mk}` 已存在，改用 policy.update_policy")]);
+                return Err(vec![format!(
+                    "策略 `{mk}` 已存在，改用 policy.update_policy"
+                )]);
             }
             spec.policies.insert(
                 mk.clone(),
-                PolicyDef { kind, tool, name, script, cases: Vec::new() },
+                PolicyDef {
+                    kind,
+                    tool,
+                    name,
+                    script,
+                    cases: Vec::new(),
+                },
             );
             Ok(())
         })?;
@@ -280,7 +286,12 @@ impl Tool for UpdatePolicy {
             }
         }
         let tool = opt_str_arg(&input, "tool");
-        if script.is_none() && name.is_none() && kind.is_none() && new_key.is_none() && tool.is_none() {
+        if script.is_none()
+            && name.is_none()
+            && kind.is_none()
+            && new_key.is_none()
+            && tool.is_none()
+        {
             return Err("没有要改的字段（可传 new_key / name / kind / tool / script）".into());
         }
 
@@ -405,11 +416,7 @@ impl Tool for BindPolicy {
         Err("策略工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let key = str_arg(&input, "key").trim().to_string();
         check_policy_key(&key)?;
@@ -491,11 +498,7 @@ impl Tool for UnbindPolicy {
         Err("策略工具要靠会话上下文确定改哪份 SOP，没有会话信息无法执行。".into())
     }
 
-    async fn execute_rich(
-        &self,
-        input: Value,
-        tctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_rich(&self, input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
         let key = str_arg(&input, "key").trim().to_string();
         check_policy_key(&key)?;

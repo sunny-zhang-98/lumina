@@ -91,11 +91,7 @@ async fn backup_before_migrate(conn: &DatabaseConnection) {
         return;
     }
 
-    let dst = dir.join(format!(
-        "{}.bak.{}",
-        crate::config::db_file(),
-        first.name()
-    ));
+    let dst = dir.join(format!("{}.bak.{}", crate::config::db_file(), first.name()));
 
     // 已存在就跳过：同一版本重跑时，别把那份原始快照覆盖掉。
     if dst.exists() {

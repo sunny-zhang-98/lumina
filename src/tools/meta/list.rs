@@ -15,7 +15,8 @@ fn def() -> ToolDef {
         chinese_name: "查询工具列表".into(),
         group: "元.工具".into(),
         description: "列出当前可用的工具（名字 + 一句话说明）。\
-列出的名字可以直接用于调用；要看某个工具的参数细节，用 tool.detail。".into(),
+列出的名字可以直接用于调用；要看某个工具的参数细节，用 tool.detail。"
+            .into(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
@@ -47,11 +48,7 @@ impl Tool for ToolList {
         Err("tool.list 需要执行者上下文，请通过 agent loop 调用".into())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let kw = input
             .get("keyword")
             .and_then(|v| v.as_str())
@@ -84,10 +81,12 @@ impl Tool for ToolList {
         //
         // 这里比对的是 **API 名**（下划线）—— `list()` 给的就是这套写法，也就是
         // 模型会原样写进 `tool_use` 的那套。
-        rows.retain(|(_, api, _, _)| !matches!(
-            api.as_str(),
-            "tool_list" | "tool_detail" | "tool_invoke" | "tool_request" | "flow_get_mode"
-        ));
+        rows.retain(|(_, api, _, _)| {
+            !matches!(
+                api.as_str(),
+                "tool_list" | "tool_detail" | "tool_invoke" | "tool_request" | "flow_get_mode"
+            )
+        });
 
         // 白名单过滤：只列当前授权表里的工具（角色 + 模式合并后的 effective）。
         // 授权表的 key 是**内部名**（带点），直接按内部名比。
@@ -117,7 +116,11 @@ impl Tool for ToolList {
         //
         // 值只有三种：`免确认` / `需确认` / 空（不在当前模式表里）。
         let mode_col = |internal: &str| -> &'static str {
-            match ctx.mode().as_ref().and_then(|m| m.tool_auto_run.get(internal)) {
+            match ctx
+                .mode()
+                .as_ref()
+                .and_then(|m| m.tool_auto_run.get(internal))
+            {
                 Some(true) => "免确认",
                 Some(false) => "需确认",
                 None => "",
@@ -139,7 +142,11 @@ impl Tool for ToolList {
         // 结尾补一行当前模式 —— 单独一张表更好查，但一行更省 token，
         // 而模型的下一步动作只需要知道「我叫什么模式」。
         if let Some(m) = ctx.mode().as_ref() {
-            let name = if m.name.trim().is_empty() { "（未命名）" } else { m.name.as_str() };
+            let name = if m.name.trim().is_empty() {
+                "（未命名）"
+            } else {
+                m.name.as_str()
+            };
             out.push_str(&format!(
                 "\n当前模式：{name}。要完整看清免确认 / 需确认 / 未授权，用 flow.get_mode。\n"
             ));

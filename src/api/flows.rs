@@ -111,7 +111,9 @@ pub async fn flow_state(
 
         for target_id in &cur.next {
             let target_id = *target_id;
-            let Some(t) = state.sops.node(target_id) else { continue };
+            let Some(t) = state.sops.node(target_id) else {
+                continue;
+            };
             // 分支按钮的文字就是目标节点的标题 —— 连线本身不存名字。
             let mut label = t.title.clone();
             // 切工作模式节点：把目标模式名拼进 label，让流程条按钮上直接显示「切到谁」。

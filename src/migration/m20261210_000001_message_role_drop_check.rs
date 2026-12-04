@@ -74,11 +74,7 @@ impl Migration {
     ///
     /// `roles` 为 `None` = 不写 CHECK（`up` 走这条）；`Some(...)` = 按它写 CHECK（`down`）。
     /// 用参数而不是两段 SQL：两份建表语句日后必然各自漂移，改一处忘另一处。
-    async fn rebuild(
-        &self,
-        manager: &SchemaManager<'_>,
-        roles: Option<&str>,
-    ) -> Result<(), DbErr> {
+    async fn rebuild(&self, manager: &SchemaManager<'_>, roles: Option<&str>) -> Result<(), DbErr> {
         let db = manager.get_connection();
         let messages = Messages::Table.to_string();
 

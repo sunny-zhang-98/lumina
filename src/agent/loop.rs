@@ -1,6 +1,6 @@
 use crate::models::agent_types::{
-    AnthropicMessage, ContentBlock, LlmClient,
-    ModeConfig, SopConfig, SseEvent, SystemBlock, ThinkingConfig, TokenUsage,
+    AnthropicMessage, ContentBlock, LlmClient, ModeConfig, SopConfig, SseEvent, SystemBlock,
+    ThinkingConfig, TokenUsage,
 };
 use crate::repositories::session::{MessageRepository, SessionRepository};
 use crate::tools::ToolRegistry;
@@ -113,7 +113,9 @@ impl<'a> AgentLoop<'a> {
                         .send(SseEvent::Truncated {
                             level: self.env.spec.trust.level,
                             max_tokens: self.env.spec.trust.max_tokens,
-                            reason: truncated_reason(round.kind).unwrap_or("unknown").to_string(),
+                            reason: truncated_reason(round.kind)
+                                .unwrap_or("unknown")
+                                .to_string(),
                         })
                         .await;
                     break;
@@ -202,7 +204,11 @@ impl<'a> AgentLoop<'a> {
         // 否则上次的 tool_use 若是「模式工具」会被当成未授权拒掉。
         let policy = RoundPolicy::load(env);
         let (results, _) = super::tool_exec::resolve_tool_uses(
-            &pending, env, &msg_id, &policy.effective, policy.mode.as_ref(),
+            &pending,
+            env,
+            &msg_id,
+            &policy.effective,
+            policy.mode.as_ref(),
         )
         .await?;
         self.push_tool_results(results);
@@ -242,10 +248,18 @@ impl<'a> AgentLoop<'a> {
         if let Some(p) = policy.role.as_ref().map(|c| c.system_prompt.as_str()) {
             system_blocks.push(SystemBlock::text(p));
         }
-        if let Some(block) = self.injector.collect(&self.session_id_str, &selection).await {
+        if let Some(block) = self
+            .injector
+            .collect(&self.session_id_str, &selection)
+            .await
+        {
             system_blocks.push(SystemBlock::text(block));
         }
-        let system = if system_blocks.is_empty() { None } else { Some(&system_blocks[..]) };
+        let system = if system_blocks.is_empty() {
+            None
+        } else {
+            Some(&system_blocks[..])
+        };
 
         // 实时开关：think / model 在这里现读，永不在 loop 入口缓存 ——
         // 缓存住就变成「下一轮才生效」，而需求是改完立即影响下一次 LLM call。
@@ -258,7 +272,9 @@ impl<'a> AgentLoop<'a> {
             .thinking_override
             .unwrap_or_else(|| env.live.thinking());
         let thinking_now = match thinking_on {
-            true => ThinkingConfig::Enabled { budget_tokens: env.spec.trust.budget_tokens },
+            true => ThinkingConfig::Enabled {
+                budget_tokens: env.spec.trust.budget_tokens,
+            },
             false => ThinkingConfig::Disabled,
         };
         let model_now = env.live.model_id.read().unwrap().clone();
@@ -350,7 +366,9 @@ impl<'a> AgentLoop<'a> {
             eprintln!("🚫 [loop] 模型返回空响应，结束本轮");
             let _ = env
                 .tx
-                .send(SseEvent::Error { message: "LLM 返回空响应".to_string() })
+                .send(SseEvent::Error {
+                    message: "LLM 返回空响应".to_string(),
+                })
                 .await;
             return Ok(None);
         }
@@ -365,7 +383,11 @@ impl<'a> AgentLoop<'a> {
             content: all_content.clone(),
         });
 
-        Ok(Some(RoundOutcome { message_id, content: all_content, kind }))
+        Ok(Some(RoundOutcome {
+            message_id,
+            content: all_content,
+            kind,
+        }))
     }
 
     /// 把这一轮的 assistant 消息写库（含截断标记与用量）。
@@ -381,14 +403,22 @@ impl<'a> AgentLoop<'a> {
             .iter()
             .map(|b| match b {
                 ContentBlock::Text { text } => serde_json::json!({"type": "text", "text": text}),
-                ContentBlock::Thinking { thinking, signature } => {
+                ContentBlock::Thinking {
+                    thinking,
+                    signature,
+                } => {
                     serde_json::json!({
                         "type": "thinking",
                         "thinking": thinking,
                         "signature": signature,
                     })
                 }
-                ContentBlock::ToolUse { id, name, input, via_invoke } => {
+                ContentBlock::ToolUse {
+                    id,
+                    name,
+                    input,
+                    via_invoke,
+                } => {
                     let mut v = serde_json::json!({
                         "type": "tool_use", "id": id, "name": name, "input": input
                     });
@@ -423,7 +453,11 @@ impl<'a> AgentLoop<'a> {
             "assistant",
             &content_json,
             env.spec.step_id,
-            if env.spec.keep_turn { Some("keep") } else { None },
+            if env.spec.keep_turn {
+                Some("keep")
+            } else {
+                None
+            },
             None,
             usage,
         )
@@ -446,7 +480,13 @@ impl<'a> AgentLoop<'a> {
         let tool_uses: Vec<_> = content
             .iter()
             .filter_map(|b| {
-                if let ContentBlock::ToolUse { id, name, input, via_invoke } = b {
+                if let ContentBlock::ToolUse {
+                    id,
+                    name,
+                    input,
+                    via_invoke,
+                } = b
+                {
                     Some((id.clone(), name.clone(), input.clone(), *via_invoke))
                 } else {
                     None
@@ -456,7 +496,11 @@ impl<'a> AgentLoop<'a> {
 
         let msg_id_str = message_id.to_string();
         let (tool_results, interrupted) = super::tool_exec::resolve_tool_uses(
-            &tool_uses, self.env, &msg_id_str, &policy.effective, policy.mode.as_ref(),
+            &tool_uses,
+            self.env,
+            &msg_id_str,
+            &policy.effective,
+            policy.mode.as_ref(),
         )
         .await?;
         self.push_tool_results(tool_results);
@@ -515,19 +559,33 @@ impl<'a> AgentLoop<'a> {
 /// `via_invoke` 标记。找不到内层工具时**原样保留**，让 `decide` 报具体错误。
 fn expand_invocations(content: &mut [ContentBlock], registry: &ToolRegistry) {
     for block in content.iter_mut() {
-        let ContentBlock::ToolUse { name, input, via_invoke, .. } = block else {
+        let ContentBlock::ToolUse {
+            name,
+            input,
+            via_invoke,
+            ..
+        } = block
+        else {
             continue;
         };
         if name != "tool_invoke" {
             continue;
         }
-        let inner = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let inner = input
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if inner.is_empty() || registry.lookup_by_api_name(&inner).is_none() {
             continue;
         }
         // `params` 缺省时给空对象：无参工具的 `params` 就是 `{}`，不是「没传」
         // —— 后者会让 `execute_with` 里的取值全部落空。
-        *input = input.get("params").cloned().unwrap_or_else(|| serde_json::json!({}));
+        *input = input
+            .get("params")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
         *name = inner;
         *via_invoke = true;
     }
@@ -596,7 +654,10 @@ mod tests {
 
         // 撞上信任度上限：有没有工具块都是截断
         assert_eq!(classify_stop("max_tokens", false, true), TruncatedMaxTokens);
-        assert_eq!(classify_stop("max_tokens", false, false), TruncatedMaxTokens);
+        assert_eq!(
+            classify_stop("max_tokens", false, false),
+            TruncatedMaxTokens
+        );
 
         // 错误已经上报过 → 不再重复报「截断」
         assert_eq!(classify_stop("", true, false), Complete);
@@ -609,8 +670,14 @@ mod tests {
     #[test]
     fn truncation_never_runs_tools() {
         // 截断轮次即便带回了 tool_use 也不能走 Tools —— 那些参数可能是半截的。
-        assert_eq!(classify_stop("max_tokens", false, true), StopKind::TruncatedMaxTokens);
-        assert_eq!(truncated_reason(StopKind::TruncatedMaxTokens), Some("max_tokens"));
+        assert_eq!(
+            classify_stop("max_tokens", false, true),
+            StopKind::TruncatedMaxTokens
+        );
+        assert_eq!(
+            truncated_reason(StopKind::TruncatedMaxTokens),
+            Some("max_tokens")
+        );
         assert_eq!(truncated_reason(StopKind::Tools), None);
         assert_eq!(truncated_reason(StopKind::Complete), None);
     }
@@ -648,7 +715,13 @@ mod tests {
         ];
         expand_invocations(&mut content, &registry);
 
-        let ContentBlock::ToolUse { name, input, via_invoke, .. } = &content[0] else {
+        let ContentBlock::ToolUse {
+            name,
+            input,
+            via_invoke,
+            ..
+        } = &content[0]
+        else {
             panic!("第一个块应是 tool_use");
         };
         assert_eq!(name, "fs_read_file");
@@ -661,7 +734,10 @@ mod tests {
         assert_eq!(name, "tool_invoke", "查不到内层工具必须原样保留");
         assert!(input.get("name").is_some(), "原始参数不能被吃掉");
 
-        let ContentBlock::ToolUse { name, via_invoke, .. } = &content[2] else {
+        let ContentBlock::ToolUse {
+            name, via_invoke, ..
+        } = &content[2]
+        else {
             panic!("第三个块应是 tool_use");
         };
         assert_eq!(name, "fs_read_file");

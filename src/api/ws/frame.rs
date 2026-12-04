@@ -26,7 +26,9 @@ pub enum ServerFrame {
         event: SseEvent,
     },
     /// 连接级事件，不属于任何 run（目前只有插件上下线）。前端按 `event.type` 分派。
-    PluginStatus { event: crate::plugins::manager::PluginStatusEvent },
+    PluginStatus {
+        event: crate::plugins::manager::PluginStatusEvent,
+    },
     /// 新落库的一条**用户消息**（正文就是流程发出的指令）。
     ///
     /// 自己打字发消息时前端已乐观插入气泡，这条主要是给「流程发指令」补的：
@@ -52,5 +54,7 @@ pub enum ServerFrame {
     },
     Pong,
     /// 订阅失败之类的连接内错误。不影响其他订阅 —— 单帧坏了不踢人。
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }

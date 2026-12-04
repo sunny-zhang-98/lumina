@@ -26,7 +26,11 @@ impl ActiveModelBehavior for ActiveModel {}
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, QueryOrder, Set};
 
 /// 新建一条资本，返回 id。
-pub async fn create(db: &DatabaseConnection, title: &str, description: &str) -> Result<i32, sea_orm::DbErr> {
+pub async fn create(
+    db: &DatabaseConnection,
+    title: &str,
+    description: &str,
+) -> Result<i32, sea_orm::DbErr> {
     let m = ActiveModel {
         title: Set(title.to_string()),
         description: Set(description.to_string()),
@@ -48,7 +52,12 @@ pub async fn list(db: &DatabaseConnection) -> Result<Vec<Model>, sea_orm::DbErr>
 }
 
 /// 改标题/描述。
-pub async fn edit(db: &DatabaseConnection, id: i32, title: &str, description: &str) -> Result<(), sea_orm::DbErr> {
+pub async fn edit(
+    db: &DatabaseConnection,
+    id: i32,
+    title: &str,
+    description: &str,
+) -> Result<(), sea_orm::DbErr> {
     let m = Entity::find_by_id(id)
         .one(db)
         .await?
@@ -62,7 +71,11 @@ pub async fn edit(db: &DatabaseConnection, id: i32, title: &str, description: &s
 }
 
 /// 改状态（pending / acquired）。
-pub async fn set_status(db: &DatabaseConnection, id: i32, status: &str) -> Result<(), sea_orm::DbErr> {
+pub async fn set_status(
+    db: &DatabaseConnection,
+    id: i32,
+    status: &str,
+) -> Result<(), sea_orm::DbErr> {
     let m = Entity::find_by_id(id)
         .one(db)
         .await?

@@ -56,7 +56,9 @@ fn check_line_range(start: usize, end: usize, n: usize, what: &str) -> Result<()
         return Err(format!("{what}的起始行 {start} 大于结束行 {end}"));
     }
     if end > n {
-        return Err(format!("{what}只有 {n} 行，要移动的 {start}..{end} 超出范围"));
+        return Err(format!(
+            "{what}只有 {n} 行，要移动的 {start}..{end} 超出范围"
+        ));
     }
     Ok(())
 }
@@ -120,7 +122,8 @@ fn split_move(
 
 /// 在 `content` 的第 `insert_after` 行之后插入 `moved`。
 /// `insert_after == 0` 表示插到最前面。
-fn insert_into(content: &str, moved: &str, insert_after: usize) -> String {    if insert_after == 0 {
+fn insert_into(content: &str, moved: &str, insert_after: usize) -> String {
+    if insert_after == 0 {
         let mut s = String::with_capacity(content.len() + moved.len());
         s.push_str(moved);
         s.push_str(content);
@@ -176,7 +179,14 @@ fn build_plan(sandbox: &Sandbox, input: &Value) -> Result<MovePlan, String> {
         insert_after,
     )?;
 
-    Ok(MovePlan { from_after, to_after, moved, from_display, to_display, moved_count })
+    Ok(MovePlan {
+        from_after,
+        to_after,
+        moved,
+        from_display,
+        to_display,
+        moved_count,
+    })
 }
 
 fn require_usize(input: &Value, key: &str) -> Result<usize, String> {
@@ -248,7 +258,8 @@ fn esc(s: &str) -> String {
 #[async_trait]
 impl Tool for MoveLines {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.move_lines".into(),
             chinese_name: "移动行".into(),
             group: "文件.写入".into(),
@@ -269,6 +280,7 @@ impl Tool for MoveLines {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">移动</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ from }}:{{ start_line }}-{{ end_line }}</code><span style="color:var(--ds-text-dim)">→</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ to }}:{{ insert_after }}</code></div>"#.into(),
             params_text: "{{ from }} 第 {{ start_line }}-{{ end_line }} 行 → {{ to }} 第 {{ insert_after }} 行后".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -292,11 +304,7 @@ impl Tool for MoveLines {
         })))
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let plan = build_plan(&sandbox, &input)?;
 
@@ -354,18 +362,14 @@ mod tests {
     }
 
     async fn run(ctx: &ToolContext, input: Value) -> Result<String, String> {
-        MoveLines
-            .execute_with(input, ctx)
-            .await
-            .map(|o| o.content)
+        MoveLines.execute_with(input, ctx).await.map(|o| o.content)
     }
 
     // ── 纯函数：跨文件 ────────────────────────────────────────────────────
 
     #[test]
     fn split_move_across_files() {
-        let (from, to, moved, n) =
-            split_move("a\nb\nc\n", "x\ny\n", false, 2, 2, 1).unwrap();
+        let (from, to, moved, n) = split_move("a\nb\nc\n", "x\ny\n", false, 2, 2, 1).unwrap();
         assert_eq!(from, "a\nc\n", "源文件删掉第 2 行");
         assert_eq!(to, "x\nb\ny\n", "插到目标第 1 行之后");
         assert_eq!(moved, "b\n");
@@ -423,14 +427,20 @@ mod tests {
         std::fs::write(d.join("from.txt"), "a\nb\nc\n").unwrap();
         std::fs::write(d.join("to.txt"), "x\n").unwrap();
 
-        run(&c, json!({
-            "from":"from.txt","to":"to.txt",
-            "start_line":2,"end_line":2,"insert_after":1
-        }))
+        run(
+            &c,
+            json!({
+                "from":"from.txt","to":"to.txt",
+                "start_line":2,"end_line":2,"insert_after":1
+            }),
+        )
         .await
         .unwrap();
 
-        assert_eq!(std::fs::read_to_string(d.join("from.txt")).unwrap(), "a\nc\n");
+        assert_eq!(
+            std::fs::read_to_string(d.join("from.txt")).unwrap(),
+            "a\nc\n"
+        );
         assert_eq!(std::fs::read_to_string(d.join("to.txt")).unwrap(), "x\nb\n");
     }
 
@@ -438,10 +448,13 @@ mod tests {
     async fn execute_moves_within_same_file() {
         let (c, d) = ctx("exec-same");
         std::fs::write(d.join("f.txt"), "a\nb\nc\nd\n").unwrap();
-        run(&c, json!({
-            "from":"f.txt","to":"f.txt",
-            "start_line":1,"end_line":1,"insert_after":3
-        }))
+        run(
+            &c,
+            json!({
+                "from":"f.txt","to":"f.txt",
+                "start_line":1,"end_line":1,"insert_after":3
+            }),
+        )
         .await
         .unwrap();
         assert_eq!(
@@ -458,14 +471,20 @@ mod tests {
         std::fs::write(d.join("to.txt"), "x\n").unwrap();
 
         let pv = MoveLines
-            .preview(json!({
-                "from":"from.txt","to":"to.txt",
-                "start_line":2,"end_line":2,"insert_after":1
-            }), &c)
+            .preview(
+                json!({
+                    "from":"from.txt","to":"to.txt",
+                    "start_line":2,"end_line":2,"insert_after":1
+                }),
+                &c,
+            )
             .await
             .expect("搬到别处必须有预览");
         assert!(pv.render.is_some());
-        assert_eq!(std::fs::read_to_string(d.join("from.txt")).unwrap(), "a\nb\nc\n");
+        assert_eq!(
+            std::fs::read_to_string(d.join("from.txt")).unwrap(),
+            "a\nb\nc\n"
+        );
         assert_eq!(std::fs::read_to_string(d.join("to.txt")).unwrap(), "x\n");
     }
 
@@ -473,10 +492,13 @@ mod tests {
     async fn execute_denies_escape() {
         let (c, d) = ctx("escape");
         std::fs::write(d.join("f.txt"), "a\n").unwrap();
-        let err = run(&c, json!({
-            "from":"../outside.txt","to":"f.txt",
-            "start_line":1,"end_line":1,"insert_after":0
-        }))
+        let err = run(
+            &c,
+            json!({
+                "from":"../outside.txt","to":"f.txt",
+                "start_line":1,"end_line":1,"insert_after":0
+            }),
+        )
         .await
         .unwrap_err();
         assert!(err.contains("..") || err.contains("工作目录"), "{err}");

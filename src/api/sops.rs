@@ -242,7 +242,10 @@ pub(crate) async fn save_sop(
     if body.spec.name != name {
         return Err((
             StatusCode::BAD_REQUEST,
-            format!("路径里的 name（{name}）与 spec.name（{}）不一致", body.spec.name),
+            format!(
+                "路径里的 name（{name}）与 spec.name（{}）不一致",
+                body.spec.name
+            ),
         ));
     }
 
@@ -310,7 +313,10 @@ pub(crate) async fn patch_meta(
         s => match Uuid::parse_str(s) {
             Ok(id) => Some(id),
             Err(_) => {
-                return Err((StatusCode::BAD_REQUEST, format!("default_mode 不是合法 UUID: {s}")))
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!("default_mode 不是合法 UUID: {s}"),
+                ))
             }
         },
     };
@@ -319,26 +325,28 @@ pub(crate) async fn patch_meta(
         s => Some(s.to_string()),
     };
 
-    let result = state.sops.update(&name, patch.expect_hash.as_deref(), |spec| {
-        // 传什么就设什么 —— 没有「不传 = 不动」。
-        spec.title = Some(patch.title.clone()).filter(|s| !s.trim().is_empty());
-        spec.prompt.layout = patch.prompt.clone();
-        spec.tools = patch.tools.clone();
-        spec.meta_tools = patch.meta_tools;
-        spec.enable_invoke = patch.enable_invoke;
-        spec.enable_request = patch.enable_request;
-        spec.default_model = default_model.clone();
-        spec.default_mode = default_mode;
+    let result = state
+        .sops
+        .update(&name, patch.expect_hash.as_deref(), |spec| {
+            // 传什么就设什么 —— 没有「不传 = 不动」。
+            spec.title = Some(patch.title.clone()).filter(|s| !s.trim().is_empty());
+            spec.prompt.layout = patch.prompt.clone();
+            spec.tools = patch.tools.clone();
+            spec.meta_tools = patch.meta_tools;
+            spec.enable_invoke = patch.enable_invoke;
+            spec.enable_request = patch.enable_request;
+            spec.default_model = default_model.clone();
+            spec.default_mode = default_mode;
 
-        // 改完的整份 spec 才谈得上合法（比如 `default_mode` 必须在 `modes` 里），
-        // 所以校验放在这里，不合格就不写盘。
-        let errs = sop::validate::validate(spec, &name);
-        if errs.is_empty() {
-            Ok(())
-        } else {
-            Err(errs)
-        }
-    });
+            // 改完的整份 spec 才谈得上合法（比如 `default_mode` 必须在 `modes` 里），
+            // 所以校验放在这里，不合格就不写盘。
+            let errs = sop::validate::validate(spec, &name);
+            if errs.is_empty() {
+                Ok(())
+            } else {
+                Err(errs)
+            }
+        });
 
     match result {
         Ok(()) => Ok(Json(serde_json::json!({ "saved": true, "name": name }))),
@@ -349,9 +357,7 @@ pub(crate) async fn patch_meta(
         Err(sop::StoreError::NotFound(_)) => {
             Err((StatusCode::NOT_FOUND, format!("SOP 不存在: {name}")))
         }
-        Err(sop::StoreError::Invalid(errs)) => {
-            Err((StatusCode::BAD_REQUEST, errs.join("\n")))
-        }
+        Err(sop::StoreError::Invalid(errs)) => Err((StatusCode::BAD_REQUEST, errs.join("\n"))),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
 }
@@ -398,37 +404,41 @@ pub(crate) async fn patch_mode(
     let mode_id = match Uuid::parse_str(&mode_id) {
         Ok(id) => id,
         Err(_) => {
-            return Err((StatusCode::BAD_REQUEST, format!("mode_id 不是合法 UUID: {mode_id}")))
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("mode_id 不是合法 UUID: {mode_id}"),
+            ))
         }
     };
 
-    let result = state.sops.update(&name, patch.expect_hash.as_deref(), |spec| {
-        let Some(mode) = spec.modes.get_mut(&mode_id) else {
-            // 用 `Invalid` 而不是 `NotFound`：这不是「SOP 不存在」，
-            // 是这份 SOP 里没有这个模式。
-            return Err(vec![format!("这份 SOP 里没有模式 {mode_id}")]);
-        };
+    let result = state
+        .sops
+        .update(&name, patch.expect_hash.as_deref(), |spec| {
+            let Some(mode) = spec.modes.get_mut(&mode_id) else {
+                // 用 `Invalid` 而不是 `NotFound`：这不是「SOP 不存在」，
+                // 是这份 SOP 里没有这个模式。
+                return Err(vec![format!("这份 SOP 里没有模式 {mode_id}")]);
+            };
 
-        if let Some(name) = &patch.name {
-            mode.name = name.clone();
-        }
-        if let Some(auto_run) = patch.auto_run {
-            mode.auto_run = auto_run;
-        }
-        if let Some(policies) = patch.policies {
-            mode.policies = policies;
-        }
+            if let Some(name) = &patch.name {
+                mode.name = name.clone();
+            }
+            if let Some(auto_run) = patch.auto_run {
+                mode.auto_run = auto_run;
+            }
+            if let Some(policies) = patch.policies {
+                mode.policies = policies;
+            }
 
-
-        // 改完的整份 spec 才谈得上合法（模式名不能空、策略名得在库里…），
-        // 所以校验放在这里，不合格就不写盘。
-        let errs = sop::validate::validate(spec, &name);
-        if errs.is_empty() {
-            Ok(())
-        } else {
-            Err(errs)
-        }
-    });
+            // 改完的整份 spec 才谈得上合法（模式名不能空、策略名得在库里…），
+            // 所以校验放在这里，不合格就不写盘。
+            let errs = sop::validate::validate(spec, &name);
+            if errs.is_empty() {
+                Ok(())
+            } else {
+                Err(errs)
+            }
+        });
 
     match result {
         Ok(()) => Ok(Json(serde_json::json!({
@@ -443,9 +453,7 @@ pub(crate) async fn patch_mode(
         Err(sop::StoreError::NotFound(_)) => {
             Err((StatusCode::NOT_FOUND, format!("SOP 不存在: {name}")))
         }
-        Err(sop::StoreError::Invalid(errs)) => {
-            Err((StatusCode::BAD_REQUEST, errs.join("\n")))
-        }
+        Err(sop::StoreError::Invalid(errs)) => Err((StatusCode::BAD_REQUEST, errs.join("\n"))),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
 }

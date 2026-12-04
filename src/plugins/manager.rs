@@ -20,8 +20,8 @@ use crate::plugins::protocol::{
 use crate::plugins::tool::PluginTool;
 use crate::repositories::plugin::PluginRepository;
 use crate::tools::{Tool, ToolRegistry};
-use serde::{Deserialize, Serialize};
 use sea_orm::DatabaseConnection;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,10 +32,21 @@ use tokio::sync::{broadcast, mpsc};
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PluginStatusEvent {
-    Online { plugin_id: String, instance_id: String, label: String },
-    Offline { plugin_id: String, instance_id: String },
+    Online {
+        plugin_id: String,
+        instance_id: String,
+        label: String,
+    },
+    Offline {
+        plugin_id: String,
+        instance_id: String,
+    },
     /// `instance.update`：实例还在，只是显示名变了（如文件名 a.ts → b.ts）
-    Renamed { plugin_id: String, instance_id: String, label: String },
+    Renamed {
+        plugin_id: String,
+        instance_id: String,
+        label: String,
+    },
 }
 
 /// 一个插件**类型**的清单。类型级：同一 `plugin_id` 的所有实例共用同一份声明，
@@ -108,7 +119,6 @@ impl ConnectionTable {
             .keys()
             .any(|(pid, _)| pid == plugin_id)
     }
-
 }
 
 /// 仅供测试：往表里塞一条假连接。
@@ -233,7 +243,12 @@ impl PluginManager {
         ));
 
         let key = (hello.plugin_id.clone(), hello.instance_id.clone());
-        let previous = self.table.connections.write().unwrap().insert(key, conn.clone());
+        let previous = self
+            .table
+            .connections
+            .write()
+            .unwrap()
+            .insert(key, conn.clone());
 
         // 顶替：让旧连接自己发关闭帧并退出。它的收尾逻辑会发现注册表里已经不是它，
         // 从而什么都不做（见 `detach`）。
@@ -246,8 +261,16 @@ impl PluginManager {
             "＋ 插件 `{}` 实例 `{}`{} 已连接{}",
             hello.plugin_id,
             hello.instance_id,
-            if hello.label.is_empty() { String::new() } else { format!("（{}）", hello.label) },
-            if replaced { "，顶替了旧连接" } else { "" }
+            if hello.label.is_empty() {
+                String::new()
+            } else {
+                format!("（{}）", hello.label)
+            },
+            if replaced {
+                "，顶替了旧连接"
+            } else {
+                ""
+            }
         );
         self.publish(PluginStatusEvent::Online {
             plugin_id: hello.plugin_id.clone(),
@@ -357,8 +380,12 @@ impl PluginManager {
                 });
                 continue;
             }
-            let instance =
-                PluginTool::new(plugin_id.clone(), tool.clone(), self.table(), self.bindings());
+            let instance = PluginTool::new(
+                plugin_id.clone(),
+                tool.clone(),
+                self.table(),
+                self.bindings(),
+            );
             eprintln!(
                 "🔍 [诊断] 构造 {full_name}: approval={:?}",
                 instance.approval_mode()
@@ -368,7 +395,10 @@ impl PluginManager {
                     registered.push(full_name);
                     tools.push(tool);
                 }
-                Err(e) => rejected.push(RejectedItem { name: full_name, reason: e.to_string() }),
+                Err(e) => rejected.push(RejectedItem {
+                    name: full_name,
+                    reason: e.to_string(),
+                }),
             }
         }
 
@@ -390,7 +420,10 @@ impl PluginManager {
 
         let (tool_count, state_count) = (tools.len(), states.len());
         let manifest = PluginManifest { tools, states };
-        self.manifests.write().unwrap().insert(plugin_id.clone(), manifest.clone());
+        self.manifests
+            .write()
+            .unwrap()
+            .insert(plugin_id.clone(), manifest.clone());
 
         // 落库失败不影响这次注册：连接是真相，DB 只是缓存
         if let Err(e) = PluginRepository::upsert(
@@ -413,7 +446,11 @@ impl PluginManager {
             eprintln!("  ✗ `{}` 被拒绝: {}", r.name, r.reason);
         }
 
-        Ok(RegisterResult { ok: true, registered, rejected })
+        Ok(RegisterResult {
+            ok: true,
+            registered,
+            rejected,
+        })
     }
 
     /// `instance.update`：只改显示名。

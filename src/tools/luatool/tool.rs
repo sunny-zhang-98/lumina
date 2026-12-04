@@ -52,8 +52,7 @@ pub struct ScriptDef {
 impl ScriptDef {
     /// 从一个 `Value` 解析。解析失败返回可读错误。
     pub fn parse(v: &Value) -> Result<Self, String> {
-        serde_json::from_value(v.clone())
-            .map_err(|e| format!("scripts 里的定义格式不对：{e}"))
+        serde_json::from_value(v.clone()).map_err(|e| format!("scripts 里的定义格式不对：{e}"))
     }
 }
 
@@ -200,7 +199,9 @@ fn lua_to_json(v: &mlua::Value) -> Result<Value, String> {
             if len > 0 {
                 let mut arr = Vec::with_capacity(len);
                 for i in 1..=len {
-                    arr.push(lua_to_json(&t.get::<mlua::Value>(i).map_err(|e| e.to_string())?)?);
+                    arr.push(lua_to_json(
+                        &t.get::<mlua::Value>(i).map_err(|e| e.to_string())?,
+                    )?);
                 }
                 Value::Array(arr)
             } else {
@@ -228,9 +229,13 @@ async fn run_script(
     let ctx = ctx.cloned();
 
     // tool["fs.read_file"](args) -> string
-    let tool_table = lua.create_table().map_err(|e| format!("创建 tool 表失败: {e}"))?;
+    let tool_table = lua
+        .create_table()
+        .map_err(|e| format!("创建 tool 表失败: {e}"))?;
     for name in registry.all_names() {
-        let Some(tool) = registry.get(&name) else { continue };
+        let Some(tool) = registry.get(&name) else {
+            continue;
+        };
         let ctx = ctx.clone();
         let f = lua
             .create_async_function(move |_lua, args: mlua::Value| {
@@ -252,7 +257,9 @@ async fn run_script(
                 }
             })
             .map_err(|e| format!("创建宿主函数失败: {e}"))?;
-        tool_table.set(name.as_str(), f).map_err(|e| format!("写入 tool 表失败: {e}"))?;
+        tool_table
+            .set(name.as_str(), f)
+            .map_err(|e| format!("写入 tool 表失败: {e}"))?;
     }
     lua.globals()
         .set("tool", tool_table)
@@ -281,7 +288,7 @@ async fn run_script(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::{ToolContext, ToolRegistry, shell};
+    use crate::tools::{shell, ToolContext, ToolRegistry};
 
     /// 脚本里能调 `fs.*`，且拿得到会话的工作目录。
     /// 钉住一个真实故障：`fs.*` 搬回 hub 后必须从 `ToolContext` 拿工作目录，
@@ -297,7 +304,8 @@ mod tests {
         let registry = ToolRegistry::new();
         shell::register_all(&registry);
 
-        let script = "function run(input)\n  return tool[\"fs.read_file\"]({ path = input.path })\nend\n";
+        let script =
+            "function run(input)\n  return tool[\"fs.read_file\"]({ path = input.path })\nend\n";
 
         let ctx = ToolContext {
             session_id: "s".into(),
@@ -318,10 +326,18 @@ mod tests {
         assert_eq!(out, "来自脚本的内容");
 
         // 没有上下文时必须失败，而不是悄悄用别的工作目录。
-        let err = run_script(script, serde_json::json!({"path": "hello.txt"}), registry, None)
-            .await
-            .expect_err("没有会话上下文时不该成功");
-        assert!(err.contains("工作目录") || err.contains("会话上下文"), "{err}");
+        let err = run_script(
+            script,
+            serde_json::json!({"path": "hello.txt"}),
+            registry,
+            None,
+        )
+        .await
+        .expect_err("没有会话上下文时不该成功");
+        assert!(
+            err.contains("工作目录") || err.contains("会话上下文"),
+            "{err}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

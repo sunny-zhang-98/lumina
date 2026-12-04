@@ -48,4 +48,3 @@ pub fn match_score(query: &str, title: &str, description: &str, tags: &[String])
     let tag_score = combined_jaccard(query, &tag_text) * 0.7;
     (title_score + desc_score + tag_score).min(1.0)
 }
-

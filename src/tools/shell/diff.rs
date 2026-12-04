@@ -67,7 +67,8 @@ pub fn lines(before: &str, after: &str) -> Vec<Line> {
         head += 1;
     }
     let mut tail = 0;
-    while tail < a.len() - head && tail < b.len() - head
+    while tail < a.len() - head
+        && tail < b.len() - head
         && a[a.len() - 1 - tail] == b[b.len() - 1 - tail]
     {
         tail += 1;
@@ -112,7 +113,12 @@ pub fn lines(before: &str, after: &str) -> Vec<Line> {
 }
 
 fn ctx(old_no: usize, new_no: usize, text: &str) -> Line {
-    Line { tag: Tag::Context, old_no: Some(old_no), new_no: Some(new_no), text: text.into() }
+    Line {
+        tag: Tag::Context,
+        old_no: Some(old_no),
+        new_no: Some(new_no),
+        text: text.into(),
+    }
 }
 
 /// 经典 LCS 动态规划。`off_a`/`off_b` 是这一段在两个文件里的起始行号偏移。
@@ -267,7 +273,11 @@ pub fn render_html(path: &str, all: &[Line], note: Option<&str>) -> String {
         };
         if let Some(start) = hunk.first().and_then(pos) {
             if start > before + 1 {
-                let _ = write!(body, "<div class='gap'>⋯ 省略 {} 行 ⋯</div>", start - before - 1);
+                let _ = write!(
+                    body,
+                    "<div class='gap'>⋯ 省略 {} 行 ⋯</div>",
+                    start - before - 1
+                );
             }
         }
 
@@ -296,11 +306,22 @@ pub fn render_html(path: &str, all: &[Line], note: Option<&str>) -> String {
     }
 
     if truncated {
-        let _ = write!(body, "<div class='gap'>⋯ 已截断，还有更多改动未显示 ⋯</div>");
+        let _ = write!(
+            body,
+            "<div class='gap'>⋯ 已截断，还有更多改动未显示 ⋯</div>"
+        );
     } else if let Some(tail) = all.last().and_then(pos) {
-        let last_shown = hunks.last().and_then(|h| h.last()).and_then(pos).unwrap_or(0);
+        let last_shown = hunks
+            .last()
+            .and_then(|h| h.last())
+            .and_then(pos)
+            .unwrap_or(0);
         if tail > last_shown {
-            let _ = write!(body, "<div class='gap'>⋯ 省略 {} 行 ⋯</div>", tail - last_shown);
+            let _ = write!(
+                body,
+                "<div class='gap'>⋯ 省略 {} 行 ⋯</div>",
+                tail - last_shown
+            );
         }
     }
 
@@ -413,8 +434,16 @@ mod tests {
 
         let old: Vec<usize> = l.iter().filter_map(|x| x.old_no).collect();
         let new: Vec<usize> = l.iter().filter_map(|x| x.new_no).collect();
-        assert_eq!(old, (1..=a.len()).collect::<Vec<_>>(), "旧行号应恰好是 1..=n");
-        assert_eq!(new, (1..=b.len()).collect::<Vec<_>>(), "新行号应恰好是 1..=m");
+        assert_eq!(
+            old,
+            (1..=a.len()).collect::<Vec<_>>(),
+            "旧行号应恰好是 1..=n"
+        );
+        assert_eq!(
+            new,
+            (1..=b.len()).collect::<Vec<_>>(),
+            "新行号应恰好是 1..=m"
+        );
 
         // 每条记录的行号都要指回它声称的那一行。
         // 注意：上下文行两侧行号**可以不同** —— 在它之前插了几行的话，新行号就是要大几。
@@ -426,7 +455,10 @@ mod tests {
             if let Some(n) = x.new_no {
                 assert_eq!(b[n - 1], x.text, "new_no {n} 应指向 `{}`", x.text);
             }
-            assert!(x.old_no.is_some() || x.new_no.is_some(), "每条记录至少属于一侧");
+            assert!(
+                x.old_no.is_some() || x.new_no.is_some(),
+                "每条记录至少属于一侧"
+            );
             assert!(x.tag != Tag::Context || (x.old_no.is_some() && x.new_no.is_some()));
         }
     }
@@ -556,7 +588,10 @@ mod tests {
     #[test]
     fn html_escapes_file_content() {
         let html = render_html("x.txt", &lines("", "<script>alert(1)</script>\n"), None);
-        assert!(!html.contains("<script>alert"), "文件内容里的标签必须被转义");
+        assert!(
+            !html.contains("<script>alert"),
+            "文件内容里的标签必须被转义"
+        );
         assert!(html.contains("&lt;script&gt;"));
     }
 
@@ -566,7 +601,10 @@ mod tests {
     fn html_is_self_contained() {
         let html = render_html("x.txt", &lines("a\n", "b\n"), Some("备注"));
         for bad in ["src=\"http", "href=\"http", "//cdn", "<link", "<script"] {
-            assert!(!html.contains(bad), "HTML 里不该出现 `{bad}`（沙箱拉不到外链）");
+            assert!(
+                !html.contains(bad),
+                "HTML 里不该出现 `{bad}`（沙箱拉不到外链）"
+            );
         }
         assert!(html.contains("<style>"), "样式必须内联");
         assert!(html.contains("备注"));
@@ -594,7 +632,10 @@ mod tests {
         let l = lines(&before, &after);
         assert_eq!(stat(&l), (1, 1));
         let html = render_html("big.txt", &l, None);
-        assert!(html.contains("THE ACTUAL CHANGE"), "深处的改动必须被渲染出来");
+        assert!(
+            html.contains("THE ACTUAL CHANGE"),
+            "深处的改动必须被渲染出来"
+        );
         assert!(html.contains("省略"), "跳过的部分要标出来");
         // 只渲染了一删一加 + 前后各 3 行上下文，不该有 3000 行
         assert_eq!(html.matches("class='row").count(), 8);

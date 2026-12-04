@@ -19,7 +19,7 @@
 //! 所以监听漏事件（网络盘、inotify 队列溢出）的后果只是「内存快照旧了」，
 //! 不会让用户保存失败。兜底是 `POST /api/sops/reload`。
 
-use super::{SopRegistry, load};
+use super::{load, SopRegistry};
 use notify::{Event, RecursiveMode, Watcher};
 use std::collections::HashSet;
 use std::path::Path;
@@ -238,9 +238,15 @@ nodes:
         );
 
         // 别的文件名 / 更深的目录 / 根目录自己 —— 都不算
-        assert_eq!(sop_name_of(&root, &root.join("programming").join("readme.md")), None);
         assert_eq!(
-            sop_name_of(&root, &root.join("programming").join("assets").join("sop.yaml")),
+            sop_name_of(&root, &root.join("programming").join("readme.md")),
+            None
+        );
+        assert_eq!(
+            sop_name_of(
+                &root,
+                &root.join("programming").join("assets").join("sop.yaml")
+            ),
             None
         );
         assert_eq!(sop_name_of(&root, &root.join("sop.yaml")), None);

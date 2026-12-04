@@ -11,11 +11,11 @@ pub use dep::Entity as GoalDep;
 pub use entity::Entity as Goal;
 
 use crate::repositories::experience::dag;
-use std::collections::{HashMap, HashSet};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     QuerySelect, Set, TransactionTrait,
 };
+use std::collections::{HashMap, HashSet};
 
 /// 新增目标，返回新 id。`parent_id` 为 `None` 即顶层。
 pub async fn create<C: ConnectionTrait>(
@@ -50,7 +50,10 @@ pub async fn create<C: ConnectionTrait>(
 }
 
 /// 读一条，不存在返回 `None`。
-pub async fn find(db: &DatabaseConnection, id: i32) -> Result<Option<entity::Model>, sea_orm::DbErr> {
+pub async fn find(
+    db: &DatabaseConnection,
+    id: i32,
+) -> Result<Option<entity::Model>, sea_orm::DbErr> {
     Goal::find_by_id(id).one(db).await
 }
 
@@ -91,7 +94,11 @@ pub async fn edit(
 }
 
 /// 改状态（open / doing / done / dropped）。
-pub async fn set_status(db: &DatabaseConnection, id: i32, status: &str) -> Result<(), sea_orm::DbErr> {
+pub async fn set_status(
+    db: &DatabaseConnection,
+    id: i32,
+    status: &str,
+) -> Result<(), sea_orm::DbErr> {
     let m = Goal::find_by_id(id)
         .one(db)
         .await?
@@ -122,7 +129,11 @@ pub async fn all_edges(db: &DatabaseConnection) -> Result<Vec<(i32, i32)>, sea_o
 /// 新增依赖边：`goal` 依赖 `depends_on`。
 ///
 /// 先做防环检测，成环则返回错误、不插入。
-pub async fn add_dep(db: &DatabaseConnection, goal: i32, depends_on: i32) -> Result<(), sea_orm::DbErr> {
+pub async fn add_dep(
+    db: &DatabaseConnection,
+    goal: i32,
+    depends_on: i32,
+) -> Result<(), sea_orm::DbErr> {
     let edges = all_edges(db).await?;
     if dag::would_cycle(&edges, goal, depends_on) {
         return Err(sea_orm::DbErr::Custom(format!(
@@ -158,7 +169,11 @@ pub async fn remove_dep(
 }
 
 /// 换父级（`None` = 提升到顶层）。防环：新父不能是自己，也不能在自己的子树里。
-pub async fn set_parent(db: &DatabaseConnection, id: i32, parent_id: Option<i32>) -> Result<(), sea_orm::DbErr> {
+pub async fn set_parent(
+    db: &DatabaseConnection,
+    id: i32,
+    parent_id: Option<i32>,
+) -> Result<(), sea_orm::DbErr> {
     let m = Goal::find_by_id(id)
         .one(db)
         .await?
@@ -171,7 +186,9 @@ pub async fn set_parent(db: &DatabaseConnection, id: i32, parent_id: Option<i32>
         let mut cur = Some(p);
         while let Some(c) = cur {
             if c == id {
-                return Err(sea_orm::DbErr::Custom(format!("会形成环：{id} 是 {p} 的祖先")));
+                return Err(sea_orm::DbErr::Custom(format!(
+                    "会形成环：{id} 是 {p} 的祖先"
+                )));
             }
             cur = Goal::find_by_id(c).one(db).await?.and_then(|g| g.parent_id);
         }
@@ -217,7 +234,9 @@ pub async fn adopt_subtree(
     // 父级若在被移动的这一串里，不能挂过去（会成环）
     if let Some(p) = parent {
         if group.contains(&p) {
-            return Err(sea_orm::DbErr::Custom(format!("{p} 在 {child} 的依赖链里，不能互相嵌套")));
+            return Err(sea_orm::DbErr::Custom(format!(
+                "{p} 在 {child} 的依赖链里，不能互相嵌套"
+            )));
         }
     }
 
@@ -241,7 +260,10 @@ async fn set_parent_id<C: ConnectionTrait>(
     parent: Option<i32>,
 ) -> Result<(), sea_orm::DbErr> {
     Goal::update_many()
-        .col_expr(entity::Column::ParentId, sea_orm::sea_query::Expr::value(parent))
+        .col_expr(
+            entity::Column::ParentId,
+            sea_orm::sea_query::Expr::value(parent),
+        )
         .col_expr(
             entity::Column::UpdatedAt,
             sea_orm::sea_query::Expr::value(chrono::Utc::now()),
@@ -270,7 +292,10 @@ pub async fn promote_sibling(db: &DatabaseConnection, child: i32) -> Result<(), 
     // 父依赖子：先在当前边集上校验是否成环
     let edges = all_edges(db).await?;
     if dag::would_cycle(&edges, p.id, c.id) {
-        return Err(sea_orm::DbErr::Custom(format!("会形成环：{} 依赖 {}", p.id, c.id)));
+        return Err(sea_orm::DbErr::Custom(format!(
+            "会形成环：{} 依赖 {}",
+            p.id, c.id
+        )));
     }
 
     let txn = db.begin().await?;
@@ -296,9 +321,7 @@ pub async fn promote_sibling(db: &DatabaseConnection, child: i32) -> Result<(), 
 }
 
 /// 每个目标的直接子目标数：`parent_id → 数量`。
-pub async fn children_count(
-    db: &DatabaseConnection,
-) -> Result<HashMap<i32, i64>, sea_orm::DbErr> {
+pub async fn children_count(db: &DatabaseConnection) -> Result<HashMap<i32, i64>, sea_orm::DbErr> {
     use sea_orm::sea_query::Expr;
     let rows = Goal::find()
         .select_only()
@@ -309,15 +332,26 @@ pub async fn children_count(
         .into_tuple::<(Option<i32>, i64)>()
         .all(db)
         .await?;
-    Ok(rows.into_iter().filter_map(|(p, c)| p.map(|p| (p, c))).collect())
+    Ok(rows
+        .into_iter()
+        .filter_map(|(p, c)| p.map(|p| (p, c)))
+        .collect())
 }
 
 /// 从目标一路向上的祖先链（不含自身），顶层在前。
-pub async fn ancestors(db: &DatabaseConnection, id: i32) -> Result<Vec<entity::Model>, sea_orm::DbErr> {
+pub async fn ancestors(
+    db: &DatabaseConnection,
+    id: i32,
+) -> Result<Vec<entity::Model>, sea_orm::DbErr> {
     let mut out = Vec::new();
-    let mut cur = Goal::find_by_id(id).one(db).await?.and_then(|g| g.parent_id);
+    let mut cur = Goal::find_by_id(id)
+        .one(db)
+        .await?
+        .and_then(|g| g.parent_id);
     while let Some(c) = cur {
-        let Some(g) = Goal::find_by_id(c).one(db).await? else { break };
+        let Some(g) = Goal::find_by_id(c).one(db).await? else {
+            break;
+        };
         cur = g.parent_id;
         out.push(g);
     }

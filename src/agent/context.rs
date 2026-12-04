@@ -1,4 +1,3 @@
-
 use crate::models::agent_types::AnthropicMessage;
 use crate::models::session::Message;
 use crate::repositories::session::{MessageRepository, SessionRepository};
@@ -25,8 +24,7 @@ pub(super) fn split_turns(msgs: &[Message]) -> Vec<TurnSpan> {
     let mut current: Option<TurnSpan> = None;
 
     for m in msgs {
-        let is_user_input =
-            m.role == "user" && m.content.iter().any(|b| b["type"] == "text");
+        let is_user_input = m.role == "user" && m.content.iter().any(|b| b["type"] == "text");
         if is_user_input {
             if let Some(t) = current.take() {
                 turns.push(t);
@@ -173,7 +171,9 @@ fn render_messages(msgs: &[Message], win_from: i32, win_summarize: i32) -> Vec<M
 
     for (idx, t) in turns.iter().enumerate() {
         let turn_no = idx as i32 + 1;
-        let Some(anchor) = by_id.get(&t.anchor_id) else { continue };
+        let Some(anchor) = by_id.get(&t.anchor_id) else {
+            continue;
+        };
         let turn_msgs = collect_turn(t, &by_id);
         match disposition(anchor, turn_no, win_from, win_summarize, &turn_msgs) {
             TurnDisposition::Keep => render_keep(&mut out, t, &by_id),
@@ -244,7 +244,9 @@ pub fn context_entries(msgs: &[Message], win_from: i32, win_summarize: i32) -> V
 
     for (idx, t) in turns.iter().enumerate() {
         let turn_no = idx as i32 + 1;
-        let Some(anchor) = by_id.get(&t.anchor_id) else { continue };
+        let Some(anchor) = by_id.get(&t.anchor_id) else {
+            continue;
+        };
         let turn_msgs = collect_turn(t, &by_id);
         match disposition(anchor, turn_no, win_from, win_summarize, &turn_msgs) {
             TurnDisposition::Keep => {
@@ -620,4 +622,3 @@ mod tests {
         assert!(joined.contains("[摘要3]"));
     }
 }
-

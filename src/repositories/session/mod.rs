@@ -7,13 +7,12 @@ pub mod entity;
 
 use crate::repositories::message;
 
-
 use crate::models::session::{Session, SessionListItem};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, FromQueryResult,
-    QueryFilter, QueryOrder, Set,
-};
 use chrono::{DateTime, Utc};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
+    FromQueryResult, QueryFilter, QueryOrder, Set,
+};
 use uuid::Uuid;
 
 /// 实体 → `Session` DTO。
@@ -106,18 +105,16 @@ impl SessionRepository {
         let token_sum = scalar(
             Query::select()
                 .expr(
-                    Expr::expr(
-                        sea_orm::sea_query::Func::coalesce([
-                            sea_orm::sea_query::Func::sum(Expr::expr(
-                                msg_col(message::entity::Column::InputTokens)
-                                    .add(msg_col(message::entity::Column::OutputTokens))
-                                    .add(msg_col(message::entity::Column::CacheReadInputTokens))
-                                    .add(msg_col(message::entity::Column::CacheCreationInputTokens)),
-                            ))
-                            .into(),
-                            Expr::value(0).into(),
-                        ]),
-                    )
+                    Expr::expr(sea_orm::sea_query::Func::coalesce([
+                        sea_orm::sea_query::Func::sum(Expr::expr(
+                            msg_col(message::entity::Column::InputTokens)
+                                .add(msg_col(message::entity::Column::OutputTokens))
+                                .add(msg_col(message::entity::Column::CacheReadInputTokens))
+                                .add(msg_col(message::entity::Column::CacheCreationInputTokens)),
+                        ))
+                        .into(),
+                        Expr::value(0).into(),
+                    ]))
                     .cast_as(sea_orm::sea_query::Alias::new("BIGINT")),
                 )
                 .from(message::entity::Entity)
@@ -229,7 +226,10 @@ impl SessionRepository {
     }
 
     /// 会话当前所在节点。
-    pub async fn step_id(db: &DatabaseConnection, id: Uuid) -> Result<Option<Uuid>, sea_orm::DbErr> {
+    pub async fn step_id(
+        db: &DatabaseConnection,
+        id: Uuid,
+    ) -> Result<Option<Uuid>, sea_orm::DbErr> {
         Ok(entity::Entity::find_by_id(id)
             .one(db)
             .await?
@@ -265,7 +265,10 @@ impl SessionRepository {
         title: &str,
     ) -> Result<(), sea_orm::DbErr> {
         entity::Entity::update_many()
-            .col_expr(entity::Column::Title, sea_orm::sea_query::Expr::value(title).into())
+            .col_expr(
+                entity::Column::Title,
+                sea_orm::sea_query::Expr::value(title).into(),
+            )
             .col_expr(
                 entity::Column::UpdatedAt,
                 sea_orm::sea_query::Expr::value(chrono::Utc::now()),
@@ -397,7 +400,10 @@ impl SessionRepository {
         root: Option<String>,
     ) -> Result<(), sea_orm::DbErr> {
         entity::Entity::update_many()
-            .col_expr(entity::Column::WorkspaceRoot, sea_orm::sea_query::Expr::value(root).into())
+            .col_expr(
+                entity::Column::WorkspaceRoot,
+                sea_orm::sea_query::Expr::value(root).into(),
+            )
             .col_expr(
                 entity::Column::UpdatedAt,
                 sea_orm::sea_query::Expr::value(chrono::Utc::now()),
@@ -415,7 +421,10 @@ impl SessionRepository {
         level: Option<i16>,
     ) -> Result<(), sea_orm::DbErr> {
         entity::Entity::update_many()
-            .col_expr(entity::Column::TrustLevel, sea_orm::sea_query::Expr::value(level).into())
+            .col_expr(
+                entity::Column::TrustLevel,
+                sea_orm::sea_query::Expr::value(level).into(),
+            )
             .col_expr(
                 entity::Column::UpdatedAt,
                 sea_orm::sea_query::Expr::value(chrono::Utc::now()),
@@ -466,7 +475,10 @@ impl SessionRepository {
         win_summarize: i32,
     ) -> Result<(), sea_orm::DbErr> {
         entity::Entity::update_many()
-            .col_expr(entity::Column::WinFrom, sea_orm::sea_query::Expr::value(win_from).into())
+            .col_expr(
+                entity::Column::WinFrom,
+                sea_orm::sea_query::Expr::value(win_from).into(),
+            )
             .col_expr(
                 entity::Column::WinSummarize,
                 sea_orm::sea_query::Expr::value(win_summarize).into(),
@@ -521,7 +533,10 @@ impl MessageRepository {
     ) -> Result<crate::models::session::Message, sea_orm::DbErr> {
         // 落在会话当前分支上：不写的话新消息全进根分支，分叉里聊的话就看不到。
         let branch = SessionRepository::active_branch(db, session_id).await?;
-        message::create(db, session_id, role, content, step_id, action, model_id, branch).await
+        message::create(
+            db, session_id, role, content, step_id, action, model_id, branch,
+        )
+        .await
     }
 
     pub async fn create_with_id(
@@ -536,7 +551,10 @@ impl MessageRepository {
         usage: &crate::models::agent_types::TokenUsage,
     ) -> Result<crate::models::session::Message, sea_orm::DbErr> {
         let branch = SessionRepository::active_branch(db, session_id).await?;
-        message::create_with_id(db, id, session_id, role, content, step_id, action, model_id, usage, branch).await
+        message::create_with_id(
+            db, id, session_id, role, content, step_id, action, model_id, usage, branch,
+        )
+        .await
     }
 
     pub async fn update_content(

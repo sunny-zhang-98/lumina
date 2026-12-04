@@ -13,7 +13,9 @@ use std::sync::Arc;
 /// 注册本模块的全部工具。由 `tools::create_registry` 调用。
 pub fn register_all(registry: &ToolRegistry, sea_db: &DatabaseConnection) {
     let tools: Vec<Arc<dyn crate::tools::Tool>> = vec![
-        Arc::new(history::HistoryToolCalls { sea_db: sea_db.clone() }),
+        Arc::new(history::HistoryToolCalls {
+            sea_db: sea_db.clone(),
+        }),
         Arc::new(tavily::TavilySearch),
         Arc::new(tavily::TavilyExtract),
         Arc::new(tavily::TavilyCrawl),

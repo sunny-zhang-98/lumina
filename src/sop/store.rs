@@ -60,14 +60,18 @@ pub fn fingerprint(spec: &SopSpec) -> String {
 ///
 /// `expect_hash` 是调用方最后一次读到的指纹。传 `None` 表示「不校验」，
 /// 用于首次创建。磁盘上的指纹与它不符时返回 [`StoreError::Stale`]。
-pub fn save(root: &Path, spec: &SopSpec, expect_hash: Option<&str>) -> Result<LoadedSop, StoreError> {
+pub fn save(
+    root: &Path,
+    spec: &SopSpec,
+    expect_hash: Option<&str>,
+) -> Result<LoadedSop, StoreError> {
     let dir = root.join(&spec.name);
     let yaml = dir.join("sop.yaml");
 
     // 写前比对：只在文件已存在时才有可能「被别人改过」。
     if let Some(expected) = expect_hash {
-        let cur = std::fs::read_to_string(&yaml)
-            .map_err(|_| StoreError::NotFound(spec.name.clone()))?;
+        let cur =
+            std::fs::read_to_string(&yaml).map_err(|_| StoreError::NotFound(spec.name.clone()))?;
         let cur_spec: SopSpec = serde_yaml::from_str(&cur)
             .map_err(|e| StoreError::Other(format!("磁盘上的 sop.yaml 无法解析: {e}")))?;
         if fingerprint(&cur_spec) != expected {
@@ -75,11 +79,10 @@ pub fn save(root: &Path, spec: &SopSpec, expect_hash: Option<&str>) -> Result<Lo
         }
     }
 
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| StoreError::Other(format!("建目录失败: {e}")))?;
+    std::fs::create_dir_all(&dir).map_err(|e| StoreError::Other(format!("建目录失败: {e}")))?;
 
-    let text = serde_yaml::to_string(spec)
-        .map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
+    let text =
+        serde_yaml::to_string(spec).map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
 
     // 原子替换：同目录下的临时文件 + rename。跨文件系统的 rename 会失败，
     // 所以临时文件必须放在同一个目录里。
@@ -107,13 +110,19 @@ pub fn save(root: &Path, spec: &SopSpec, expect_hash: Option<&str>) -> Result<Lo
 ///
 /// `edit` 拿到的是磁盘上当前的 spec，改完返回。校验由 `save` 里那次
 /// 重新解析兜住：改出来的东西不合法就写不进去。
-pub fn update<F>(root: &Path, name: &str, expect_hash: Option<&str>, edit: F) -> Result<LoadedSop, StoreError>
+pub fn update<F>(
+    root: &Path,
+    name: &str,
+    expect_hash: Option<&str>,
+    edit: F,
+) -> Result<LoadedSop, StoreError>
 where
     F: FnOnce(&mut SopSpec) -> Result<(), Vec<String>>,
 {
     let yaml = root.join(name).join("sop.yaml");
 
-    let text = std::fs::read_to_string(&yaml).map_err(|_| StoreError::NotFound(name.to_string()))?;
+    let text =
+        std::fs::read_to_string(&yaml).map_err(|_| StoreError::NotFound(name.to_string()))?;
     let mut spec: SopSpec = serde_yaml::from_str(&text)
         .map_err(|e| StoreError::Other(format!("磁盘上的 sop.yaml 无法解析: {e}")))?;
 
@@ -145,6 +154,5 @@ pub fn remove(root: &Path, name: &str) -> Result<(), StoreError> {
     if !dir.is_dir() {
         return Err(StoreError::NotFound(name.to_string()));
     }
-    std::fs::remove_dir_all(&dir)
-        .map_err(|e| StoreError::Other(format!("删目录失败: {e}")))
+    std::fs::remove_dir_all(&dir).map_err(|e| StoreError::Other(format!("删目录失败: {e}")))
 }

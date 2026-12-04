@@ -1,7 +1,9 @@
 //! `instructions` 表：聊天指令库。
 
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, QueryFilter, QueryOrder, QuerySelect, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, QueryFilter, QueryOrder, QuerySelect, Set,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
@@ -43,7 +45,10 @@ pub async fn list(
         (Sort::Created, Order::Desc) => qb.order_by_desc(Column::CreatedAt),
         (Sort::Created, Order::Asc) => qb.order_by_asc(Column::CreatedAt),
     };
-    qb.order_by_desc(Column::CreatedAt).limit(limit).all(db).await
+    qb.order_by_desc(Column::CreatedAt)
+        .limit(limit)
+        .all(db)
+        .await
 }
 
 #[derive(Clone, Copy)]
@@ -102,11 +107,7 @@ pub async fn touch(db: &DatabaseConnection, id: i64) -> Result<Model, DbErr> {
 }
 
 /// 新建一条指令。
-pub async fn create(
-    db: &DatabaseConnection,
-    content: &str,
-    note: &str,
-) -> Result<Model, DbErr> {
+pub async fn create(db: &DatabaseConnection, content: &str, note: &str) -> Result<Model, DbErr> {
     let now = chrono::Utc::now();
     ActiveModel {
         content: Set(content.to_string()),
@@ -133,9 +134,15 @@ pub struct Suggestion {
 }
 
 /// 在 user 历史消息里搜含 `q` 的正文，按时间倒序取 `limit` 条。
-pub async fn mine(db: &DatabaseConnection, q: &str, limit: usize) -> Result<Vec<Suggestion>, DbErr> {
+pub async fn mine(
+    db: &DatabaseConnection,
+    q: &str,
+    limit: usize,
+) -> Result<Vec<Suggestion>, DbErr> {
     use crate::repositories::message::entity as message;
-    use sea_orm::sea_query::{Alias, CommonTableExpression, Expr, ExprTrait, Func, Order, Query, SimpleExpr, WithClause};
+    use sea_orm::sea_query::{
+        Alias, CommonTableExpression, Expr, ExprTrait, Func, Order, Query, SimpleExpr, WithClause,
+    };
     use sea_orm::FromQueryResult;
 
     let kw = q.trim();
@@ -167,8 +174,8 @@ pub async fn mine(db: &DatabaseConnection, q: &str, limit: usize) -> Result<Vec<
                 Query::select()
                     .expr(Expr::col((Entity, Column::Content)))
                     .from(Entity)
-                        .take(),
-                ),
+                    .take(),
+            ),
         )
         .to_owned();
 
@@ -180,11 +187,17 @@ pub async fn mine(db: &DatabaseConnection, q: &str, limit: usize) -> Result<Vec<
     // 外层：按列名 text 分组，GROUP BY 不再写表达式。
     let outer = Query::select()
         .expr_as(Expr::col(Alias::new("text")), Alias::new("text"))
-        .expr_as(Func::count(Expr::col(Alias::new("text"))), Alias::new("frequency"))
+        .expr_as(
+            Func::count(Expr::col(Alias::new("text"))),
+            Alias::new("frequency"),
+        )
         .from(Alias::new("t"))
         .and_where(Expr::col(Alias::new("text")).is_not_null())
         .group_by_col(Alias::new("text"))
-        .order_by_expr(Func::count(Expr::col(Alias::new("text"))).into(), Order::Desc)
+        .order_by_expr(
+            Func::count(Expr::col(Alias::new("text"))).into(),
+            Order::Desc,
+        )
         .limit(limit as u64)
         .to_owned();
 
@@ -204,7 +217,10 @@ pub async fn mine(db: &DatabaseConnection, q: &str, limit: usize) -> Result<Vec<
         .into_iter()
         .filter_map(|r| {
             let text = r.text.trim().to_string();
-            (!text.is_empty()).then_some(Suggestion { text, frequency: r.frequency })
+            (!text.is_empty()).then_some(Suggestion {
+                text,
+                frequency: r.frequency,
+            })
         })
         .collect();
     Ok(out)

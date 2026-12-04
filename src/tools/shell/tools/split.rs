@@ -86,7 +86,8 @@ fn split_content(content: &str) -> (String, Vec<(String, String)>) {
 #[async_trait]
 impl Tool for SplitFile {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.split_file".into(),
             chinese_name: "拆分文件".into(),
             group: "文件.写入".into(),
@@ -103,6 +104,7 @@ impl Tool for SplitFile {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">拆分</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
             params_text: "拆分 {{ path }}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -172,11 +174,7 @@ td.src {{ font-weight:600; }}
         })))
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let raw = require_str(&input, "path")?;
         let src_abs = sandbox.resolve(raw)?;
@@ -206,8 +204,7 @@ td.src {{ font-weight:600; }}
         // 源文件：只留未标记部分。这一步放在最后 —— 目标都写成功了才动源文件。
         std::fs::write(&src_abs, &kept).map_err(|e| format!("回写源文件失败: {e}"))?;
 
-        let mut all: Vec<(String, usize)> =
-            vec![(sandbox.display(&src_abs), kept.lines().count())];
+        let mut all: Vec<(String, usize)> = vec![(sandbox.display(&src_abs), kept.lines().count())];
         all.extend(parts);
 
         Ok(ToolOutcome::text(Outcome { parts: all }.render()))
@@ -245,10 +242,7 @@ mod tests {
     }
 
     async fn run(ctx: &ToolContext, input: Value) -> Result<String, String> {
-        SplitFile
-            .execute_with(input, ctx)
-            .await
-            .map(|o| o.content)
+        SplitFile.execute_with(input, ctx).await.map(|o| o.content)
     }
 
     // ── 纯函数部分 ────────────────────────────────────────────────────────
@@ -326,7 +320,10 @@ mod tests {
         assert!(err.contains("..") || err.contains("工作目录"), "{err}");
 
         // 源文件必须原封不动
-        assert_eq!(std::fs::read_to_string(d.join("src.rs")).unwrap(), "// @@SPLIT: ../outside.rs\nx\n");
+        assert_eq!(
+            std::fs::read_to_string(d.join("src.rs")).unwrap(),
+            "// @@SPLIT: ../outside.rs\nx\n"
+        );
         assert!(!d.parent().unwrap().join("outside.rs").exists());
     }
 
@@ -364,7 +361,10 @@ mod tests {
         let (c, d) = ctx("preview-escape");
         std::fs::write(d.join("src.rs"), "// @@SPLIT: ../out.rs\nx\n").unwrap();
         assert!(
-            SplitFile.preview(json!({"path":"src.rs"}), &c).await.is_none(),
+            SplitFile
+                .preview(json!({"path":"src.rs"}), &c)
+                .await
+                .is_none(),
             "越界目标不该给出预览"
         );
     }

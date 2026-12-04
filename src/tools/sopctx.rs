@@ -49,7 +49,10 @@ impl SopTarget {
                  无法写入。请让用户先修复 SOP 文件。"
             ));
         }
-        Ok(Self { sops: sops.clone(), sop_name: name })
+        Ok(Self {
+            sops: sops.clone(),
+            sop_name: name,
+        })
     }
 
     /// 读盘 → 改 → 校验 → 写回 + 同步内存索引。
@@ -97,5 +100,3 @@ pub fn valid_expect(kind: &str, v: &str) -> bool {
         _ => matches!(v, "pass" | "ask" | "deny"),
     }
 }
-
-

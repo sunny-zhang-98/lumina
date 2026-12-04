@@ -67,7 +67,10 @@ fn blacklist_decision(rules: &[&Policy], params: &Value) -> Decision {
     }
     match worst.0.as_str() {
         "deny" => Decision::Deny(worst.1),
-        "ask" => Decision::AskUser { reason: worst.1, danger: false },
+        "ask" => Decision::AskUser {
+            reason: worst.1,
+            danger: false,
+        },
         _ => Decision::Execute,
     }
 }
@@ -75,7 +78,10 @@ fn blacklist_decision(rules: &[&Policy], params: &Value) -> Decision {
 /// 白名单：任一 pass 就放行；否则提问（deny 优先拒绝）。
 fn whitelist_decision(rules: &[&Policy], params: &Value) -> Decision {
     if rules.is_empty() {
-        return Decision::AskUser { reason: "需确认".to_string(), danger: false };
+        return Decision::AskUser {
+            reason: "需确认".to_string(),
+            danger: false,
+        };
     }
     let mut denied: Option<String> = None;
     for p in rules {
@@ -92,7 +98,10 @@ fn whitelist_decision(rules: &[&Policy], params: &Value) -> Decision {
     }
     match denied {
         Some(r) => Decision::Deny(r),
-        None => Decision::AskUser { reason: "需确认".to_string(), danger: false },
+        None => Decision::AskUser {
+            reason: "需确认".to_string(),
+            danger: false,
+        },
     }
 }
 
@@ -131,14 +140,20 @@ pub fn evaluate(
     // 3. 合并询问：拒绝不受 danger 影响；danger 命中则升级为危险问
     match (danger_hit, normal) {
         (_, Decision::Deny(r)) => Decision::Deny(r),
-        (Some(dr), Decision::Execute) => Decision::AskUser { reason: dr, danger: true },
+        (Some(dr), Decision::Execute) => Decision::AskUser {
+            reason: dr,
+            danger: true,
+        },
         (Some(dr), Decision::AskUser { reason, .. }) => {
             let reason = if reason.is_empty() || reason == "需确认" {
                 dr
             } else {
                 format!("{dr}；{reason}")
             };
-            Decision::AskUser { reason, danger: true }
+            Decision::AskUser {
+                reason,
+                danger: true,
+            }
         }
         (None, other) => other,
     }
@@ -170,14 +185,26 @@ end"#;
     #[test]
     fn danger_upgrades_execute_to_ask() {
         let rules = vec![danger("rm", "fs.run_command", RISKY_RM)];
-        let d = evaluate(&Chains::default(), &rules, "fs.run_command", true, &json!({"command":"rm -rf /"}));
+        let d = evaluate(
+            &Chains::default(),
+            &rules,
+            "fs.run_command",
+            true,
+            &json!({"command":"rm -rf /"}),
+        );
         assert!(
             matches!(d, Decision::AskUser { danger: true, .. }),
             "应当升级为危险询问，实际: {d:?}"
         );
 
         // 同一份规则，安全参数不该被问
-        let d = evaluate(&Chains::default(), &rules, "fs.run_command", true, &json!({"command":"ls"}));
+        let d = evaluate(
+            &Chains::default(),
+            &rules,
+            "fs.run_command",
+            true,
+            &json!({"command":"ls"}),
+        );
         assert_eq!(d, Decision::Execute);
     }
 
@@ -186,7 +213,13 @@ end"#;
     #[test]
     fn danger_of_other_tool_is_ignored() {
         let rules = vec![danger("rm", "fs.edit_file", RISKY_RM)];
-        let d = evaluate(&Chains::default(), &rules, "fs.run_command", true, &json!({"command":"rm -rf /"}));
+        let d = evaluate(
+            &Chains::default(),
+            &rules,
+            "fs.run_command",
+            true,
+            &json!({"command":"rm -rf /"}),
+        );
         assert_eq!(d, Decision::Execute);
     }
 
@@ -212,6 +245,10 @@ end"#;
             enable_request: false,
         };
         rc.merge_mode(&mode);
-        assert_eq!(rc.global_danger.len(), 1, "merge_mode 必须把 global_danger 带过来");
+        assert_eq!(
+            rc.global_danger.len(),
+            1,
+            "merge_mode 必须把 global_danger 带过来"
+        );
     }
 }

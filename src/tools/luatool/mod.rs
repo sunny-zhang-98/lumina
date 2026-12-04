@@ -65,7 +65,11 @@ pub fn register_all_scripts(registry: &ToolRegistry, sops: &SopRegistry) {
 }
 
 /// 注册 4 个 `luamgr.*` 管理工具。
-pub fn register_all(registry: &ToolRegistry, sops: &SopRegistry, sea_db: &sea_orm::DatabaseConnection) {
+pub fn register_all(
+    registry: &ToolRegistry,
+    sops: &SopRegistry,
+    sea_db: &sea_orm::DatabaseConnection,
+) {
     let ctx = crud::MgrCtx {
         sea_db: sea_db.clone(),
         sops: sops.clone(),
@@ -92,7 +96,9 @@ pub fn register_all(registry: &ToolRegistry, sops: &SopRegistry, sea_db: &sea_or
 pub fn sync_spec(registry: &ToolRegistry, sops: &SopRegistry, spec: &SopSpec) {
     // 先减：这份 SOP 名下、但 `scripts` 里已经没有的工具。
     for name in registry.all_names() {
-        let Some(tool) = registry.get(&name) else { continue };
+        let Some(tool) = registry.get(&name) else {
+            continue;
+        };
         let Some(lua) = tool.as_lua() else { continue };
         if lua.sop_name() == spec.name && !spec.scripts.contains_key(lua.key()) {
             registry.unregister(&name);

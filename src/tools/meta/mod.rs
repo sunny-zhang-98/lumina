@@ -58,7 +58,9 @@ pub fn register_all(registry: &ToolRegistry, sea_db: &sea_orm::DatabaseConnectio
         Arc::new(list::ToolList),
         Arc::new(detail::ToolDetail),
         Arc::new(invoke::ToolInvoke),
-        Arc::new(request::ToolRequest { sea_db: sea_db.clone() }),
+        Arc::new(request::ToolRequest {
+            sea_db: sea_db.clone(),
+        }),
         Arc::new(get_mode::FlowGetMode),
     ];
     for tool in tools {

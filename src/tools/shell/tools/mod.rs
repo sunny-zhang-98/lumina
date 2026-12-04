@@ -39,9 +39,7 @@ use std::sync::{Arc, Mutex};
 ///
 /// 14 个工具都要做这件事，所以只写一遍。它是**普通函数**，不包装任何工具：
 /// 输入工作目录字符串，输出能用的沙箱；没有工作目录就返回一句人话。
-pub fn sandbox_of(
-    ctx: &ToolContext,
-) -> Result<crate::tools::shell::Sandbox, String> {
+pub fn sandbox_of(ctx: &ToolContext) -> Result<crate::tools::shell::Sandbox, String> {
     let root = ctx.workspace_root.as_deref().ok_or_else(|| {
         "本会话还没有设置工作目录，文件与命令工具暂时不可用。\
          请在输入框上方选择一个目录后再试。"
@@ -145,7 +143,10 @@ impl Staging {
             // 没有 id 就没法在 execute 时对上 —— 存进去只会白白占内存
             return;
         }
-        self.inner.lock().unwrap().insert(tool_use_id.to_string(), change);
+        self.inner
+            .lock()
+            .unwrap()
+            .insert(tool_use_id.to_string(), change);
     }
 
     pub fn take(&self, tool_use_id: &str) -> Option<Change> {
@@ -247,15 +248,25 @@ mod tests {
                 .name
                 .split_once('.')
                 .unwrap_or_else(|| panic!("{} 缺少命名空间", d.name));
-            assert!(plugin_protocol::is_valid_namespace(ns), "命名空间非法: {ns}");
-            assert!(plugin_protocol::is_valid_local_name(local), "工具名非法: {local}");
+            assert!(
+                plugin_protocol::is_valid_namespace(ns),
+                "命名空间非法: {ns}"
+            );
+            assert!(
+                plugin_protocol::is_valid_local_name(local),
+                "工具名非法: {local}"
+            );
             assert!(
                 plugin_protocol::is_valid_group(&d.group),
                 "分组非法: {}",
                 d.group
             );
             assert!(!d.description.is_empty(), "{} 没有描述，模型会用错", d.name);
-            assert_eq!(d.parameters["type"], "object", "{} 的参数必须是 object", d.name);
+            assert_eq!(
+                d.parameters["type"], "object",
+                "{} 的参数必须是 object",
+                d.name
+            );
             // 前端靠它渲染工具卡收起时的那行字
             assert!(!d.params_text.is_empty(), "{} 缺 params_text", d.name);
         }
@@ -281,13 +292,25 @@ mod tests {
         std::fs::write(d.join("a.txt"), "hello\nworld\n").unwrap();
 
         let cases: Vec<(&str, Value)> = vec![
-            ("fs.write_file", serde_json::json!({"path":"a.txt","content":"bye\n"})),
-            ("fs.edit_file", serde_json::json!({"path":"a.txt","old_string":"hello","new_string":"hi"})),
-            ("fs.create_file", serde_json::json!({"path":"brand-new.txt"})),
+            (
+                "fs.write_file",
+                serde_json::json!({"path":"a.txt","content":"bye\n"}),
+            ),
+            (
+                "fs.edit_file",
+                serde_json::json!({"path":"a.txt","old_string":"hello","new_string":"hi"}),
+            ),
+            (
+                "fs.create_file",
+                serde_json::json!({"path":"brand-new.txt"}),
+            ),
             ("fs.delete_file", serde_json::json!({"path":"a.txt"})),
             ("fs.run_command", serde_json::json!({"command":"echo hi"})),
             ("fs.split_file", serde_json::json!({"path":"a.txt"})),
-            ("fs.move_lines", serde_json::json!({"from":"a.txt","to":"a.txt","start_line":1,"end_line":1,"insert_after":0})),
+            (
+                "fs.move_lines",
+                serde_json::json!({"from":"a.txt","to":"a.txt","start_line":1,"end_line":1,"insert_after":0}),
+            ),
         ];
 
         for (name, input) in cases {
@@ -389,10 +412,7 @@ mod tests {
             ..Default::default()
         };
         for t in all() {
-            let err = t
-                .execute_with(serde_json::json!({}), &c)
-                .await
-                .unwrap_err();
+            let err = t.execute_with(serde_json::json!({}), &c).await.unwrap_err();
             assert!(
                 err.contains("工作目录"),
                 "{} 在没设工作目录时应当明确报不可用: {err}",

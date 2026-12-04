@@ -72,7 +72,10 @@ impl FrameRepository {
             serde_json::Value::Object(m) => m,
             _ => serde_json::Map::new(),
         };
-        payload.insert("error".to_string(), serde_json::Value::String(err.to_string()));
+        payload.insert(
+            "error".to_string(),
+            serde_json::Value::String(err.to_string()),
+        );
 
         let mut am: entity::frame::ActiveModel = frame.into();
         am.payload = Set(serde_json::Value::Object(payload));

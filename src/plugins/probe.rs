@@ -134,7 +134,11 @@ pub fn truncate_text(text: &str) -> String {
 ///
 /// 只给探测端点用，理由见模块文档。
 pub fn apply_total_cap(res: &mut KeyResolution, limit: usize) -> Vec<String> {
-    let total: usize = res.values.iter().map(|(k, v)| k.len() + serialized_len(v)).sum();
+    let total: usize = res
+        .values
+        .iter()
+        .map(|(k, v)| k.len() + serialized_len(v))
+        .sum();
     if total <= limit {
         return Vec::new();
     }
@@ -182,7 +186,10 @@ mod tests {
     }
 
     fn map(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect()
     }
 
     #[test]
@@ -297,7 +304,11 @@ mod tests {
     #[test]
     fn total_cap_omits_trailing_keys_in_sorted_order() {
         let mut res = resolve_keys(
-            map(&[("a", json!("x".repeat(50))), ("b", json!("y".repeat(50))), ("c", json!("z".repeat(50)))]),
+            map(&[
+                ("a", json!("x".repeat(50))),
+                ("b", json!("y".repeat(50))),
+                ("c", json!("z".repeat(50))),
+            ]),
             HashMap::new(),
             &keys(&["a", "b", "c"]),
         );

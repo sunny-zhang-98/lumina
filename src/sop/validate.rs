@@ -8,8 +8,14 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// 已知的节点类型。与 `models::flow::StepType` 保持一致。
-const KNOWN_TYPES: [&str; 6] =
-    ["user_talk", "send_command", "switch_mode", "scene", "prune", "tool_call"];
+const KNOWN_TYPES: [&str; 6] = [
+    "user_talk",
+    "send_command",
+    "switch_mode",
+    "scene",
+    "prune",
+    "tool_call",
+];
 
 /// 校验一份 spec。`dir_name` 是它所在的目录名，用来比对 `name`。
 ///
@@ -206,21 +212,14 @@ fn check_edges(spec: &SopSpec, by_id: &HashMap<Uuid, &StepNode>, errs: &mut Vec<
     for node in &spec.nodes {
         for target in &node.next {
             if !by_id.contains_key(target) {
-                errs.push(format!(
-                    "节点 {} 的连线指向不存在的节点: {target}",
-                    node.id
-                ));
+                errs.push(format!("节点 {} 的连线指向不存在的节点: {target}", node.id));
             }
         }
 
         // 节点若声明了 mode，必须在本 SOP 的 modes 里定义过。
         if let Some(mode_id) = node_mode_id(node) {
             if !spec.modes.contains_key(&mode_id) {
-                errs.push(format!(
-                    "节点 {} 引用了未定义的模式: {}",
-                    node.id,
-                    mode_id
-                ));
+                errs.push(format!("节点 {} 引用了未定义的模式: {}", node.id, mode_id));
             }
         }
     }
@@ -316,7 +315,11 @@ fn check_policies(spec: &SopSpec, errs: &mut Vec<String>) {
                     i + 1,
                     c.expect,
                     def.kind,
-                    if def.kind == "danger" { "safe / risky" } else { "pass / ask / deny" }
+                    if def.kind == "danger" {
+                        "safe / risky"
+                    } else {
+                        "pass / ask / deny"
+                    }
                 ));
             }
         }
@@ -335,11 +338,7 @@ fn check_cycle(spec: &SopSpec, by_id: &HashMap<Uuid, &StepNode>, errs: &mut Vec<
         Black,
     }
 
-    let mut marks: HashMap<Uuid, Mark> = spec
-        .nodes
-        .iter()
-        .map(|n| (n.id, Mark::White))
-        .collect();
+    let mut marks: HashMap<Uuid, Mark> = spec.nodes.iter().map(|n| (n.id, Mark::White)).collect();
 
     // 递归改迭代太缛，这里节点数很小（几十个），递归深度安全。
     fn dfs(
@@ -494,7 +493,10 @@ mod tests {
         a.next = vec![Uuid::from_u128(99)];
         let spec = base_spec(vec![a], A);
         let errs = validate(&spec, "demo");
-        assert!(errs.iter().any(|e| e.contains("指向不存在的节点")), "实际: {errs:?}");
+        assert!(
+            errs.iter().any(|e| e.contains("指向不存在的节点")),
+            "实际: {errs:?}"
+        );
     }
 
     // 测什么：两个「自动发指令」节点互相指来指去，A→B→A 死循环。
@@ -549,7 +551,10 @@ mod tests {
         a.config = serde_json::json!({ "mode_id": Uuid::from_u128(7).to_string() });
         let spec = base_spec(vec![a], A);
         let errs = validate(&spec, "demo");
-        assert!(errs.iter().any(|e| e.contains("未定义的模式")), "实际: {errs:?}");
+        assert!(
+            errs.iter().any(|e| e.contains("未定义的模式")),
+            "实际: {errs:?}"
+        );
     }
 
     // 测什么：switch_mode 节点压根没写 mode_id。
@@ -559,7 +564,8 @@ mod tests {
         let spec = base_spec(vec![node(A, "switch_mode")], A);
         let errs = validate(&spec, "demo");
         assert!(
-            errs.iter().any(|e| e.contains("switch_mode") && e.contains("缺 mode_id")),
+            errs.iter()
+                .any(|e| e.contains("switch_mode") && e.contains("缺 mode_id")),
             "实际: {errs:?}"
         );
     }
@@ -624,7 +630,10 @@ mod tests {
         n.config = serde_json::json!({ "tool": "fs.read_file", "params": [1, 2] });
         let spec = base_spec(vec![n], A);
         let errs = validate(&spec, "demo");
-        assert!(errs.iter().any(|e| e.contains("params 必须是对象")), "实际: {errs:?}");
+        assert!(
+            errs.iter().any(|e| e.contains("params 必须是对象")),
+            "实际: {errs:?}"
+        );
     }
 
     // 测什么：`tool_call` 节点没写 tool；另一个写了不带点的名字。
@@ -637,7 +646,10 @@ mod tests {
         let spec = base_spec(vec![bare, nodot], A);
         let errs = validate(&spec, "demo");
         assert!(errs.iter().any(|e| e.contains("缺 tool")), "实际: {errs:?}");
-        assert!(errs.iter().any(|e| e.contains("工具名不合法")), "实际: {errs:?}");
+        assert!(
+            errs.iter().any(|e| e.contains("工具名不合法")),
+            "实际: {errs:?}"
+        );
     }
 
     // 测什么：一份正常的 tool_call 节点（工具名带点、params 是对象）。
@@ -679,8 +691,10 @@ mod tests {
             auto_run: Default::default(),
             policies: Default::default(),
         };
-        mode.policies
-            .insert("fs.run_command".to_string(), vec!["不存在的策略".to_string()]);
+        mode.policies.insert(
+            "fs.run_command".to_string(),
+            vec!["不存在的策略".to_string()],
+        );
         spec.modes.insert(mode_id, mode);
         let errs = validate(&spec, "demo");
         assert!(
@@ -702,7 +716,8 @@ mod tests {
             auto_run: Default::default(),
             policies: Default::default(),
         };
-        mode.policies.insert("fs.edit_file".to_string(), vec!["p1".to_string()]);
+        mode.policies
+            .insert("fs.edit_file".to_string(), vec!["p1".to_string()]);
         spec.modes.insert(mode_id, mode);
         let errs = validate(&spec, "demo");
         assert!(
@@ -719,7 +734,11 @@ mod tests {
         let mut spec = base_spec(vec![node(A, "user_talk")], A);
         spec.policies.insert(
             "danger1".to_string(),
-            pol("danger", "fs.run_command", vec![("rm -rf /", "risky"), ("ls", "pass")]),
+            pol(
+                "danger",
+                "fs.run_command",
+                vec![("rm -rf /", "risky"), ("ls", "pass")],
+            ),
         );
         let errs = validate(&spec, "demo");
         assert_eq!(errs.len(), 1, "只该报 expect 非法: {errs:?}");
@@ -728,7 +747,11 @@ mod tests {
         // 把错的改对，应当一条错都没有 —— 且它没被任何 mode 引用。
         spec.policies.insert(
             "danger1".to_string(),
-            pol("danger", "fs.run_command", vec![("rm -rf /", "risky"), ("ls", "safe")]),
+            pol(
+                "danger",
+                "fs.run_command",
+                vec![("rm -rf /", "risky"), ("ls", "safe")],
+            ),
         );
         assert_eq!(validate(&spec, "demo"), Vec::<String>::new());
     }

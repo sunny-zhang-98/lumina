@@ -69,7 +69,10 @@ pub(crate) fn check_plugin_ws_auth(
         .map(str::trim)
         .unwrap_or("");
     if !constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
-        return Err((axum::http::StatusCode::UNAUTHORIZED, "无效的令牌".to_string()));
+        return Err((
+            axum::http::StatusCode::UNAUTHORIZED,
+            "无效的令牌".to_string(),
+        ));
     }
     Ok(())
 }
@@ -89,7 +92,10 @@ pub(crate) async fn plugin_ws(
 pub(crate) enum Control {
     Continue,
     /// 发关闭帧并结束连接。`code` 用 `proto::close_code` 里的值。
-    Close { code: u16, reason: String },
+    Close {
+        code: u16,
+        reason: String,
+    },
 }
 
 /// 一条插件连接的完整生命周期：`hello` → 若干 `register` / 通知 → 断开。
@@ -211,8 +217,13 @@ pub(crate) async fn handle_frame(
     // 除 hello 外的一切都要求先握手
     let Some(connection) = conn.clone() else {
         if let Some(id) = &call.id {
-            send_failure(sink, id, proto::ProtocolErrorCode::NotHelloed, "首条消息必须是 hello")
-                .await;
+            send_failure(
+                sink,
+                id,
+                proto::ProtocolErrorCode::NotHelloed,
+                "首条消息必须是 hello",
+            )
+            .await;
         }
         return Control::Close {
             code: proto::close_code::PROTOCOL_ERROR,
@@ -253,14 +264,20 @@ pub(crate) async fn handle_frame(
         proto::method::STATE_UPDATE => {
             match serde_json::from_value::<proto::StateUpdateParams>(call.params) {
                 Ok(params) => connection.merge_snapshot(params.values),
-                Err(e) => eprintln!("⚠️ 插件 `{}` 的 state.update 不合法: {e}", connection.plugin_id()),
+                Err(e) => eprintln!(
+                    "⚠️ 插件 `{}` 的 state.update 不合法: {e}",
+                    connection.plugin_id()
+                ),
             }
         }
 
         proto::method::INSTANCE_UPDATE => {
             match serde_json::from_value::<proto::InstanceUpdateParams>(call.params) {
                 Ok(params) => state.plugins.rename(&connection, params.label),
-                Err(e) => eprintln!("⚠️ 插件 `{}` 的 instance.update 不合法: {e}", connection.plugin_id()),
+                Err(e) => eprintln!(
+                    "⚠️ 插件 `{}` 的 instance.update 不合法: {e}",
+                    connection.plugin_id()
+                ),
             }
         }
 
@@ -277,7 +294,10 @@ pub(crate) async fn handle_frame(
         // 不认识的方法：回一个错误但**不断开**。插件可能用了更新的协议版本，
         // 为一个未知通知掐掉整条连接不合理。
         other => {
-            eprintln!("⚠️ 插件 `{}` 发来了未知方法 `{other}`", connection.plugin_id());
+            eprintln!(
+                "⚠️ 插件 `{}` 发来了未知方法 `{other}`",
+                connection.plugin_id()
+            );
             if let Some(id) = &call.id {
                 send_failure(
                     sink,
@@ -303,7 +323,13 @@ pub(crate) async fn handle_hello(
 ) -> Control {
     if conn.is_some() {
         if let Some(id) = &call.id {
-            send_failure(sink, id, proto::ProtocolErrorCode::InvalidParams, "已经 hello 过了").await;
+            send_failure(
+                sink,
+                id,
+                proto::ProtocolErrorCode::InvalidParams,
+                "已经 hello 过了",
+            )
+            .await;
         }
         return Control::Close {
             code: proto::close_code::PROTOCOL_ERROR,
@@ -316,8 +342,13 @@ pub(crate) async fn handle_hello(
         Err(e) => {
             let message = format!("hello 参数不合法: {e}");
             if let Some(id) = &call.id {
-                send_failure(sink, id, proto::ProtocolErrorCode::InvalidParams, message.clone())
-                    .await;
+                send_failure(
+                    sink,
+                    id,
+                    proto::ProtocolErrorCode::InvalidParams,
+                    message.clone(),
+                )
+                .await;
             }
             return Control::Close {
                 code: proto::close_code::PROTOCOL_ERROR,
@@ -348,7 +379,10 @@ pub(crate) async fn handle_hello(
             if let Some(id) = &call.id {
                 send_failure(sink, id, code, message.clone()).await;
             }
-            Control::Close { code: proto::close_code::PROTOCOL_ERROR, reason: message }
+            Control::Close {
+                code: proto::close_code::PROTOCOL_ERROR,
+                reason: message,
+            }
         }
     }
 }
@@ -452,9 +486,10 @@ pub(crate) async fn list_plugins(
         .iter()
         .map(|plugin_id| {
             let row = rows.iter().find(|r| &r.plugin_id == plugin_id);
-            let manifest = state.plugins.manifest(plugin_id).or_else(|| {
-                row.and_then(|r| serde_json::from_value(r.manifest.clone()).ok())
-            });
+            let manifest = state
+                .plugins
+                .manifest(plugin_id)
+                .or_else(|| row.and_then(|r| serde_json::from_value(r.manifest.clone()).ok()));
             let manifest = manifest.unwrap_or_default();
 
             let instances: Vec<Value> = online
@@ -515,7 +550,9 @@ pub(crate) async fn forget_plugin(
         .forget(&plugin_id)
         .await
         .map_err(|e| (axum::http::StatusCode::CONFLICT, e))?;
-    Ok(Json(serde_json::json!({ "ok": deleted, "plugin_id": plugin_id })))
+    Ok(Json(
+        serde_json::json!({ "ok": deleted, "plugin_id": plugin_id }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -557,7 +594,10 @@ pub(crate) async fn probe_plugin_states(
     let (keys, unknown_keys): (Vec<String>, Vec<String>) = if body.keys.is_empty() {
         (declared.clone(), Vec::new())
     } else {
-        body.keys.iter().cloned().partition(|k| declared.contains(k))
+        body.keys
+            .iter()
+            .cloned()
+            .partition(|k| declared.contains(k))
     };
 
     // 目标实例：显式指定的优先，否则「只有一个在线实例」时用它。
@@ -649,4 +689,3 @@ pub(crate) async fn probe_plugin_states(
         "error": failure,
     })))
 }
-

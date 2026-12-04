@@ -134,7 +134,9 @@ pub(crate) async fn set_message_actions(
         });
     }
 
-    Ok(Json(serde_json::json!({ "ok": true, "action": action, "count": body.ids.len() })))
+    Ok(Json(
+        serde_json::json!({ "ok": true, "action": action, "count": body.ids.len() }),
+    ))
 }
 
 /// GET /api/sessions/:id/context-tokens — 当前窗口 + 标记下的上下文 token 估算。

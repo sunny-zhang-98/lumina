@@ -32,7 +32,11 @@ fn read_lines(sandbox: &crate::tools::shell::Sandbox, path: &str) -> Result<Vec<
     let bytes = std::fs::read(&abs).map_err(|e| format!("读取文件失败: {e}"))?;
     let content = String::from_utf8_lossy(&bytes).into_owned();
     let lines: Vec<String> = content.lines().map(str::to_string).collect();
-    Ok(if lines.is_empty() { vec![String::new()] } else { lines })
+    Ok(if lines.is_empty() {
+        vec![String::new()]
+    } else {
+        lines
+    })
 }
 
 /// 按**字符**截取一行里的 `[col, col+width)` 段。`col` 1-based。
@@ -75,7 +79,10 @@ fn assemble(pieces: Vec<(String, String)>) -> String {
 fn row_arg(input: &Value, key: &str, default: usize) -> usize {
     input
         .get(key)
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
         .map(|n| (n as usize).max(1))
         .unwrap_or(default)
 }
@@ -87,7 +94,8 @@ pub struct ReadFileFocus;
 #[async_trait]
 impl Tool for ReadFileFocus {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.read_file_focus".into(),
             chinese_name: "聚焦阅读".into(),
             group: "文件.读取".into(),
@@ -105,6 +113,7 @@ impl Tool for ReadFileFocus {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">聚焦</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code><span style="color:var(--ds-text-soft)">第 {{ line }} 行</span></div>"#.into(),
             params_text: "聚焦 {{ path }} 第 {{ line }} 行".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -113,11 +122,7 @@ impl Tool for ReadFileFocus {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let path = require_str(&input, "path")?;
         let lines = read_lines(&sandbox, path)?;
@@ -152,7 +157,8 @@ pub struct ReadFileGlance;
 #[async_trait]
 impl Tool for ReadFileGlance {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.read_file_glance".into(),
             chinese_name: "扫视阅读".into(),
             group: "文件.读取".into(),
@@ -172,6 +178,7 @@ impl Tool for ReadFileGlance {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">扫视</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code><span style="color:var(--ds-text-soft)">第 {{ line }} 行 · {{ window }} 行</span></div>"#.into(),
             params_text: "扫视 {{ path }} 第 {{ line }} 行附近 {{ window }} 行".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -180,11 +187,7 @@ impl Tool for ReadFileGlance {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let path = require_str(&input, "path")?;
         let lines = read_lines(&sandbox, path)?;
@@ -265,7 +268,8 @@ mod tests {
 
     /// 正文（不含标注行）里有没有出现这个片段。
     fn body_has(out: &str, needle: &str) -> bool {
-        out.lines().any(|l| !l.starts_with('[') && l.contains(needle))
+        out.lines()
+            .any(|l| !l.starts_with('[') && l.contains(needle))
     }
 
     #[tokio::test]
@@ -292,15 +296,26 @@ mod tests {
             .collect();
         std::fs::write(d.join("a.txt"), body).unwrap();
 
-        let small = run(&ReadFileGlance, &c, json!({"path":"a.txt","line":100,"window":40}))
-            .await
-            .unwrap();
-        let big = run(&ReadFileGlance, &c, json!({"path":"a.txt","line":100,"window":200}))
-            .await
-            .unwrap();
+        let small = run(
+            &ReadFileGlance,
+            &c,
+            json!({"path":"a.txt","line":100,"window":40}),
+        )
+        .await
+        .unwrap();
+        let big = run(
+            &ReadFileGlance,
+            &c,
+            json!({"path":"a.txt","line":100,"window":200}),
+        )
+        .await
+        .unwrap();
 
         let blocks = |s: &str| s.lines().filter(|l| l.starts_with("[第")).count();
-        assert!(blocks(&small) >= MIN_BLOCKS, "至少 {MIN_BLOCKS} 块: {small}");
+        assert!(
+            blocks(&small) >= MIN_BLOCKS,
+            "至少 {MIN_BLOCKS} 块: {small}"
+        );
         assert!(blocks(&big) >= blocks(&small), "视野更大块数不该更少");
         assert!(blocks(&big) <= MAX_BLOCKS, "块数上限 {MAX_BLOCKS}");
     }
@@ -319,9 +334,13 @@ mod tests {
             .collect();
         std::fs::write(d.join("a.txt"), body).unwrap();
 
-        let out = run(&ReadFileGlance, &c, json!({"path":"a.txt","line":250,"window":500}))
-            .await
-            .unwrap();
+        let out = run(
+            &ReadFileGlance,
+            &c,
+            json!({"path":"a.txt","line":250,"window":500}),
+        )
+        .await
+        .unwrap();
         let body_chars: usize = out
             .lines()
             .filter(|l| !l.starts_with('[') && !l.starts_with('（') && !l.starts_with("【"))
@@ -355,7 +374,9 @@ mod tests {
     async fn focus_rejects_out_of_range_line() {
         let (c, d) = ctx("range");
         std::fs::write(d.join("a.txt"), "one\ntwo\n").unwrap();
-        assert!(run(&ReadFileFocus, &c, json!({"path":"a.txt","line":99})).await.is_err());
+        assert!(run(&ReadFileFocus, &c, json!({"path":"a.txt","line":99}))
+            .await
+            .is_err());
     }
 
     /// `line: 0` 向下夹到第 1 行（`saturating_sub` 的既有行为），不报错 ——

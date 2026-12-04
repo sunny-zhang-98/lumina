@@ -83,7 +83,12 @@ mod tests {
             StepType::ToolCall,
         ];
         for ty in ALL {
-            assert_eq!(StepType::parse(ty.as_str()), Some(ty), "{} 没能还原", ty.as_str());
+            assert_eq!(
+                StepType::parse(ty.as_str()),
+                Some(ty),
+                "{} 没能还原",
+                ty.as_str()
+            );
         }
         assert_eq!(StepType::parse("nope"), None);
     }

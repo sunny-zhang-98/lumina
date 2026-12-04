@@ -56,11 +56,41 @@ pub struct TrustSpec {
 
 /// 五档。预算一律取输出上限的一半，保证 `budget < max_tokens`。
 pub const TRUST_LEVELS: [TrustSpec; 5] = [
-    TrustSpec { level: 1, label: "保守", emoji: "🌱", budget_tokens: 2_048, max_tokens: 4_096 },
-    TrustSpec { level: 2, label: "谨慎", emoji: "🍃", budget_tokens: 4_096, max_tokens: 8_192 },
-    TrustSpec { level: 3, label: "标准", emoji: "⚖️", budget_tokens: 8_192, max_tokens: 16_384 },
-    TrustSpec { level: 4, label: "宽松", emoji: "🚀", budget_tokens: 16_384, max_tokens: 32_768 },
-    TrustSpec { level: 5, label: "全力", emoji: "🔥", budget_tokens: 32_768, max_tokens: 65_536 },
+    TrustSpec {
+        level: 1,
+        label: "保守",
+        emoji: "🌱",
+        budget_tokens: 2_048,
+        max_tokens: 4_096,
+    },
+    TrustSpec {
+        level: 2,
+        label: "谨慎",
+        emoji: "🍃",
+        budget_tokens: 4_096,
+        max_tokens: 8_192,
+    },
+    TrustSpec {
+        level: 3,
+        label: "标准",
+        emoji: "⚖️",
+        budget_tokens: 8_192,
+        max_tokens: 16_384,
+    },
+    TrustSpec {
+        level: 4,
+        label: "宽松",
+        emoji: "🚀",
+        budget_tokens: 16_384,
+        max_tokens: 32_768,
+    },
+    TrustSpec {
+        level: 5,
+        label: "全力",
+        emoji: "🔥",
+        budget_tokens: 32_768,
+        max_tokens: 65_536,
+    },
 ];
 
 // 不变式钉死在编译期：改坏这张表就构建不过，不会等到线上才发现。
@@ -107,7 +137,10 @@ mod tests {
             assert!(
                 spec.budget_tokens < spec.max_tokens,
                 "第 {} 档（{}）破坏了 budget < max_tokens：{} vs {}",
-                spec.level, spec.label, spec.budget_tokens, spec.max_tokens
+                spec.level,
+                spec.label,
+                spec.budget_tokens,
+                spec.max_tokens
             );
         }
     }
@@ -133,10 +166,14 @@ mod tests {
                 assert!(
                     spec.budget_tokens < spec.max_tokens,
                     "ceiling={ceiling} level={level} 破坏不变式：{} vs {}",
-                    spec.budget_tokens, spec.max_tokens
+                    spec.budget_tokens,
+                    spec.max_tokens
                 );
                 if ceiling > 0 {
-                    assert!(spec.max_tokens <= ceiling, "ceiling={ceiling} level={level} 没被钳住");
+                    assert!(
+                        spec.max_tokens <= ceiling,
+                        "ceiling={ceiling} level={level} 没被钳住"
+                    );
                 }
             }
         }

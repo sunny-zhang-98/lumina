@@ -141,7 +141,11 @@ impl PluginConnection {
 
         let queued = self
             .outbound
-            .send(Outgoing::Request { id: id.clone(), method, params })
+            .send(Outgoing::Request {
+                id: id.clone(),
+                method,
+                params,
+            })
             .await;
         if queued.is_err() {
             self.pending.lock().unwrap().remove(&id);
@@ -397,7 +401,12 @@ mod tests {
         let (conn, mut rx) = conn();
         let c = conn.clone();
         let pending = tokio::spawn(async move {
-            c.request(method::STATE_GET, json!({ "keys": ["cursor"] }), Duration::from_secs(5)).await
+            c.request(
+                method::STATE_GET,
+                json!({ "keys": ["cursor"] }),
+                Duration::from_secs(5),
+            )
+            .await
         });
 
         let id = take_id(&mut rx).await;
@@ -413,7 +422,8 @@ mod tests {
         let (conn, mut rx) = conn();
         let c = conn.clone();
         let pending = tokio::spawn(async move {
-            c.request(method::INVOKE, json!({}), Duration::from_millis(20)).await
+            c.request(method::INVOKE, json!({}), Duration::from_millis(20))
+                .await
         });
 
         let id = take_id(&mut rx).await;
@@ -429,17 +439,24 @@ mod tests {
         let (conn, mut rx) = conn();
         let c = conn.clone();
         let pending = tokio::spawn(async move {
-            c.request(method::INVOKE, json!({}), Duration::from_secs(5)).await
+            c.request(method::INVOKE, json!({}), Duration::from_secs(5))
+                .await
         });
 
         let id = take_id(&mut rx).await;
         conn.resolve_failure(
             &id,
-            PluginError { code: "READONLY".to_string(), message: "文件只读".to_string() },
+            PluginError {
+                code: "READONLY".to_string(),
+                message: "文件只读".to_string(),
+            },
         );
 
         let err = pending.await.unwrap().unwrap_err();
-        assert!(err.contains("READONLY") && err.contains("文件只读"), "实际是: {err}");
+        assert!(
+            err.contains("READONLY") && err.contains("文件只读"),
+            "实际是: {err}"
+        );
     }
 
     /// 连接断开时，还在等响应的请求要立刻失败，而不是干等到超时。
@@ -447,10 +464,10 @@ mod tests {
     async fn on_closed_wakes_pending_requests() {
         let (conn, mut rx) = conn();
         let c = conn.clone();
-        let pending =
-            tokio::spawn(
-                async move { c.request(method::INVOKE, json!({}), Duration::from_secs(600)).await },
-            );
+        let pending = tokio::spawn(async move {
+            c.request(method::INVOKE, json!({}), Duration::from_secs(600))
+                .await
+        });
 
         take_id(&mut rx).await;
         conn.on_closed();
@@ -473,7 +490,12 @@ mod tests {
     fn snapshot_merge_treats_null_as_delete() {
         let (conn, _rx) = conn();
         conn.merge_snapshot(
-            [("cursor".to_string(), json!(3)), ("sel".to_string(), json!("a"))].into_iter().collect(),
+            [
+                ("cursor".to_string(), json!(3)),
+                ("sel".to_string(), json!("a")),
+            ]
+            .into_iter()
+            .collect(),
         );
         assert_eq!(conn.snapshot_of(&["cursor".to_string()])["cursor"], 3);
 
@@ -526,7 +548,8 @@ mod tests {
         let (conn, mut rx) = conn();
         let c = conn.clone();
         let pending = tokio::spawn(async move {
-            c.preview("write_file", json!({}), &ToolContext::default(), 5_000).await
+            c.preview("write_file", json!({}), &ToolContext::default(), 5_000)
+                .await
         });
 
         let id = take_id(&mut rx).await;
@@ -544,13 +567,17 @@ mod tests {
         let (conn, mut rx) = conn();
         let c = conn.clone();
         let pending = tokio::spawn(async move {
-            c.preview("write_file", json!({}), &ToolContext::default(), 5_000).await
+            c.preview("write_file", json!({}), &ToolContext::default(), 5_000)
+                .await
         });
 
         let id = take_id(&mut rx).await;
         conn.resolve_failure(
             &id,
-            PluginError { code: "UNKNOWN_METHOD".to_string(), message: "不认识".to_string() },
+            PluginError {
+                code: "UNKNOWN_METHOD".to_string(),
+                message: "不认识".to_string(),
+            },
         );
 
         assert!(pending.await.unwrap().is_none());
@@ -562,7 +589,8 @@ mod tests {
         let (conn, mut rx) = conn();
         let c = conn.clone();
         let pending = tokio::spawn(async move {
-            c.preview("write_file", json!({}), &ToolContext::default(), 20).await
+            c.preview("write_file", json!({}), &ToolContext::default(), 20)
+                .await
         });
 
         take_id(&mut rx).await; // 收下但不应答
@@ -575,7 +603,8 @@ mod tests {
         let (conn, mut rx) = conn();
         let c = conn.clone();
         let pending = tokio::spawn(async move {
-            c.preview("write_file", json!({}), &ToolContext::default(), 600_000).await
+            c.preview("write_file", json!({}), &ToolContext::default(), 600_000)
+                .await
         });
 
         take_id(&mut rx).await;
@@ -587,9 +616,12 @@ mod tests {
     fn snapshot_only_returns_requested_keys() {
         let (conn, _rx) = conn();
         conn.merge_snapshot(
-            [("cursor".to_string(), json!(1)), ("other".to_string(), json!(2))]
-                .into_iter()
-                .collect(),
+            [
+                ("cursor".to_string(), json!(1)),
+                ("other".to_string(), json!(2)),
+            ]
+            .into_iter()
+            .collect(),
         );
         let got = conn.snapshot_of(&["cursor".to_string()]);
         assert_eq!(got.len(), 1);

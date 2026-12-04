@@ -67,7 +67,10 @@ pub struct SystemBlock {
 
 impl SystemBlock {
     pub fn text(text: impl Into<String>) -> Self {
-        Self { block_type: "text", text: text.into() }
+        Self {
+            block_type: "text",
+            text: text.into(),
+        }
     }
 }
 
@@ -383,8 +386,7 @@ pub struct ModeConfig {
     pub global_danger: Vec<crate::agent::policy::Policy>,
 }
 
-impl ModeConfig {
-}
+impl ModeConfig {}
 
 impl SopConfig {
     /// 获取 auto_run 值，不在配置中的工具返回 None（视为未授权）
@@ -509,10 +511,7 @@ impl LlmClient {
                             buffer.push_str(&String::from_utf8_lossy(&chunk));
                         }
                         Some(Err(e)) => {
-                            return Some((
-                                Err(format!("流读取错误: {e}")),
-                                (stream, buffer),
-                            ));
+                            return Some((Err(format!("流读取错误: {e}")), (stream, buffer)));
                         }
                         None => {
                             return None;

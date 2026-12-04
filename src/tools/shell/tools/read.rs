@@ -10,7 +10,8 @@ pub struct ReadFile;
 #[async_trait]
 impl Tool for ReadFile {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.read_file".into(),
             chinese_name: "读取文件".into(),
             group: "文件.读取".into(),
@@ -27,6 +28,7 @@ impl Tool for ReadFile {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">读取</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
             params_text: "读取 {{ path }}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -35,11 +37,7 @@ impl Tool for ReadFile {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let abs = sandbox.resolve(require_str(&input, "path")?)?;
 
@@ -87,7 +85,8 @@ pub struct ReadMany;
 #[async_trait]
 impl Tool for ReadMany {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.read_many".into(),
             chinese_name: "批量读取".into(),
             group: "文件.读取".into(),
@@ -106,6 +105,7 @@ impl Tool for ReadMany {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">批量读取</span><span>{{ paths }}</span></div>"#.into(),
             params_text: "批量读取 {{ paths }}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -114,11 +114,7 @@ impl Tool for ReadMany {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
 
         let paths: Vec<&str> = input["paths"]
@@ -165,7 +161,8 @@ pub struct ListDir;
 #[async_trait]
 impl Tool for ListDir {
     fn def(&self) -> &ToolDef {
-        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| ToolDef {
+        static D: std::sync::LazyLock<ToolDef> = std::sync::LazyLock::new(|| {
+            ToolDef {
             name: "fs.list_dir".into(),
             chinese_name: "列出目录".into(),
             group: "文件.浏览".into(),
@@ -180,6 +177,7 @@ impl Tool for ListDir {
             params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">列出</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
             params_text: "列出 {{ path }}".into(),
             result_html: String::new(),
+        }
         });
         &D
     }
@@ -188,15 +186,10 @@ impl Tool for ListDir {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    async fn execute_with(
-        &self,
-        input: Value,
-        ctx: &ToolContext,
-    ) -> Result<ToolOutcome, String> {
+    async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
         let sandbox = super::sandbox_of(ctx)?;
         let abs = sandbox.resolve_dir(require_str(&input, "path")?)?;
-        let entries =
-            std::fs::read_dir(&abs).map_err(|e| format!("读取目录失败: {e}"))?;
+        let entries = std::fs::read_dir(&abs).map_err(|e| format!("读取目录失败: {e}"))?;
 
         let mut out: Vec<String> = Vec::new();
         for e in entries.flatten() {
@@ -260,7 +253,10 @@ mod tests {
             json!({"path":"a.txt","start_line":3,"end_line":2}),
             json!({"path":"a.txt","start_line":0,"end_line":1}),
         ] {
-            assert!(run(&ReadFile, &c, bad.clone()).await.is_err(), "{bad} 应当报错");
+            assert!(
+                run(&ReadFile, &c, bad.clone()).await.is_err(),
+                "{bad} 应当报错"
+            );
         }
     }
 
@@ -314,7 +310,9 @@ mod tests {
             staging: Default::default(),
             ..Default::default()
         };
-        let err = run(&ReadFile, &c, json!({"path":"a.txt"})).await.unwrap_err();
+        let err = run(&ReadFile, &c, json!({"path":"a.txt"}))
+            .await
+            .unwrap_err();
         assert!(err.contains("工作目录"), "{err}");
     }
 

@@ -18,7 +18,10 @@ use sea_orm::{
 };
 
 /// 标签写：把名字数组 upsert 进 `exp_tags`，返回 id 列表。
-async fn upsert_tags(db: &DatabaseConnection, names: &[String]) -> Result<Vec<i32>, sea_orm::DbErr> {
+async fn upsert_tags(
+    db: &DatabaseConnection,
+    names: &[String],
+) -> Result<Vec<i32>, sea_orm::DbErr> {
     let mut ids = Vec::new();
     for raw in names {
         let name = raw.trim();
@@ -83,12 +86,14 @@ async fn set_tags(
             conclusion_id: Set(id),
             tag_id: Set(tag_id),
         })
-        .on_conflict(sea_orm::sea_query::OnConflict::columns([
-            tag::Column::ConclusionId,
-            tag::Column::TagId,
-        ])
-        .do_nothing()
-        .to_owned())
+        .on_conflict(
+            sea_orm::sea_query::OnConflict::columns([
+                tag::Column::ConclusionId,
+                tag::Column::TagId,
+            ])
+            .do_nothing()
+            .to_owned(),
+        )
         .exec(db)
         .await?;
     }
@@ -168,8 +173,8 @@ pub async fn list(
             }
         }
         if let Some(k) = &kw {
-            let hit = dto.title.to_lowercase().contains(k)
-                || dto.description.to_lowercase().contains(k);
+            let hit =
+                dto.title.to_lowercase().contains(k) || dto.description.to_lowercase().contains(k);
             if !hit {
                 continue;
             }
@@ -243,7 +248,11 @@ pub async fn update(
 }
 
 /// 改状态。
-pub async fn set_status(db: &DatabaseConnection, id: i32, status: &str) -> Result<(), sea_orm::DbErr> {
+pub async fn set_status(
+    db: &DatabaseConnection,
+    id: i32,
+    status: &str,
+) -> Result<(), sea_orm::DbErr> {
     let m = Conclusion::find_by_id(id)
         .one(db)
         .await?

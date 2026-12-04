@@ -13,7 +13,10 @@ use super::env::RunEnv;
 /// 本轮生效的状态勾选：会话覆盖优先，没有就用角色默认。
 ///
 /// 会话那份来自 `SessionLive`（起 run 前已读齐），角色默认来自 `SopConfig`。
-pub fn state_selection(live: &crate::agent::hub::SessionLive, role: &Option<SopConfig>) -> Vec<String> {
+pub fn state_selection(
+    live: &crate::agent::hub::SessionLive,
+    role: &Option<SopConfig>,
+) -> Vec<String> {
     live.state_selection().unwrap_or_else(|| {
         role.as_ref()
             .map(|c| c.state_selection.clone())
@@ -44,7 +47,11 @@ impl<'a> RoundPolicy<'a> {
     pub fn load(env: &'a RunEnv) -> Self {
         let mode = env.live.mode();
         let effective = merged(&env.spec.sop_config, mode.as_ref());
-        Self { role: &env.spec.sop_config, effective, mode }
+        Self {
+            role: &env.spec.sop_config,
+            effective,
+            mode,
+        }
     }
 }
 
@@ -103,7 +110,11 @@ pub(crate) fn load_mode(
                 continue;
             };
             let p = crate::agent::policy::Policy {
-                name: if def.name.is_empty() { name.clone() } else { def.name.clone() },
+                name: if def.name.is_empty() {
+                    name.clone()
+                } else {
+                    def.name.clone()
+                },
                 tool: def.tool.clone(),
                 kind: def.kind.clone(),
                 script: def.script.clone(),
@@ -126,7 +137,11 @@ pub(crate) fn load_mode(
             continue;
         }
         global_danger.push(crate::agent::policy::Policy {
-            name: if def.name.is_empty() { key.clone() } else { def.name.clone() },
+            name: if def.name.is_empty() {
+                key.clone()
+            } else {
+                def.name.clone()
+            },
             tool: def.tool.clone(),
             kind: def.kind.clone(),
             script: def.script.clone(),
