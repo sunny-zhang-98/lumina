@@ -60,7 +60,11 @@ impl Tool for ToolList {
             .to_lowercase();
 
         // 清单来自注册表，全量列出；下面再按白名单筛。
-        let mut rows: Vec<(String, String, String)> = ctx
+        //
+        // 四个字段：内部名（带点，查模式表用）、API 名（下划线，给模型看）、
+        // 中文名、说明。内部名不能从 API 名反推 —— `_` 换回 `.` 会拼错命名空间
+        // （`gitlab.create_issue` → API 名里有两个 `_`）。
+        let mut rows: Vec<(String, String, String, String)> = ctx
             .registry
             .all_names()
             .into_iter()
@@ -68,6 +72,7 @@ impl Tool for ToolList {
             .map(|t| {
                 let d = t.def();
                 (
+                    d.name.clone(),
                     crate::tools::to_api_name(&d.name),
                     d.chinese_name.clone(),
                     d.description.clone(),
@@ -79,24 +84,19 @@ impl Tool for ToolList {
         //
         // 这里比对的是 **API 名**（下划线）—— `list()` 给的就是这套写法，也就是
         // 模型会原样写进 `tool_use` 的那套。
-        rows.retain(|(name, _, _)| !matches!(
-            name.as_str(),
-            "tool_list" | "tool_detail" | "tool_invoke" | "tool_request"
+        rows.retain(|(_, api, _, _)| !matches!(
+            api.as_str(),
+            "tool_list" | "tool_detail" | "tool_invoke" | "tool_request" | "flow_get_mode"
         ));
 
         // 白名单过滤：只列当前授权表里的工具（角色 + 模式合并后的 effective）。
-        // 授权表的 key 是**内部名**（带点），而 `rows` 已是 API 名 —— 把表转过来
-        // 再比，别在这里反推字符串（`_` 换回 `.` 会拼错命名空间）。
-        let wl: std::collections::HashMap<String, bool> = ctx
-            .whitelist
-            .iter()
-            .map(|(k, v)| (crate::tools::to_api_name(k), *v))
-            .collect();
-        rows.retain(|(name, _, _)| wl.contains_key(name));
+        // 授权表的 key 是**内部名**（带点），直接按内部名比。
+        rows.retain(|(internal, _, _, _)| ctx.whitelist.contains_key(internal));
 
         if !kw.is_empty() {
-            rows.retain(|(name, cn, desc)| {
-                name.to_lowercase().contains(&kw)
+            rows.retain(|(internal, api, cn, desc)| {
+                internal.to_lowercase().contains(&kw)
+                    || api.to_lowercase().contains(&kw)
                     || cn.to_lowercase().contains(&kw)
                     || desc.to_lowercase().contains(&kw)
             });
@@ -112,15 +112,36 @@ impl Tool for ToolList {
         }
 
         let esc = |s: &str| s.replace(',', "，").replace('\n', " ");
-        let mut out = String::from("name,chinese_name,description\n");
-        for (name, cn, desc) in rows {
+        // 加一列「模式」：模型分不清「这个工具能不能直接调、要不要等用户点」，
+        // 于是要么白解释一通，要么以为免确认就把危险操作发出去。
+        //
+        // 值只有三种：`免确认` / `需确认` / 空（不在当前模式表里）。
+        let mode_col = |internal: &str| -> &'static str {
+            match ctx.mode.as_ref().and_then(|m| m.tool_auto_run.get(internal)) {
+                Some(true) => "免确认",
+                Some(false) => "需确认",
+                None => "",
+            }
+        };
+        let mut out = String::from("name,chinese_name,mode,description\n");
+        for (internal, api, cn, desc) in rows {
             // 说明取第一行：工具描述常常是几段，列表里铺开就没法看了
             let one_line = desc.lines().next().unwrap_or("").trim();
             out.push_str(&format!(
-                "{},{},{}\n",
-                esc(&name),
+                "{},{},{},{}\n",
+                esc(&api),
                 esc(&cn),
+                mode_col(&internal),
                 esc(one_line),
+            ));
+        }
+
+        // 结尾补一行当前模式 —— 单独一张表更好查，但一行更省 token，
+        // 而模型的下一步动作只需要知道「我叫什么模式」。
+        if let Some(m) = ctx.mode.as_ref() {
+            let name = if m.name.trim().is_empty() { "（未命名）" } else { m.name.as_str() };
+            out.push_str(&format!(
+                "\n当前模式：{name}。要完整看清免确认 / 需确认 / 未授权，用 flow.get_mode。\n"
             ));
         }
         Ok(ToolOutcome::text(out))

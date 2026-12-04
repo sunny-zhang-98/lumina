@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// 已知的节点类型。与 `models::flow::StepType` 保持一致。
-const KNOWN_TYPES: [&str; 5] = ["user_talk", "send_command", "switch_mode", "prune", "tool_call"];
+const KNOWN_TYPES: [&str; 6] =
+    ["user_talk", "send_command", "switch_mode", "scene", "prune", "tool_call"];
 
 /// 校验一份 spec。`dir_name` 是它所在的目录名，用来比对 `name`。
 ///
@@ -108,7 +109,22 @@ fn check_nodes<'a>(spec: &'a SopSpec, errs: &mut Vec<String>) -> HashMap<Uuid, &
             continue;
         }
 
-        // send_command 必须真有一条指令。
+        // `switch_mode` 必须真指向一个模式。
+        //
+        // 运行期 `SwitchModeExecutor` 缺 `mode_id` 就直接报错、整条流程停下 ——
+        // 与其跑到那一步才发现，不如在文件层面拦住。
+        if node.r#type == "switch_mode" {
+            match node_mode_id(node) {
+                None => errs.push(format!(
+                    "switch_mode 节点 {} 缺 mode_id（要切到哪个模式）",
+                    node.id
+                )),
+                // 存在性由 `check_edges` 统一查（两种 key 写法都认）
+                Some(_) => {}
+            }
+        }
+
+        // `send_command` 必须真有一条指令。
         if node.r#type == "send_command" {
             let content = node
                 .config
@@ -529,11 +545,23 @@ mod tests {
     // 期望：报「未定义的模式」。
     #[test]
     fn unknown_mode_reference() {
-        let mut a = node(A, "send_command");
-        a.config = serde_json::json!({ "content": "hi", "mode_id": Uuid::from_u128(7).to_string() });
+        let mut a = node(A, "switch_mode");
+        a.config = serde_json::json!({ "mode_id": Uuid::from_u128(7).to_string() });
         let spec = base_spec(vec![a], A);
         let errs = validate(&spec, "demo");
         assert!(errs.iter().any(|e| e.contains("未定义的模式")), "实际: {errs:?}");
+    }
+
+    // 测什么：switch_mode 节点压根没写 mode_id。
+    // 期望：加载期就报错。运行期它会直接让整条流程停下，早点说出来。
+    #[test]
+    fn switch_mode_without_mode_id_is_rejected() {
+        let spec = base_spec(vec![node(A, "switch_mode")], A);
+        let errs = validate(&spec, "demo");
+        assert!(
+            errs.iter().any(|e| e.contains("switch_mode") && e.contains("缺 mode_id")),
+            "实际: {errs:?}"
+        );
     }
 
     // 测什么：`default_mode` 写了一个 modes 里没有的 id。
@@ -560,9 +588,6 @@ mod tests {
             mode_id,
             ModeDef {
                 name: "只读".to_string(),
-                trust_level: 3,
-                allow: vec![],
-                deny: vec![],
                 auto_run: Default::default(),
                 policies: Default::default(),
             },
@@ -584,9 +609,6 @@ mod tests {
             mode_id,
             ModeDef {
                 name: "strict".to_string(),
-                trust_level: 0,
-                allow: Vec::new(),
-                deny: Vec::new(),
                 auto_run: Default::default(),
                 policies: Default::default(),
             },
@@ -654,9 +676,6 @@ mod tests {
         let mut spec = base_spec(vec![node(A, "user_talk")], A);
         let mut mode = ModeDef {
             name: "m".to_string(),
-            trust_level: 0,
-            allow: Vec::new(),
-            deny: Vec::new(),
             auto_run: Default::default(),
             policies: Default::default(),
         };
@@ -680,9 +699,6 @@ mod tests {
             .insert("p1".to_string(), pol("whitelist", "fs.run_command", vec![]));
         let mut mode = ModeDef {
             name: "m".to_string(),
-            trust_level: 0,
-            allow: Vec::new(),
-            deny: Vec::new(),
             auto_run: Default::default(),
             policies: Default::default(),
         };

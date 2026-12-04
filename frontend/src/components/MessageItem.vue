@@ -23,6 +23,11 @@ const props = defineProps<{
   allTools: ToolDef[]
   /** 信任度档位表，用于把 truncated 块的 level 翻成中文名 */
   trustLevels: TrustSpec[]
+  /**
+   * 当前 SOP 的模式表（`mode_id` → 定义）。`mode` 记录只存 id，
+   * 模式名要按它现查 —— 模式改名后老记录显示的名字跟着变才是对的。
+   */
+  sopModes?: Record<string, { name: string }>
 }>()
 
 const emit = defineEmits<{
@@ -254,16 +259,33 @@ const actionOptions: { key: MessageAction; label: string; chip: string }[] = [
 /**
  * 这条消息所属的流程节点名。
  *
- * `scene` 记录自己就带着 `step_name`；其余消息按 `step_id` 去当前 SOP 的
- * 节点表里查。查不到（节点被删、或消息本来就不来自流程）就不显示。
+ * `scene` / `mode` 记录自己就带着 `step_name`；其余消息按 `step_id` 去
+ * 当前 SOP 的节点表里查。查不到（节点被删、或消息本来就不来自流程）就不显示。
  */
 const stepName = computed(() => {
-  // content 是自由 JSON，`scene` 块不在 `ContentBlock` 联合里，读出来是宽类型。
+  // content 是自由 JSON，展示型块不在 `ContentBlock` 的窄化联合里，读出来是宽类型。
   // 显式收窄，而不是指望 TS 放行。
-  const scene = props.msg.content.find(b => b.type === 'scene') as
-    | { type: 'scene'; step_id?: string; step_name?: string }
+  const marker = props.msg.content.find(
+    b => b.type === 'scene' || b.type === 'mode',
+  ) as { step_name?: string } | undefined
+  return marker?.step_name ?? ''
+})
+
+/**
+ * 模式切换记录上显示的模式名。
+ *
+ * 后端**只存 `mode_id`、不存名字** —— 模式可以被事后改名，存下来的名字会过期。
+ * 所以这里按 id 去当前 SOP 的 `modes` 里现查；查不到（SOP 被删 / 模式被删）
+ * 就退回 id 前 8 位，至少还能对回 `sop.yaml`。
+ */
+const modeLabel = computed(() => {
+  const block = props.msg.content.find(b => b.type === 'mode') as
+    | { mode_id?: string }
     | undefined
-  return scene?.step_name ?? ''
+  const id = block?.mode_id
+  if (!id) return ''
+  const name = props.sopModes?.[id]?.name?.trim()
+  return name || id.slice(0, 8)
 })
 
 function toggleAction(key: MessageAction): void {
@@ -272,8 +294,8 @@ function toggleAction(key: MessageAction): void {
 </script>
 
 <template>
-  <!-- 场景记录：模式在这里切换。只做展示，不进 LLM 对话。
-       连续两次切到同一个模式时，靠它区分成两次。 -->
+  <!-- 场景记录：流程走到 scene 节点时插的一条分隔线。只做展示，不进 LLM 对话。
+       它同时是 prune 的分段边界 —— 一段 = 最后一条 scene 之后的全部消息。 -->
   <div
     v-if="msg.role === 'scene'"
     class="scene-divider"
@@ -283,6 +305,20 @@ function toggleAction(key: MessageAction): void {
     <span class="scene-label">场景 · {{ stepName || '未知节点' }}</span>
     <span class="scene-time">{{ formatTime() }}</span>
     <span class="scene-line"></span>
+  </div>
+
+  <!-- 模式切换记录：**不是**分隔线 —— 换权限不该改变 prune 的分段范围。
+       样式上刻意做得比 scene 轻，视觉上不切断对话。 -->
+  <div
+    v-else-if="msg.role === 'mode'"
+    class="mode-switch-divider"
+    :data-message-id="msg.id"
+  >
+    <span class="mode-switch-label">
+      🔑 工作模式 → {{ modeLabel || '未知模式' }}
+      <span class="mode-switch-step">{{ stepName }}</span>
+    </span>
+    <span class="scene-time">{{ formatTime() }}</span>
   </div>
 
   <div
@@ -600,6 +636,33 @@ function toggleAction(key: MessageAction): void {
   font-size: 0.7rem;
   color: var(--ds-text-dim);
 }
+
+/* 模式切换记录：一行小字，不画分隔线。
+   它不是分段边界（那是 scene 的事），视觉上就不该把对话切开 ——
+   用一条淡淡的底把「这里换过权限」标出来即可。 */
+.mode-switch-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  align-self: stretch;
+  margin: 6px 0;
+  font-size: 0.72rem;
+  color: var(--ds-text-dim);
+}
+
+.mode-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--ds-overlay-soft);
+  white-space: nowrap;
+}
+
+.mode-switch-step { opacity: 0.7; }
 
 .message-body {
   padding: 10px 14px;

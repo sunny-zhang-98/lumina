@@ -20,7 +20,8 @@ import '@vue-flow/core/dist/theme-default.css'
 import { layoutLR } from '@/composables/useGoalLayout'
 import { ElMessage } from 'element-plus'
 import FlowUserNode from '@/components/flow/FlowUserNode.vue'
-import FlowSwitchRoleNode from '@/components/flow/FlowSwitchRoleNode.vue'
+import FlowSwitchModeNode from '@/components/flow/FlowSwitchModeNode.vue'
+import FlowSceneNode from '@/components/flow/FlowSceneNode.vue'
 import FlowCommandNode from '@/components/flow/FlowCommandNode.vue'
 import FlowPruneNode from '@/components/flow/FlowPruneNode.vue'
 import FlowToolNode from '@/components/flow/FlowToolNode.vue'
@@ -95,7 +96,17 @@ async function render(): Promise<void> {
   }
   const rawNodes: Node[] = s.nodes.map(n => ({
     id: n.id,
-    type: n.type === 'switch_mode' ? 'flow-role' : n.type === 'send_command' ? 'flow-command' : n.type === 'prune' ? 'flow-prune' : n.type === 'tool_call' ? 'flow-tool' : 'flow-user',
+    // 节点类型 → 画布组件。用表查而不是三目链：链条一长就没人看得懂，
+    // 加一种类型还得在链条中间找准插的位置。
+    type:
+      {
+        switch_mode: 'flow-mode',
+        scene: 'flow-scene',
+        send_command: 'flow-command',
+        prune: 'flow-prune',
+        tool_call: 'flow-tool',
+        user_talk: 'flow-user',
+      }[n.type] ?? 'flow-user',
     position: { x: 0, y: 0 },
     data: {
       type: n.type,
@@ -103,6 +114,9 @@ async function render(): Promise<void> {
       config: n.config,
       isStart: s.entry === n.id,
       isCurrent: props.currentStepId === n.id,
+      // 切模式节点要显示模式名。从**草稿**传下去 —— 右侧栏刚改完名字，
+      // 画布立刻跟着变；节点自己发请求既拿不到草稿里的改动，接口也早删了。
+      modes: modes.value,
     },
   }))
   // `next` 就是目标节点 id 的数组。过滤掉空值：elk 收到 id 为 null 会直接抛
@@ -331,6 +345,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
       <div class="spacer" />
       <button type="button" class="btn add" :disabled="loading" @click="addStep('user_talk')">＋ 用户对话</button>
       <button type="button" class="btn add" :disabled="loading" @click="addStep('switch_mode')">＋ 切模式</button>
+      <button type="button" class="btn add" :disabled="loading" @click="addStep('scene')">＋ 场景</button>
       <button type="button" class="btn add" :disabled="loading" @click="addStep('send_command')">＋ 发指令</button>
       <button type="button" class="btn add" :disabled="loading" @click="addStep('prune')">＋ 清理</button>
       <button type="button" class="btn add" :disabled="loading" @click="addStep('tool_call')">＋ 调工具</button>
@@ -401,8 +416,11 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
               @set-start="setStart(slotProps.id)"
             />
           </template>
-          <template #node-flow-role="slotProps">
-            <FlowSwitchRoleNode v-bind="slotProps" @edit="openEditor(slotProps.id)" />
+          <template #node-flow-mode="slotProps">
+            <FlowSwitchModeNode v-bind="slotProps" @edit="openEditor(slotProps.id)" />
+          </template>
+          <template #node-flow-scene="slotProps">
+            <FlowSceneNode v-bind="slotProps" @edit="openEditor(slotProps.id)" />
           </template>
           <template #node-flow-command="slotProps">
             <FlowCommandNode v-bind="slotProps" @edit="openEditor(slotProps.id)" />
@@ -418,7 +436,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
 
         <div v-if="!loading && draft && draft.nodes.length === 0" class="empty">
           <p class="empty-title">还没有节点</p>
-          <p class="empty-tip">用上方「＋ 用户对话 / 切模式 / 发指令」添加，拖节点右侧圆点到另一个节点即可连线。</p>
+          <p class="empty-tip">用上方「＋ 用户对话 / 切模式 / 场景 / 发指令」添加，拖节点右侧圆点到另一个节点即可连线。</p>
           <p class="empty-tip">user_talk 节点上可以「设为起点」，它决定了流程从哪儿开始。</p>
         </div>
       </div>
@@ -443,9 +461,20 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
     <!-- 节点编辑弹窗：三种类型各一套表单，靠 editing.type 切换 -->
     <div v-if="editing && editingId" class="modal-mask" @click.self="editingId = null">
       <div class="modal">
-        <h3>{{ editing.type === 'user_talk' ? '用户对话' : editing.type === 'switch_mode' ? '切模式' : editing.type === 'prune' ? '清理过程消息' : editing.type === 'tool_call' ? '调用工具' : '发指令' }}</h3>
+        <h3>{{ editing.type === 'user_talk' ? '用户对话' : editing.type === 'switch_mode' ? '切模式' : editing.type === 'scene' ? '场景分隔' : editing.type === 'prune' ? '清理过程消息' : editing.type === 'tool_call' ? '调用工具' : '发指令' }}</h3>
         <label>标题
           <input v-model="form.title" />
+        </label>
+
+        <!-- 场景节点没有 config：分段是固定的，标题就是分隔线上显示的名字。 -->
+        <label v-if="editing.type === 'scene'">这一段的标题
+          <p class="modes-hint">
+            流程走到这里时，消息列表里会插一条分隔线，上面写的就是标题。
+            它同时是「清理」节点的分段边界 —— 一段 = 最后一条分隔线之后的全部消息。
+          </p>
+          <p v-if="!form.title.trim()" class="modes-hint" style="color: #ef4444">
+            标题为空会退回显示节点 id 前 8 位，建议填一个看得懂的名字。
+          </p>
         </label>
 
         <label v-if="editing.type === 'switch_mode'">工作模式

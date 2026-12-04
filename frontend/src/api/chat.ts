@@ -2,8 +2,14 @@
 
 export interface Message {
   id: string
-  /** `scene` 是场景记录（模式在这里切换），只做展示，不进 LLM 对话。 */
-  role: 'user' | 'assistant' | 'scene'
+  /**
+   * `scene` = 场景分隔线（也是 prune 的分段边界）；
+   * `mode` = 模式切换记录。
+   *
+   * 两者都**只做展示、不进 LLM 对话**（后端 `DISPLAY_ROLES`）。
+   * 它们的区别是语义：切模式不改分段，开新段不切权限。
+   */
+  role: 'user' | 'assistant' | 'scene' | 'mode'
   content: ContentBlock[]
   timestamp: number
   /** 标记：keep / compress / summarize / exclude；null/undefined = 没标记。 */
@@ -104,8 +110,15 @@ export type ContentBlock =
    * 它和「继续」按钮都还在 —— 这是**耐久**的提示，不是一闪而过的 toast。
    */
   | { type: 'truncated'; level: number; maxTokens: number; reason: 'max_tokens' | 'unknown' }
-  /** 场景记录：流程切工作模式 / 走到某个节点时插的一条分隔标记。 */
+  /** 场景记录：流程走到 `scene` 节点时插的一条分隔标记。 */
   | { type: 'scene'; step_id: string; step_name: string }
+  /**
+   * 模式切换记录：流程走到 `switch_mode` 节点时插的一条。
+   *
+   * **只存 `mode_id`，不存模式名** —— 模式可以被事后改名，名字在展示时按
+   * `mode_id` 去当前 SOP 的 `modes` 里现查（见 `MessageItem`）。
+   */
+  | { type: 'mode'; step_id: string; step_name: string; mode_id: string }
 
 /**
  * `ContentBlock` 里的工具调用块。

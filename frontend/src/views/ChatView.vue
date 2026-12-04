@@ -660,7 +660,7 @@ const workModes = ref<{ id: string; name: string; tool_auto_run?: Record<string,
 /**
  * 当前 SOP 的完整原件。
  *
- * 模式编辑器要的是一整个 `ModeDef`（含 `allow` / `deny` / `trust_level` /
+ * 模式编辑器要的是一整个 `ModeDef`（含 `auto_run` /
  * `policies`），`workModes` 里只留了下拉用的那几项，不够。所以整份留着。
  *
  * 只读：这里是**会话那一侧**的视图，改模式走 `PATCH .../modes/{id}`，
@@ -1696,6 +1696,7 @@ onBeforeUnmount(() => {
             :is-streaming="isStreaming"
             :all-tools="allTools"
             :trust-levels="trustLevels"
+            :sop-modes="sopSpec?.modes"
             @approve="tid => handleApprove(tid, item.msg!.id)"
             @deny="(tid, reason) => denyTool(item.msg!.id, tid, reason)"
             @preview="block => openPreview(item.msg!, block)"
@@ -2299,6 +2300,10 @@ onBeforeUnmount(() => {
 }
 .flow-choice.t-switch_mode {
   border-left-color: #8b5cf6;
+}
+/* 场景节点：和「切模式」的紫区分开 —— 两件事现在分开了，颜色也该分开 */
+.flow-choice.t-scene {
+  border-left-color: #14b8a6;
 }
 .flow-choice.t-send_command {
   border-left-color: #10b981;

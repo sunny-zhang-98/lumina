@@ -4,41 +4,42 @@
  *
  * config: { mode_id }
  *
- * 之前叫「切角色」：那时角色是会话级可切的东西。角色即流之后会话里的角色
- * 定死了，能切的只剩放行策略。
+ * 它**只切模式**，不写 `scene`、不分段 —— 分段是 `scene` 节点的职责，
+ * 两件事拆开之后「想分一段」不必顺手切个权限。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
 import './flowNode.css'
 
 const props = defineProps<{
-  data: { title: string; config: Record<string, unknown>; isCurrent?: boolean }
+  data: {
+    title: string
+    config: Record<string, unknown>
+    isCurrent?: boolean
+    /**
+     * 当前 SOP 的模式表（`id → 名字`）。
+     *
+     * 由 `FlowEditor` 从**草稿**里传下来，节点自己不再发请求 —— 以前它去拉
+     * `/api/work-modes`，那个接口早随角色体系删了，于是画布上永远显示
+     * 「（未选模式）」。从草稿取还有个好处：刚在右侧栏改完名字，画布立刻跟着变。
+     */
+    modes?: { id: string; name: string }[]
+  }
   selected?: boolean
 }>()
 
 const emit = defineEmits<{ edit: [] }>()
 
-/** 工作模式表：本地拉，不进 provide —— 只有这个节点需要它。 */
-const modes = ref<{ id: string; name: string }[]>([])
-
-onMounted(async () => {
-  try {
-    const res = await fetch('/api/work-modes')
-    if (res.ok) modes.value = await res.json()
-  } catch (e) {
-    console.warn('加载工作模式失败:', e)
-  }
-})
-
 const modeName = computed(() => {
   const id = String(props.data.config?.mode_id ?? '')
   if (!id) return '（未选模式）'
-  return modes.value.find(m => m.id === id)?.name ?? id
+  const list = props.data.modes ?? []
+  return list.find(m => m.id === id)?.name ?? id.slice(0, 8)
 })
 </script>
 
 <template>
-  <div class="flow-node node-role" :class="{ selected, current: data.isCurrent }">
+  <div class="flow-node node-mode" :class="{ selected, current: data.isCurrent }">
     <Handle type="target" :position="Position.Left" />
     <div class="flow-title">
       <span class="type-badge">切模式</span>
@@ -58,7 +59,7 @@ const modeName = computed(() => {
 </template>
 
 <style scoped>
-.node-role {
+.node-mode {
   --type-color: #8b5cf6;
 }
 </style>

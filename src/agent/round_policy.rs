@@ -68,6 +68,12 @@ fn role_states(sop_config: &Option<SopConfig>) -> Vec<String> {
 pub struct RoundPolicy<'a> {
     pub role: &'a Option<SopConfig>,
     pub effective: Option<SopConfig>,
+    /// 本轮生效的工作模式。`None` = 会话没有模式。
+    ///
+    /// 单独留一份是因为 `effective` 是**合并后**的放行表（模式 + 角色的工具
+    /// 混在一起，分不出谁是谁），而 `flow.get_mode` 要如实报「当前模式是什么、
+    /// 它额外放行了哪些」—— 合并后的表回答不了。
+    pub mode: Option<ModeConfig>,
 }
 
 impl<'a> RoundPolicy<'a> {
@@ -80,7 +86,7 @@ impl<'a> RoundPolicy<'a> {
             &env.spec.sop_config,
         );
         let effective = merged(&env.spec.sop_config, mode.as_ref());
-        Self { role: &env.spec.sop_config, effective }
+        Self { role: &env.spec.sop_config, effective, mode }
     }
 }
 
@@ -170,6 +176,7 @@ fn load_mode(
     }
 
     Some(ModeConfig {
+        name: mode.name.clone(),
         // spec 里是保序的 `IndexMap`，运行时只做查表，转成 `HashMap` 即可。
         tool_auto_run: mode.auto_run.iter().map(|(k, v)| (k.clone(), *v)).collect(),
         tool_policies,

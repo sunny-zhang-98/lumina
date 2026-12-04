@@ -21,9 +21,6 @@ default_mode: 5434ac9d-23f1-47f8-af15-95bf7e452f0a
 modes:
   5434ac9d-23f1-47f8-af15-95bf7e452f0a:
     name: 只读
-    trust_level: 3
-    allow: ["*"]
-    deny: []
     auto_run:
       fs.glob: true
       fs.grep: true
@@ -36,9 +33,6 @@ modes:
 
   050af783-b5a6-417d-b066-320935a29350:
     name: 审核式文件编辑
-    trust_level: 2
-    allow: ["*"]
-    deny: []
     auto_run:
       fs.glob: true
       fs.grep: true
@@ -57,9 +51,6 @@ modes:
 
   8adadeb5-0ae8-489d-bb0f-4d77d16b9b24:
     name: Auto
-    trust_level: 1
-    allow: ["*"]
-    deny: []
     auto_run:
       fs.glob: true
       fs.grep: true
@@ -77,18 +68,12 @@ modes:
 
   98f323a9-7f10-4664-a9cd-5a44d2fff3a6:
     name: vs code
-    trust_level: 2
-    allow: ["*"]
-    deny: []
     auto_run:
       vscode.apply_edit: false
       vscode.run_command: false
 
   e5abe7ac-d7b9-48da-b59e-a0c40354a183:
     name: 命令包装者
-    trust_level: 2
-    allow: ["*"]
-    deny: []
     auto_run:
       luamgr.add: false
       luamgr.list: true
@@ -97,9 +82,6 @@ modes:
 
   75f1b077-c539-41a1-adc9-342d0c0610c0:
     name: 网络
-    trust_level: 2
-    allow: ["*"]
-    deny: []
     auto_run:
       web.search: false
       lua.web_snap: false
@@ -111,9 +93,6 @@ modes:
 
   b1a7e3c2-4d5f-4e8a-9b6c-7d8e9f0a1b2c:
     name: 只读探索
-    trust_level: 3
-    allow: ["*"]
-    deny: []
     auto_run:
       fs.glob: true
       fs.grep: true

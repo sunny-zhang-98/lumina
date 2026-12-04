@@ -376,15 +376,6 @@ pub(crate) struct ModePatch {
     /// 工具名 → 策略名列表。传了就**整表替换**。
     #[serde(default)]
     policies: Option<indexmap::IndexMap<String, Vec<String>>>,
-    /// 允许的工具名。传了就整表替换。
-    #[serde(default)]
-    allow: Option<Vec<String>>,
-    /// 禁用的工具名。传了就整表替换。
-    #[serde(default)]
-    deny: Option<Vec<String>>,
-    /// 数值越低越保守。不传 = 不改。
-    #[serde(default)]
-    trust_level: Option<u8>,
     /// 打开时拿到的指纹。传了就先比对，不符返回 409。
     #[serde(default)]
     expect_hash: Option<String>,
@@ -427,15 +418,7 @@ pub(crate) async fn patch_mode(
         if let Some(policies) = patch.policies {
             mode.policies = policies;
         }
-        if let Some(allow) = patch.allow {
-            mode.allow = allow;
-        }
-        if let Some(deny) = patch.deny {
-            mode.deny = deny;
-        }
-        if let Some(trust_level) = patch.trust_level {
-            mode.trust_level = trust_level;
-        }
+
 
         // 改完的整份 spec 才谈得上合法（模式名不能空、策略名得在库里…），
         // 所以校验放在这里，不合格就不写盘。

@@ -204,7 +204,7 @@ impl<'a> AgentLoop<'a> {
         let snap = SessionSnapshot::load(env).await;
         let policy = RoundPolicy::load(env, &snap);
         let (results, _) = super::tool_exec::resolve_tool_uses(
-            &pending, env, &msg_id, &policy.effective,
+            &pending, env, &msg_id, &policy.effective, policy.mode.as_ref(),
         )
         .await?;
         self.push_tool_results(results);
@@ -459,7 +459,7 @@ impl<'a> AgentLoop<'a> {
 
         let msg_id_str = message_id.to_string();
         let (tool_results, interrupted) = super::tool_exec::resolve_tool_uses(
-            &tool_uses, self.env, &msg_id_str, &policy.effective,
+            &tool_uses, self.env, &msg_id_str, &policy.effective, policy.mode.as_ref(),
         )
         .await?;
         self.push_tool_results(tool_results);

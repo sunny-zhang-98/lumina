@@ -369,6 +369,11 @@ pub struct SopConfig {
 /// 角色那套管「模型直接调白色单里的工具」，这套管「元工具间接调用的工具」。
 #[derive(Debug, Clone, Default)]
 pub struct ModeConfig {
+    /// 模式名（`sop.yaml` 里 `modes.<id>.name`），原样报给模型。
+    ///
+    /// 运行期只有放行表，没有名字的话 `flow.get_mode` 就答不出
+    /// 「当前是什么模式」。空串 = 没解析出来，调用方按「未命名」展示。
+    pub name: String,
     /// 工具名 → 是否自动放行。不在表里 = 未授权（不做「默认放行」的猜测）。
     pub tool_auto_run: std::collections::HashMap<String, bool>,
     /// 工具名 → 黑白名单策略链。不在表里 = 链为空。

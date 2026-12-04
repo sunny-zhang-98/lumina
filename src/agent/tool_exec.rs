@@ -75,6 +75,9 @@ struct InCall<'a> {
     judged_input: Value,
     /// 本次生效的白名单表（工具名 → 是否免审）。`tool.list` 靠它打标。
     whitelist: HashMap<String, bool>,
+    /// 本次生效的工作模式。`flow.get_mode` 整份读出来报给模型，
+    /// `tool.list` 拿它标「免确认 / 需确认」。
+    mode: Option<crate::models::agent_types::ModeConfig>,
 }
 
 impl<'a> InCall<'a> {
@@ -87,6 +90,7 @@ impl<'a> InCall<'a> {
         input: &'a Value,
         via_invoke: bool,
         sop_config: &Option<SopConfig>,
+        mode: Option<crate::models::agent_types::ModeConfig>,
     ) -> Self {
         let tool = env.state.registry.lookup_by_api_name(api_name);
         let internal_name = tool
@@ -104,7 +108,7 @@ impl<'a> InCall<'a> {
             .as_ref()
             .map(|c| c.tool_auto_run.clone())
             .unwrap_or_default();
-        Self { env, msg_id, id, api_name, input, tool, internal_name, via_invoke, judged_name, judged_input, whitelist }
+        Self { env, msg_id, id, api_name, input, tool, internal_name, via_invoke, judged_name, judged_input, whitelist, mode }
     }
 
     /// 段二：定结论。
@@ -130,6 +134,10 @@ impl<'a> InCall<'a> {
         //         本来是空的，交给 evaluate 只会得到一句没有信息量的「需确认」。
         match self.internal_name.as_str() {
             "tool.list" | "tool.detail" | "tool.invoke" => return Verdict::Allow,
+            // 捷径三：`flow.get_mode` 只读自身上下文，不碰任何数据。
+            // 它要能在**任何**模式下被调用 —— 模式本身就是它要回答的内容，
+            // 走白名单会变成「先有模式才能查模式」的死结。
+            "flow.get_mode" => return Verdict::Allow,
             "tool.request" => {
                 return Verdict::Ask {
                     reason: Some("模型申请把这个工具加进当前角色".into()),
@@ -197,7 +205,9 @@ impl<'a> InCall<'a> {
         // 元工具（`tool.list` / `tool.detail`）要从这里拿工具表和授权表 ——
         // 它们不再经 runner 注入，而是和会话上下文一样随 `ToolContext` 走。
         // 授权表用 `effective` 那张（含模式工具），模型才看得见模式里的工具。
-        let tctx = self.env.tool_context(self.id, self.whitelist.clone());
+        let tctx = self
+            .env
+            .tool_context(self.id, self.whitelist.clone(), self.mode.clone());
 
         let (auto_run, ask_reason, ask_danger) = match &verdict {
             Verdict::Allow => (true, None, false),
@@ -413,12 +423,15 @@ pub(crate) async fn resolve_tool_uses(
     env: &RunEnv,
     msg_id: &str,
     sop_config: &Option<SopConfig>,
+    mode: Option<&crate::models::agent_types::ModeConfig>,
 ) -> Result<(Vec<ContentBlock>, bool), String> {
     let mut results = Vec::new();
     let mut flow = Flow::Next;
 
     for (id, api_name, input, via_invoke) in tool_uses {
-        let call = InCall::new(env, msg_id, id, api_name, input, *via_invoke, sop_config);
+        let call = InCall::new(
+            env, msg_id, id, api_name, input, *via_invoke, sop_config, mode.cloned(),
+        );
         let _ = env.tx.send(SseEvent::ToolCall {
             id: id.clone(),
             name: call.internal_name.clone(),

@@ -19,6 +19,7 @@ const DEFAULT_TITLE: Record<StepType, string> = {
   user_talk: '用户对话',
   send_command: '发指令',
   switch_mode: '切模式',
+  scene: '新场景段',
   prune: '清理过程消息',
   tool_call: '调用工具',
 }
@@ -213,7 +214,7 @@ export function useSopDraft() {
     if (!draft.value) return null
     const id = crypto.randomUUID()
     mutate(d => {
-      d.modes[id] = { name, trust_level: 3, allow: [], deny: [], auto_run: {}, policies: {} }
+      d.modes[id] = { name, auto_run: {}, policies: {} }
     })
     return id
   }

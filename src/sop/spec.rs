@@ -114,18 +114,6 @@ pub struct ToolPerm {
 pub struct ModeDef {
     pub name: String,
 
-    /// 数值越低越保守。
-    #[serde(default)]
-    pub trust_level: u8,
-
-    /// 允许的工具名，`"*"` 表示全部。
-    #[serde(default)]
-    pub allow: Vec<String>,
-
-    /// 禁用的工具名。
-    #[serde(default)]
-    pub deny: Vec<String>,
-
     /// 工具名 → 是否免确认。缺省 false = 每次都要用户点头。
     #[serde(default)]
     pub auto_run: indexmap::IndexMap<String, bool>,

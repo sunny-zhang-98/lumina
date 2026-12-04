@@ -132,7 +132,7 @@ async function save(): Promise<void> {
   }
 
   // 有 `sopName` = 自己保存。只发**改动的那几项**，后端按字段合并，
-  // 不会把没传的 `allow` / `deny` / `trust_level` 冲成默认值。
+  // 不会把没传的字段冲成默认值。
   if (props.sopName) {
     const cur = props.mode
     const patch: import('@/api/flow').SopModePatch = {
@@ -141,7 +141,6 @@ async function save(): Promise<void> {
       policies: toolPolicies.value,
     }
     // 值没变就别传 —— 少写一个字段就少一分「意外覆盖」的机会。
-    // （`allow` / `deny` / `trust_level` 这个弹窗不编辑，一律不动。）
     if (cur && JSON.stringify(cur.auto_run ?? {}) === JSON.stringify(autoRun.value)) {
       delete patch.auto_run
     }

@@ -14,6 +14,14 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+/// **只做展示、绝不喂 LLM** 的 role。
+///
+/// `scene` = 场景分隔（也是 prune 的边界）；`mode` = 模式切换记录。
+///
+/// `find_path(include_scene = false)` 按它做黑名单过滤。加新的展示型 role
+/// 一律往这里塞，别在别处再写一遍 `ne("scene")` 之类的判断。
+pub const DISPLAY_ROLES: [&str; 2] = ["scene", "mode"];
+
 /// 实体 → DTO。
 fn to_dto(m: entity::Model) -> MessageDto {
     let blocks = match m.content {
@@ -114,13 +122,12 @@ pub async fn create_tool_call_pair(
     Ok(vec![assistant, user])
 }
 
-/// 插入一条 `scene` 场景记录（流程走到 `switch_mode` 节点时调）。
+/// 插入一条 `scene` 场景记录（流程走到 `scene` 节点时调）。
 ///
-/// content 只放 `{type:"scene", step_id, step_name}` —— 关键是**节点 id + 节点名**，
-/// 不带模式 id（同一个模式可能挂在多个节点上，只有节点区分得出「这次在干什么」）。
+/// content 只放 `{type:"scene", step_id, step_name}` —— 关键是**节点 id + 节点名**。
 ///
 /// 它不参与 LLM 对话：`split_turns` 只认 `role == "user"`，`scene` 天然进不去任何一轮。
-/// 它的作用是让消息列表能区分「连续两次切到同一个模式」，并且**充当分段边界**。
+/// 它的作用是让消息列表能区分「连续两次进同一段」，并且**充当分段边界**。
 pub async fn create_scene(
     db: &DatabaseConnection,
     session_id: Uuid,
@@ -134,6 +141,37 @@ pub async fn create_scene(
         "step_name": step_name,
     })];
     create(db, session_id, "scene", &content, Some(step_id), None, None, branch).await
+}
+
+/// 插入一条**模式切换**记录（流程走到 `switch_mode` 节点时调）。
+///
+/// content 只存**最小标识**：`{type:"mode", step_id, step_name, mode_id}`。
+/// 模式名**不落库** —— 它可能被用户事后改名，而这条记录要跟着变。拼装展示时
+/// 由 `api` 层按 `mode_id` 现查 `sop.yaml` 的 `modes`，查不到才退回 id。
+///
+/// 为什么独立成一个消息类型（不复用 `scene`）：
+/// - 语义不同。`scene` 是「分段」，`mode` 是「换权限」。
+/// - **`scene` 是 prune 的边界**。把模式切换也当边界，等于每次切模式都顺手
+///   把历史切开 —— 用户只是想换个放行策略，不该影响 prune 的范围。
+///
+/// 与 `scene` 一样不参与 LLM 对话（`role != "user" / "assistant"`，`split_turns`
+/// 天然跳过；`find_path(include_scene=false)` 会把它一起滤掉 —— 那个参数的实际
+/// 语义是「只要 user / assistant」，见其文档）。
+pub async fn create_mode(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+    step_id: Uuid,
+    step_name: &str,
+    mode_id: Uuid,
+) -> Result<MessageDto, sea_orm::DbErr> {
+    let branch = crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
+    let content = vec![serde_json::json!({
+        "type": "mode",
+        "step_id": step_id,
+        "step_name": step_name,
+        "mode_id": mode_id,
+    })];
+    create(db, session_id, "mode", &content, Some(step_id), None, None, branch).await
 }
 
 /// 「当前场景段」= 会话里**最后一条 `scene` 消息之后**的全部消息（含那条 scene 自身）。
@@ -427,10 +465,12 @@ pub async fn list_compress_marked(
 ///   每段取该分支的消息，截断到下一段的 `fork_at`（即下一段的起点消息，
 ///   不含它自己——它已属于下一段）。
 ///
-/// `include_scene` 决定要不要带 `scene` 场景记录：
-/// - **前端显示 → `true`**：那条记录要画成分隔线。
+/// `include_scene` 决定要不要带展示型记录（`scene` / `mode`）：
+/// - **前端显示 → `true`**：那两条要画成分隔线。
 /// - **喂 LLM → `false`**：Anthropic 的 Messages API 只认 `user` / `assistant`，
-///   带上 `scene` 直接被拒；场景记录对模型也没有任何意义。
+///   带上别的 role 直接被拒；这些记录对模型也没有任何意义。
+///
+/// 参数名沿用旧称（`include_scene`），实际语义是「要不要带上非对话记录」。
 pub async fn find_path(
     db: &DatabaseConnection,
     session_id: Uuid,
@@ -440,7 +480,9 @@ pub async fn find_path(
     // 全部消息（含 branch），按时间。
     let mut q = Message::find().filter(entity::Column::SessionId.eq(session_id));
     if !include_scene {
-        q = q.filter(entity::Column::Role.ne("scene"));
+        // 用黑名单而不是 `eq("scene")` 取反：以后再加展示型 role 时，
+        // 这里是唯一需要改的地方，不会出现「新 role 悄悄漏进 LLM 上下文」。
+        q = q.filter(entity::Column::Role.is_in(DISPLAY_ROLES).not());
     }
     let all = q
         .order_by_asc(entity::Column::CreatedAt)

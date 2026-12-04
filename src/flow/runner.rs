@@ -16,6 +16,19 @@ pub struct AppRunRunner {
     pub state: Arc<AppState>,
 }
 
+/// 分隔线 / 切换记录上显示的名字。
+///
+/// 空标题时退回节点 id 前 8 位 —— 消息列表里留一条空白分隔线等于没写，
+/// 用户既看不出「这一段叫什么」，也没法回头定位到流程里的哪个节点。
+fn scene_name(step: &crate::sop::StepNode) -> String {
+    let t = step.title.trim();
+    if t.is_empty() {
+        step.id.to_string().chars().take(8).collect()
+    } else {
+        t.to_string()
+    }
+}
+
 #[async_trait::async_trait]
 impl RunRunner for AppRunRunner {
     async fn run_once(
@@ -51,8 +64,36 @@ impl RunRunner for AppRunRunner {
         Ok(())
     }
 
-    async fn switch_mode(&self, session_id: Uuid, mode_id: Uuid) -> Result<(), String> {
-        self.state.set_session_mode(session_id, mode_id).await
+    /// 切模式 + 写一条 `mode` 记录。
+    ///
+    /// 顺序是**先切后写**：记录代表「已经切过去了」，反过来会留下一条
+    /// 「说要切但没切」的假记录（切失败时流程本来就停了，那条记录不该存在）。
+    async fn switch_mode(
+        &self,
+        session_id: Uuid,
+        step: &crate::sop::StepNode,
+        mode_id: Uuid,
+    ) -> Result<(), String> {
+        self.state.set_session_mode(session_id, mode_id).await?;
+
+        // 只存模式 id，不存模式名 —— 名字可能被事后改，展示时按 id 现查。
+        let step_name = scene_name(step);
+        let msg = crate::repositories::message::create_mode(
+            &self.state.sea_db,
+            session_id,
+            step.id,
+            &step_name,
+            mode_id,
+        )
+        .await
+        .map_err(|e| format!("写模式切换记录失败: {e}"))?;
+
+        // 和流程发指令走同一条通道，正在看页面的前端立刻长出这条记录。
+        let _ = self.state.user_message_tx.send(crate::UserMessageNotice {
+            session_id,
+            message: serde_json::to_value(&msg).unwrap_or(serde_json::Value::Null),
+        });
+        Ok(())
     }
 
     async fn record_scene(
@@ -64,7 +105,7 @@ impl RunRunner for AppRunRunner {
             &self.state.sea_db,
             session_id,
             step.id,
-            &step.title,
+            &scene_name(step),
         )
         .await
         .map_err(|e| format!("写 scene 记录失败: {e}"))?;

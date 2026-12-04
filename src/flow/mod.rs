@@ -50,6 +50,7 @@ impl ExecutorRegistry {
     pub fn new() -> Self {
         let mut r = Self::default();
         r.register(StepType::SwitchMode, Arc::new(executor::SwitchModeExecutor));
+        r.register(StepType::Scene, Arc::new(executor::SceneExecutor));
         r.register(StepType::SendCommand, Arc::new(executor::SendCommandExecutor));
         r.register(StepType::UserTalk, Arc::new(executor::UserTalkExecutor));
         r.register(StepType::Prune, Arc::new(executor::PruneExecutor));

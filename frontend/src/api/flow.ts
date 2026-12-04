@@ -27,7 +27,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 // 字段名、大小写、可选性必须与 `src/sop/spec.rs` 完全一致，否则
 // `PUT` 会被后端拒掉（`deny_unknown_fields` 没开，但缺必填字段会失败）。
 
-export type StepType = 'switch_mode' | 'send_command' | 'user_talk' | 'prune' | 'tool_call'
+export type StepType = 'switch_mode' | 'scene' | 'send_command' | 'user_talk' | 'prune' | 'tool_call'
 
 export interface StepNode {
   id: string
@@ -49,9 +49,6 @@ export interface ToolPerm {
 
 export interface ModeDef {
   name: string
-  trust_level?: number
-  allow?: string[]
-  deny?: string[]
   /** 工具名 → 是否免确认。 */
   auto_run?: Record<string, boolean>
   /** 工具名 → 策略名列表（引用顶层 `policies`）。 */
@@ -188,7 +185,7 @@ export function patchSopMeta(
 }
 
 /**
- * 只改「一个工作模式」：名称 / 放行表 / 策略 / allow / deny / 信任度。
+ * 只改「一个工作模式」：名称 / 放行表 / 策略。
  *
  * **只传要改的字段** —— 没传的后端保持原值。这和 `patchSopMeta` 的
  * 「传什么就设什么」不同：那边是一个完整编辑面板，这边是就地改一项。
@@ -200,9 +197,6 @@ export interface SopModePatch {
   name?: string
   auto_run?: Record<string, boolean>
   policies?: Record<string, string[]>
-  allow?: string[]
-  deny?: string[]
-  trust_level?: number
 }
 
 export function patchSopMode(

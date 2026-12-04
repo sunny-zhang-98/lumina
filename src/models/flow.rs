@@ -15,7 +15,15 @@ pub enum StepType {
     ///
     /// 之前叫 `switch_role` —— 那时角色是会话级可切的东西。角色即流之后，
     /// 会话里的角色锁死了，能切的只有「用哪套放行策略」，于是换成这个。
+    ///
+    /// **只切模式 + 写一条自己的切换消息**，不负责分段。以前它顺带写 `scene`，
+    /// 于是「想分一段」就必须顺手切个模式，两件事被绑死。现在分成两个节点。
     SwitchMode,
+    /// 开新场景段：写一条 `scene` 记录，**不切模式**。
+    ///
+    /// `scene` 记录是消息列表的分隔线，也是 prune 的分段边界（一段 = 最后一条
+    /// `scene` 之后的全部消息）。把它独立出来，流程作者才能「只分段、不动权限」。
+    Scene,
     /// 发一条指令并跑完一轮消息循环
     SendCommand,
     /// 用户对话：推下游卡片，等用户点选
@@ -36,11 +44,54 @@ impl StepType {
     pub fn parse(s: &str) -> Option<StepType> {
         match s {
             "switch_mode" => Some(StepType::SwitchMode),
+            "scene" => Some(StepType::Scene),
             "send_command" => Some(StepType::SendCommand),
             "user_talk" => Some(StepType::UserTalk),
             "prune" => Some(StepType::Prune),
             "tool_call" => Some(StepType::ToolCall),
             _ => None,
         }
+    }
+
+    /// 存回 `sop.yaml` / `flow_steps.type` 的字符串。必须与 `parse` 严格互逆。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StepType::SwitchMode => "switch_mode",
+            StepType::Scene => "scene",
+            StepType::SendCommand => "send_command",
+            StepType::UserTalk => "user_talk",
+            StepType::Prune => "prune",
+            StepType::ToolCall => "tool_call",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 六个类型必须能和字符串互相还原 —— 漏一个就是「文件里写得出来、
+    /// 加载时认不出来」，而这类错误在运行期只表现为「未知节点类型」。
+    #[test]
+    fn parse_and_as_str_round_trip() {
+        const ALL: [StepType; 6] = [
+            StepType::SwitchMode,
+            StepType::Scene,
+            StepType::SendCommand,
+            StepType::UserTalk,
+            StepType::Prune,
+            StepType::ToolCall,
+        ];
+        for ty in ALL {
+            assert_eq!(StepType::parse(ty.as_str()), Some(ty), "{} 没能还原", ty.as_str());
+        }
+        assert_eq!(StepType::parse("nope"), None);
+    }
+
+    /// `scene` 与 `switch_mode` 是两个不同的节点类型 —— 这条钉住它们被分开这件事。
+    #[test]
+    fn scene_is_not_switch_mode() {
+        assert_ne!(StepType::parse("scene"), StepType::parse("switch_mode"));
+        assert_eq!(StepType::parse("scene"), Some(StepType::Scene));
     }
 }

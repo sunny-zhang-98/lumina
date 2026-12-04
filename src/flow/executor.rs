@@ -23,17 +23,25 @@ pub trait RunRunner: Send + Sync {
         cfg: SendCommandConfig,
     ) -> Result<(), String>;
 
-    /// 切换会话的工作模式（放行策略）。
+    /// 切换会话的工作模式（放行策略），并写一条**模式切换记录**。
     ///
     /// 只动工具放行策略，不动 prompt、不动工具集 —— 这也正是它能随时切
     /// 而不炸 LLM 缓存的原因。写 `SessionLive.mode_id`（内存，`run_agent_loop`
     /// 每轮现读），并落库到会话，供刷新后恢复。
-    async fn switch_mode(&self, session_id: Uuid, mode_id: Uuid) -> Result<(), String>;
-
-    /// 在当前场景段里插一条 `scene` 记录，标出「模式在这里换了」。
     ///
-    /// 这条记录不参与 LLM 对话，只让消息列表能区分「连续两次切到同一个模式」。
-    /// 它同时是 **prune 的分段边界**：一段 = 最后一条 scene 之后的所有消息。
+    /// 记录是一条 `role = "mode"` 的独立消息，**不写 `scene`** ——
+    /// 模式切换不切分段，否则每次换权限都会顺手改变 prune 的范围。
+    async fn switch_mode(
+        &self,
+        session_id: Uuid,
+        step: &crate::sop::StepNode,
+        mode_id: Uuid,
+    ) -> Result<(), String>;
+
+    /// 写一条 `scene` 场景记录，开一个新的场景段。
+    ///
+    /// 这条记录不参与 LLM 对话，是消息列表的分隔线，也是 **prune 的分段边界**：
+    /// 一段 = 最后一条 scene 之后的所有消息。
     async fn record_scene(&self, session_id: Uuid, step: &crate::sop::StepNode)
         -> Result<(), String>;
 
@@ -110,6 +118,9 @@ impl FlowCtx {
 }
 
 /// ── switch_mode ──
+///
+/// **只切模式**，外加一条自己的切换记录。不写 `scene`、不分段 —— 分段是
+/// `scene` 节点的职责，两者分开之后「想分一段」不必顺手切个模式。
 pub struct SwitchModeExecutor;
 
 #[async_trait::async_trait]
@@ -127,13 +138,49 @@ impl StepExecutor for SwitchModeExecutor {
             .and_then(|s| Uuid::parse_str(s).ok())
             .ok_or_else(|| "switch_mode 缺少 mode_id".to_string())?;
 
-        ctx.runner.switch_mode(session_id, mode_id).await?;
+        ctx.runner.switch_mode(session_id, step, mode_id).await?;
 
-        // 落一条 scene 记录。**必须在切完之后写**，并且这是 prune 的分段边界：
-        // 一段 = 最后一条 scene 之后的所有消息。不写这条，消息列表里连续两次
-        // 切到同一个模式就看不出是两次，prune 也就没有起点可依。
+        // 切完之后立刻把新模式摊开给模型看：免确认哪些、需确认哪些、哪些未授权。
+        //
+        // 为什么要主动播这一下：模式只影响放行，不进系统提示词 —— 模型切完
+        // 之后没有任何途径知道自己换了模式，于是要么白解释一通，要么以为
+        // 某个危险工具免确认就直接发出去。
+        //
+        // 失败**不阻断流程**：这只是一条信息公告，工具没注册（比如 SOP 关了
+        // `meta_tools`）时 `call_tool` 会报错，但模式已经切成功了，这里再把
+        // 整个节点判成失败反而是倒退。所以只打日志。
+        if let Err(e) = ctx
+            .runner
+            .call_tool(session_id, step.id, "flow.get_mode", serde_json::json!({}))
+            .await
+        {
+            eprintln!("⚠️ 切换模式后播报 flow.get_mode 失败（不影响流程推进）: {e}");
+        }
+
+        Ok(ctx.downstream(step))
+    }
+}
+
+/// ── scene ──
+///
+/// 开一个新的场景段：只写一条 `scene` 记录，**不碰模式、不碰工具**。
+///
+/// 这条记录有两个作用，都和权限无关：
+/// - 消息列表里的分隔线（用户看得出「从这儿开始是新的一段」）；
+/// - **prune 的分段边界** —— 一段 = 最后一条 scene 之后的全部消息。
+///
+/// 名字取节点 `title`，空标题退回节点 id：消息列表里留一条空白分隔线等于没写。
+pub struct SceneExecutor;
+
+#[async_trait::async_trait]
+impl StepExecutor for SceneExecutor {
+    async fn execute(
+        &self,
+        ctx: &FlowCtx,
+        session_id: Uuid,
+        step: &crate::sop::StepNode,
+    ) -> Result<Vec<Uuid>, String> {
         ctx.runner.record_scene(session_id, step).await?;
-
         Ok(ctx.downstream(step))
     }
 }
