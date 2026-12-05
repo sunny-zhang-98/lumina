@@ -17,9 +17,11 @@ name: Build (3 platforms)
 
 on:
   workflow_dispatch: {}
-  push:
-    tags:
-      - 'v*'
+  # 暂时关闭 tag 自动构建：首版由本地手动打包并上传 Release。
+  # 需要恢复自动发版时，取消下面两行注释即可。
+  # push:
+  #   tags:
+  #     - 'v*'
 
 # 同一 ref 只跑一个构建；tag 发版时也不要被后来的手动触发打断
 concurrency:
