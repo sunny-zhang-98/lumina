@@ -136,7 +136,7 @@ src/
 ├── repositories/
 │   ├── role.rs              # Role CRUD + 种子数据
 │   └── session.rs           # Session / Message / SessionRole CRUD
-├── tools/                   # 工具系统（详见 doc/工具系统.md）
+├── tools/                   # 工具系统（概念见本文「工具系统」一节）
 │   ├── mod.rs               # Tool trait、ToolDef、ToolRegistry、ToolRender（含 API↔内部名映射）
 │   ├── exp/                 # exp.* 内置工具（经验系统）
 │   ├── default/             # default.* 无固定分类的内置工具
@@ -165,19 +165,12 @@ frontend/
     └── views/skillist/      # 能力列表（/skillist）：能力树 + 编辑器 + 对话
 doc/                         # 设计与需求文档（索引见下）
 ├── 开发指南.md              # 开发者上手：分层、怎么加工具/接口/WS 事件、坑、自检
-├── 工具系统.md              # 工具概念：Tool/Registry/命名/执行链路/渲染
-├── 经验系统.md              # 经验系统设计（灵感→…→结论 闭环）
-├── 行动并入目标.md           # 行动并入目标的设计
-├── 目标嵌套子图.md           # 目标 DAG 嵌套子图
 ├── TODO.md                  # 待办
-├── demand/                  # 需求定义
-│   ├── 流程化.md             # 流程（flow）：节点/引擎/接口 + 愿景（唯一文档）
-│   ├── Lua组合工具.md        # 软工具（lua.* / luamgr.*）设计
-│   ├── 工具策略.md           # 工具策略（policy.*）设计
-│   ├── 工具策略-整改.md       # 工具策略整改
-│   ├── 工具策略-助手提示词.md  # 工具策略助手提示词
-│   ├── 会话实时切换.md        # 会话实时切换
-│   └── 指令库.md             # 指令库
+├── design/                  # 设计方案
+│   ├── SOP.md               # SOP 作业规程开发方案
+│   └── policy-packs.md      # 策略包设计方案
+└── demand/                  # 需求定义
+    └── SOP目录共享与热加载.md # SOP 目录共享与热加载
 ```
 
 ## 文档索引
@@ -187,8 +180,6 @@ doc/                         # 设计与需求文档（索引见下）
 | 文档 | 内容 |
 |---|---|
 | [`doc/开发指南.md`](doc/开发指南.md) | 开发者上手：分层、怎么加工具 / 接口 / WS 事件、坑、自检清单 |
-| [`doc/工具系统.md`](doc/工具系统.md) | 工具系统综述：Tool / ToolDef / ToolRegistry / 命名 / 执行链路 / 渲染 |
-| [`doc/经验系统.md`](doc/经验系统.md) | 经验系统设计 |
 
 ## API
 
@@ -315,8 +306,8 @@ impl Tool for MyTool {
 ## 工具系统
 
 工具（Tool）、ToolDef、ToolRegistry、命名转换、执行链路、参数/结果渲染，以及
-工具的三类来源（内置 / 插件 / 软工具）的整体概念与设计，详见
-[`doc/工具系统.md`](doc/工具系统.md)。
+工具的三类来源（内置 / 插件 / 软工具）的整体概念与设计，详见本文
+[`src/` 目录结构](#目录结构) 一节。
 
 ## 消息选择器 / 上下文视图
 
@@ -325,7 +316,7 @@ impl Tool for MyTool {
 ## 经验系统
 
 灵感 → 方向 → 目标 → 行动 → 结论 的研究决策闭环，附目标 DAG 图（vue-flow + elkjs），
-数据访问全量走 SeaORM。详见 [`doc/经验系统.md`](doc/经验系统.md)。
+数据访问全量走 SeaORM。
 
 ## 外部插件
 
