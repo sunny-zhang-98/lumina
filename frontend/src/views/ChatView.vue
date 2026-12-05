@@ -930,7 +930,6 @@ watch(isStreaming, streaming => {
  * 从 URL 里清掉。
  */
 async function handleSelectSession(sid: string): Promise<boolean> {
-  if (isStreaming.value) return false
   // 同一个会话的重载（标标记 / 切分支 / 外部落消息）不该把用户拽到底部，
   // 也不该重置吸底开关 —— 换成别的会话才重新开始，直接吸底。
   const sameSession = sessionId.value === sid
