@@ -37,6 +37,13 @@ export interface StepNode {
   config: Record<string, unknown>
   /** 下游出口，就是目标节点的 id。连线不存名字，按钮文字取目标节点标题。 */
   next: string[]
+  /**
+   * 画布坐标。`undefined` = 文件里没写（前端网格兜底摆放，不回写）。
+   *
+   * 拖动结束和「自动布局」都走 `patchSopPositions` 单独落盘，**不**产生
+   * 「未保存」状态 —— 摆位置是纯展示操作。
+   */
+  position?: { x: number; y: number }
 }
 
 export interface PromptSpec {

@@ -155,6 +155,18 @@ pub struct PolicyCase {
     pub expect: String,
 }
 
+/// 节点在画布上的坐标。
+///
+/// **纯展示信息**，不参与执行、不影响校验。所以：
+/// - `Option`：手写 `sop.yaml` 的人不必关心它，不填就不写回文件；
+/// - 不合格的值（NaN / 无穷）在写盘前由 `api::sops::patch_positions` 拦下，
+///   加载期不查 —— 坐标画得再离谱，流程照样能跑。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct NodePos {
+    pub x: f64,
+    pub y: f64,
+}
+
 /// 一个节点（一个步骤）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepNode {
@@ -177,6 +189,13 @@ pub struct StepNode {
     /// 这里存一份名字就会出现「改了节点标题、按钮还写着旧名」。
     #[serde(default)]
     pub next: Vec<Uuid>,
+
+    /// 画布坐标。不填 = 前端自行摆放（网格兜底），不落盘。
+    ///
+    /// 只在拖动结束 / 点「自动布局」时由 `PATCH /api/sops/{name}/positions`
+    /// 单独写入，不跟着画布整份保存走 —— 摆位置不该产生「未保存」状态。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<NodePos>,
 }
 
 impl StepNode {

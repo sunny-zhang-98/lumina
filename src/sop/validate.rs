@@ -423,6 +423,7 @@ mod tests {
             title: String::new(),
             config: serde_json::json!({}),
             next: Vec::new(),
+            position: None,
         }
     }
 

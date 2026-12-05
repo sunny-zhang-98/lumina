@@ -6,7 +6,9 @@
  * - 打开时 `getSop(name)` 拿原始 `SopSpec`，整份放进 `useSopDraft` 的草稿。
  * - **所有改动只改草稿**，一次请求都不发。
  * - 点「保存」才 `PUT /api/sops/{name}`，整份提交。
- * - 坐标不存文件，每次用 elkjs 重算。
+ * - **节点坐标存在 `sop.yaml` 里**，属于草稿的一部分：拖动结束 / 点「自动布局」
+ *   只写草稿并置脏，仍然是点「保存」才落盘。文件里没写坐标的老文件按网格
+ *   兜底摆放（不回写，直到用户真的动了它）。
  *
  * 为什么要这样：后端只剩 `PUT /api/sops/{name}`（要完整 spec），
  * 节点/连线的细粒度接口随角色体系一起删了。
@@ -52,7 +54,7 @@ const { draft, dirty, loading, saving, error, loadErrors, nodeMap, externalChang
   draftApi
 
 const FLOW_ID = 'flow-editor'
-const { fitView } = useVueFlow(FLOW_ID)
+const { fitView, screenToFlowCoordinate, nodes: flowNodes } = useVueFlow(FLOW_ID)
 
 // shallowRef：vue-flow 的 Node/Edge 是深泛型，用 ref 会触发 UnwrapRef 深度爆炸
 // （TS2589）。这些数据整份替换，不需要深层响应式。
@@ -94,7 +96,7 @@ async function render(): Promise<void> {
     edges.value = []
     return
   }
-  const rawNodes: Node[] = s.nodes.map(n => ({
+  const rawNodes: Node[] = s.nodes.map((n, i) => ({
     id: n.id,
     // 节点类型 → 画布组件。用表查而不是三目链：链条一长就没人看得懂，
     // 加一种类型还得在链条中间找准插的位置。
@@ -107,7 +109,9 @@ async function render(): Promise<void> {
         tool_call: 'flow-tool',
         user_talk: 'flow-user',
       }[n.type] ?? 'flow-user',
-    position: { x: 0, y: 0 },
+    // 坐标以文件为准。文件里没写的（老文件 / 手写的 yaml）按网格兜底摆一下，
+    // **不回写** —— 用户没动它，就不该凭空往人家文件里塞坐标。
+    position: n.position ?? fallbackPos(i),
     data: {
       type: n.type,
       title: n.title,
@@ -119,35 +123,50 @@ async function render(): Promise<void> {
       modes: modes.value,
     },
   }))
-  // `next` 就是目标节点 id 的数组。过滤掉空值：elk 收到 id 为 null 会直接抛
-  // `Id must be a string or an integer`，整张画布就崩了。
+  // `next` 就是目标节点 id 的数组。过滤掉空值：vue-flow 收到 id 为 null 会崩。
   const rawEdges: Edge[] = s.nodes.flatMap(n =>
     n.next
       .filter(Boolean)
       .map(target => ({ id: edgeId(n.id, target), source: n.id, target })),
   )
-  const pos = await layoutLR(
-    rawNodes.map(n => ({ id: n.id, width: 200, height: 70 })),
-    rawEdges.map(e => ({ source: e.source, target: e.target })),
-    { layerGap: 120, nodeGap: 70 },
-  )
-  const posMap = new Map(pos.map(p => [p.id, p]))
-  for (const n of rawNodes) n.position = posMap.get(n.id) ?? { x: 0, y: 0 }
   nodes.value = rawNodes
   edges.value = rawEdges
-  // 弹窗里的画布要等 el-dialog 过渡 + 布局完成才有尺寸，rAF 一帧不够。
-  setTimeout(() => void fitView({ padding: 0.2 }), 120)
+}
+
+/** 没有坐标时的兜底摆放：横向排一行，只影响显示，不落盘。 */
+function fallbackPos(i: number): { x: number; y: number } {
+  return { x: i * 260, y: 0 }
+}
+
+/** 网格边长，和画布背景点阵（`background-size`）以及 `snap-grid` 保持一致。 */
+const GRID = 18
+
+/**
+ * 当前视口中心对应的画布坐标。新建节点就放这儿。
+ *
+ * 对到网格上：和拖拽吸附同一套坐标，否则新建的节点会歪在格子之外，
+ * 一拖动就跳一下。
+ */
+function viewportCenter(): { x: number; y: number } {
+  const el = document.querySelector(`#${FLOW_ID}`) as HTMLElement | null
+  if (!el) return { x: 0, y: 0 }
+  const r = el.getBoundingClientRect()
+  const p = screenToFlowCoordinate({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
+  return { x: Math.round(p.x / GRID) * GRID, y: Math.round(p.y / GRID) * GRID }
 }
 
 onMounted(async () => {
   const ok = await draftApi.load(props.sopName)
   if (!ok) return
   await render()
+  // 首帧画布可能还没尺寸，等一帧再适配视图 —— 布局不再是 elk 算的，
+  // 这里只是把视口对上已有坐标。
+  setTimeout(() => void fitView({ padding: 0.2 }), 120)
 })
 
-/** 加节点：只改草稿，立刻打开编辑弹窗。 */
+/** 加节点：落在视口中心，只改草稿，立刻打开编辑弹窗。 */
 function addStep(type: StepType): void {
-  const id = draftApi.addNode(type)
+  const id = draftApi.addNode(type, viewportCenter())
   if (!id) return
   void render()
   openEditor(id)
@@ -187,6 +206,51 @@ function onNodesChange(changes: NodeChange[]): void {
 function setStart(id: string): void {
   draftApi.setEntry(id)
   void render()
+}
+
+// ── 坐标：走草稿，随整份保存落盘 ────────────────────────────────────────
+//
+// 坐标是 `SopSpec` 的一部分，和节点、连线一样由「保存」一次性提交。
+// 拖动结束只写草稿并置脏 —— 拖一下就得点保存，这是和别的改动一致的规则。
+
+/**
+ * 拖动结束 → 把所有节点的最新坐标写进草稿。
+ *
+ * 不能只记 `e.node`：多选一起拖、框选后整组拖的时候，一次拖拽会移动多个节点，
+ * 只写其中一个的话，其余位置只活在画布上 —— 点保存就回退了。
+ *
+ * 干脆不区分拖了几个：整份坐标写一遍。节点数就几十个，`mutate` 一次深拷贝
+ * 的开销远小于"漏记某个节点"的调试成本。
+ *
+ * 两个事件都接：`node-drag-stop` 是拖单个节点，`selection-drag-stop` 是拖选框本体。
+ */
+function onNodeDragStop(): void {
+  draftApi.setPositions(
+    flowNodes.value.map(n => ({ id: String(n.id), x: n.position.x, y: n.position.y })),
+  )
+}
+
+/** 自动布局：elk 重算全图坐标，写进草稿（仍需点保存才落盘）。 */
+async function relayout(): Promise<void> {
+  const s = draft.value
+  if (!s || !s.nodes.length) return
+  const pos = await layoutLR(
+    s.nodes.map(n => ({ id: n.id, width: 200, height: 70 })),
+    s.nodes.flatMap(n => n.next.filter(Boolean).map(t => ({ source: n.id, target: t }))),
+    { layerGap: 120, nodeGap: 70 },
+  )
+  const posMap = new Map(pos.map(p => [p.id, p]))
+  draftApi.setPositions(
+    s.nodes.map(n => {
+      const p = posMap.get(n.id) ?? { x: 0, y: 0 }
+      // 对到网格：和拖拽吸附同一套坐标，不然「自动布局」摆出来的图
+      // 一碰到拖动就跳一下。
+      return { id: n.id, x: Math.round(p.x / GRID) * GRID, y: Math.round(p.y / GRID) * GRID }
+    }),
+  )
+  // 草稿变了要重画，否则画布上还是旧位置。
+  await render()
+  void fitView({ padding: 0.2 })
 }
 
 /** 所有可选模型（摊平 providers）。 */
@@ -348,6 +412,13 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
       <button type="button" class="btn" @click="fitView({ padding: 0.2 })">适配视图</button>
       <button
         type="button"
+        class="btn"
+        :disabled="loading || !draft?.nodes.length"
+        title="按连线方向重排全图坐标（改完记得保存）"
+        @click="relayout"
+      >自动布局</button>
+      <button
+        type="button"
         class="btn primary"
         :disabled="!dirty || saving || loading"
         @click="onSave"
@@ -400,7 +471,11 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
           :max-zoom="1.6"
           fit-view-on-init
           :default-viewport="{ zoom: 0.9 }"
+          :snap-to-grid="true"
+          :snap-grid="[18, 18]"
           @connect="onConnect"
+          @node-drag-stop="onNodeDragStop"
+          @selection-drag-stop="onNodeDragStop"
           @edges-change="onEdgesChange"
           @nodes-change="onNodesChange"
         >

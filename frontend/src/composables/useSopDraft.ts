@@ -138,12 +138,12 @@ export function useSopDraft() {
   // ── 节点操作 ──────────────────────────────────────────────���─────────
 
   /** 加节点：id 用 `crypto.randomUUID()`，与后端 `Uuid` 兼容。 */
-  function addNode(type: StepType): string | null {
+  function addNode(type: StepType, position?: { x: number; y: number }): string | null {
     const s = draft.value
     if (!s) return null
     const id = crypto.randomUUID()
     mutate(d => {
-      d.nodes.push({ id, type, title: DEFAULT_TITLE[type], config: {}, next: [] })
+      d.nodes.push({ id, type, title: DEFAULT_TITLE[type], config: {}, next: [], position })
     })
     return id
   }
@@ -173,6 +173,16 @@ export function useSopDraft() {
   function setEntry(id: string): void {
     mutate(d => {
       d.entry = id
+    })
+  }
+
+  /** 只改草稿里的坐标。走 `mutate`，所以会置脏 —— 坐标随整份保存一起落盘。 */
+  function setPositions(list: Array<{ id: string; x: number; y: number }>): void {
+    mutate(d => {
+      for (const p of list) {
+        const n = d.nodes.find(x => x.id === p.id)
+        if (n) n.position = { x: p.x, y: p.y }
+      }
     })
   }
 
@@ -365,6 +375,7 @@ export function useSopDraft() {
     removeNode,
     updateNode,
     setEntry,
+    setPositions,
     addEdge,
     removeEdge,
     edgesOf,
