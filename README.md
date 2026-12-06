@@ -1,150 +1,145 @@
 <p align="center">
   <img src="icon.png" width="128" height="120">
 </p>
+**Lumina** 是一个以人为核心的Agent框架。
+
+透明可控，人类决策，sop经验，反MCP工具注册，Lua工具宏，个人成长系统
+
+> [English](README.md) | 中文
+
 # Lumina
 
-**Lumina** is a human-centric agent framework.
+## 设计理念
 
-Transparent and controllable, human decision-making, SOP experience, anti-MCP tool registration, Lua tool macros, personal growth system
+### 人类控制一切
 
-> English | [中文](README.zh.md)
+和大多Herness不同的是，这个项目完全没有任何AI进化的机制
 
-## Philosophy
+没有**自进化**和AI决策，AI不会自己写记忆。也许你可以尝试使用内置的SOP编排你的自进化机制
 
-### Humans control everything
+Agent loop 完全由使用者来决定方向，决定什么时候做，什么时候沉淀，应该记住什么，应该使用什么记忆
 
-Unlike most other harnesses, this project deliberately contains no AI self-evolution mechanism.
+你将看清所有，而我们将通过另外的机制来帮你降低工作中的认知负荷。
 
-No **self-evolution**, no AI decision-making, and the AI never writes its own memory. You can, however, orchestrate your own evolution using the built-in SOP.
 
-The agent loop is entirely steered by the user: you decide the direction, when to act, when to consolidate, what to remember, and which memory to use.
+Lumina 的核心是一个流式的思维引导体系，对于每个AI员工都用一个SOP流表示，有场景节点，引导指令节点。你可以在不同的模式间自由切换，流会根据当前节点给出后续的指令的提示，比如从编写代码场景，转换到测试 或 提交场景，每个场景是一组工具，或者一个思考引导指令。
 
-You see everything, and we lower the cognitive load of your work through other mechanisms.
+你可以把这个流理解为 Skill 的场景化，我们不在所有的SKill去寻找，而是根据当前的场景提供下一步可能需要的Skill，并且场景切换完全由人类掌控，而非AI决策
 
-Lumina's core is a streaming thought-guidance system. Each AI employee is represented by an SOP flow made of scene nodes and instruction-guidance nodes. You can switch freely between modes, and the flow suggests the next steps based on the current node — for example, moving from the write-code scene to the test or commit scene, where each scene is a set of tools or a thinking-guidance instruction.
+一个 SOP 由六种节点组成：**用户对话**节点停住等你发言并手动决定下一步，其余节点自动推进；**场景**节点切换当前场景，**模式切换**节点换上该场景的工具包和放行策略，**指令**节点按给定提示词跑一轮 LLM 循环，**工具**节点直接执行工具（如加载 AGENT.md、跑测试），**清理**节点把当前场景里没标记保留的消息标为删除。
 
-You can think of this flow as Skill contextualization: instead of searching every Skill, we surface the Skills you may need next based on the current scene. Scene switching is entirely controlled by the human, not decided by the AI.
+SOP 的核心不是流程化，而是四件事：**场景**（现在在做什么）、**能力**（这个场景允许用哪些工具）、**引导**（用几个指令节点把复杂问题拆成步骤）、**保持关键记忆并忘记过程信息**。
 
-An SOP consists of six kinds of nodes: a **user-dialogue** node halts and waits for you to speak and manually choose the next step, while the other nodes advance automatically; a **scene** node switches the current scene; a **mode-switch** node swaps in that scene's tool pack and approval policy; an **instruction** node runs one LLM loop with a given prompt; a **tool** node executes a tool directly (e.g. load AGENT.md, run tests); and a **cleanup** node marks all messages in the current scene that are not flagged for keeping as deleted.
+模式提供一组工具和放行策略，你可以精细的控制，当前场景允许AI执行什么，如果越界给AI什么样的错误提示。
 
-The core of SOP is not process formalization but four things: **scene** (what you are doing now), **capability** (which tools this scene allows), **guidance** (splitting a complex problem into steps with several instruction nodes), and **keeping key memories while forgetting process information**.
+### 所有工具有外部插件注册
 
-A mode provides a set of tools and an approval policy, letting you precisely control what the AI may execute in the current scene and what error message it gets when it steps out of bounds.
+我们还没有提供MCP，而是一种全新的工具协议
 
-### Every tool is registered by an external plugin
+和MCP不同的是，这次我们让工具提供端，主动注册到Lumina
 
-We do not provide MCP; we offer a brand-new tool protocol instead.
+我们提供了js 和 python 等语言的 lib，帮助你快速的在你自己的系统的客户端里提供工具定义并    注册到Agent
 
-Unlike MCP, the tool provider side actively registers itself with Lumina.
+你无需改造你的服务端和权限，而是在客户端的人类操作的地方，定义好工具即可
 
-We provide libraries for JS, Python and other languages to help you quickly declare tool definitions in your own system's client and register them with the agent.
+### 强大的工具定义
 
-You do not need to modify your server or permissions — just define the tools on the client side, where humans operate.
+工具除了有标准的执行 invoke 实现之外，还提供了如下参数：
 
-### Powerful tool definitions
+- 参数 ui 化的 html 模板
+- preview 方法来返回一个 html 在 Agent中渲染 执行后的结果预览
+- 审核动作归属，客户端可以自己完成预览和审核，你无需为每个业务系统写一套对话窗口
 
-Besides the standard `invoke` implementation, a tool also provides the following:
-
-- an HTML template that renders its parameters in the UI
-- a `preview` method returning HTML that renders a post-execution result preview inside the agent
-- where approval happens — the client can do its own previewing and approval, so you do not need to build a chat window for every business system
-
-In other words, a tool has five parts, not just "parameters" and "execution":
+也就是说，一个工具不只有「参数」和「执行」两段，而是五段：
 
 ```json
 {
-  "preview":       "pre-execution result: preview only, no side effects",
-  "params_html":   "render the parameters into human-readable content in the conversation",
-  "params_text":   "compress the key parameters into a one-line summary",
-  "result_html":   "render the execution result",
-  "approval_mode": "whether approval happens inside the agent or is handled by the tool provider"
+  "preview":       "预执行结果，只预览、不产生副作用",
+  "params_html":   "把参数渲染成对话里可读的内容",
+  "params_text":   "把参数关键信息压成一行摘要",
+  "result_html":   "渲染执行结果",
+  "approval_mode": "审批在 Agent 内完成，还是由工具提供方自己完成"
 }
 ```
 
-Unlike other agents, we do not hand "which scene to enter next" to the AI: model decisions are slow and error-prone, whereas for a human who already understands the situation, the decision takes an instant. So after writing code, it is you who chooses whether to enter the test scene or the communication scene; the model only does the work inside the scene you selected.
+和其他 Agent 不同，我们不把「下一步进哪个场景」交给 AI 决策：模型决策慢且容易出错，而人已经了解情况时，决策只是一念之间。所以写完代码后，是你选择进测试场景还是沟通场景，模型只负责在被选中的场景里干活。
 
-### State interface
+### 状态接口
 
-Things like the current working directory, the current git branch, the currently selected text, or arbitrary states of your business system can all be defined and exposed to the agent.
+比如当前工作目录，当前git branch，当前选中的文字，或者你业务系统的某些状态都可以被定义或提供给Agent
 
-### Lua tool macros
+### Lua工具宏
 
-The AI often repeats a set of standard actions. In this system you can consolidate them into a Lua script.
+很多时候AI总是重复执行一些标准的动作，在本系统中你可以把他们沉淀为 Lua 脚本
 
-The AI then only needs to supply a few parameters to complete a standardized operation, and the approval policy becomes far simpler as a result.
+这样AI只需要提供少量的参数就可以完成一套标准化的操作，而放行策略也将因此变得简单许多
 
-### Manual context control
+### 上下文手动控制
 
-We take a fully manual approach: you must explicitly ask the AI to summarize, or turn summarization into an instruction node in the flow. You manually mark which rounds of messages are no longer needed and which should be kept; we also provide a window feature where you can select a round of messages and mark everything up to it for deletion.
+我们采用完全手动的方式，你需要手动提示AI进行摘要，或者你可以把摘要做成流中的一个指令节点，你需要手动标记哪些轮的消息不再需要，哪些需要保留，我们也提供了一个窗口功能，你可以选择一个消息轮并标记删除到这里。
 
-And it is refined message by message, not an all-or-nothing cut: each message can be individually marked as **delete**, **simplify**, **compress**, or **keep**. The window position can be dragged manually, and you can directly see the rendered context that will actually be sent to the model for this round — not guess it.
+而且是逐条消息精修，不是一刀切：每条消息都可以单独标记成**删除**、**简化**、**压缩**或**保持**。窗口位置也能手动拖，并且你能直接看到这一轮实际发给模型的上下文渲染结果 —— 而不是靠猜。
 
-Each role is defined by one system prompt and one tool whitelist; tools can be set to auto-run or require human approval, and can be built in, provided by external plugins, or composed on the fly with Lua.
+每个角色由一份 system prompt 和一组工具白名单定义，工具可设自动运行或人工审批；工具可以内置，也可以来自外部插件，或用 Lua 现场组合。
 
-### Experience system
+### 经验系统
 
-I did not design AI self-evolution, but I designed an evolution system for myself — the experience system.
+我没有设计AI自进化，但是我设计一套我自己的进化系统，也就是经验系统
 
-It mainly consists of capital, inspiration, goals and conclusions, to help us explore and grow.
+他主要由 资本、灵感、目标、结论构成，来帮助我们自身探索和成长
 
-Capital is for sorting out what I have now — and not just money.
+资本用来梳理我现在有什么，不止金钱
 
-Goals are for sorting out what we want to do; they form a directed acyclic graph where you can break down your ultimate life goals.
+目标用来梳理我们要做什么，他是一个有向无环图，你可以在这里拆解你的人生终极目标
 
-Conclusions are the experience gained while executing goals; you may find them useful in future goal actions.
+结论是你在执行目标的时候得到的经验，在未来的目标行动中也许你用的上他们
 
-## Quick Start
+## 快速开始
 
-There is no bundled browser — just a server and embedded frontend code. No installation process: click and run.
+没有自带浏览器，仅仅提供一个服务器和内嵌的前端代码，没有安装流程，点击就能运行
 
-Simply download the executable for your operating system and double-click it.
+你只需要按你的操作系统下载可执行文件，双击即可运行
 
-## Tech Stack
+## 技术栈
 
-| Layer | Technology |
+| 层 | 技术 |
 |---|---|
-| Backend | Rust · Axum 0.8 · SeaORM (SQLite) |
-| Frontend | Vue 3 · TypeScript · Vite |
-| LLM | Any Anthropic-compatible Messages API (DeepSeek by default) |
+| 后端 | Rust · Axum 0.8 · SeaORM（Sqlite） |
+| 前端 | Vue 3 · TypeScript · Vite |
+| LLM | 任意 Anthropic 兼容 Messages API（默认 DeepSeek） |
 
-## Quick Start
+## 文档
 
-There is no bundled browser — just a server and embedded frontend code. No installation process: click and run.
+### 入门
 
-Simply download the executable for your operating system and double-click it.
-
-## Docs
-
-### Getting started
-
-| Doc | Contents |
+| 文档 | 内容 |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Architecture and internals: data conventions, layout, API, tool system, plugin protocol |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 架构与实现：数据约定、目录结构、API、工具系统、插件协议 |
 
-### Development
+### 开发
 
-| Doc | Contents |
+| 文档 | 内容 |
 |---|---|
-| [doc/开发指南.md](doc/开发指南.md) | Developer guide: layering, adding a tool / API / WS event, hard conventions, pitfalls, pre-commit self-check |
-| [doc/design/SOP.md](doc/design/SOP.md) | SOP (Standard Operating Procedure) design |
-| [doc/design/policy-packs.md](doc/design/policy-packs.md) | Policy packs design |
+| [doc/开发指南.md](doc/开发指南.md) | 分层、新增工具 / API / WS 事件、硬约定、易踩的坑、提交前自检 |
+| [doc/design/SOP.md](doc/design/SOP.md) | SOP 作业规程开发方案 |
+| [doc/design/policy-packs.md](doc/design/policy-packs.md) | 策略包设计方案 |
 
-### Writing plugins
+### 写插件
 
-| Doc | Contents |
+| 文档 | 内容 |
 |---|---|
-| [plugin/README.md](plugin/README.md) | Plugin protocol spec overview |
-| [plugin/js/README.md](plugin/js/README.md) | JS SDK: quick start / API / instances |
-| [plugin/python/README.md](plugin/python/README.md) | Python SDK: quick start / API / instances |
-| [plugin/python/examples/plugin-echo/README.md](plugin/python/examples/plugin-echo/README.md) | Example plugin: turn echo into your own plugin |
+| [plugin/README.md](plugin/README.md) | 插件协议规范总览 |
+| [plugin/js/README.md](plugin/js/README.md) | JS SDK：快速上手 / API / 实例 |
+| [plugin/python/README.md](plugin/python/README.md) | Python SDK：快速上手 / API / 实例 |
+| [plugin/python/examples/plugin-echo/README.md](plugin/python/examples/plugin-echo/README.md) | 示例插件：从 echo 改写成自己的插件 |
 
-### Contributing
+### 协作
 
-| Doc | Contents |
+| 文档 | 内容 |
 |---|---|
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Development and contribution guide |
-| [CHANGELOG.md](CHANGELOG.md) | Change log |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 开发与提交指南 |
+| [CHANGELOG.md](CHANGELOG.md) | 变更记录 |
 
-## License
+## 许可证
 
 [MIT](LICENSE) © 2026 张晨阳 Sunny Zhang
