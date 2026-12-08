@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon.png" width="128" height="120">
+  <img src="logo.png" width="128" height="120">
 </p>
 # Lumina
 

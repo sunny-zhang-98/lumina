@@ -71,9 +71,7 @@ import {useVoiceInput} from '@/composables/useVoiceInput'
 import {useChatScroll} from '@/composables/useChatScroll'
 import {createInstruction} from '@/api/instructions'
 import {ElMessage} from 'element-plus'
-import type {PaletteItem} from '@/components/CommandPalette.vue'
-import CommandPalette from '@/components/CommandPalette.vue'
-import CommandHelp from '@/components/CommandHelp.vue'
+import {ElDialog} from 'element-plus'
 
 // ── Shared state ────────────────────────────────────────────────────────────
 
@@ -354,6 +352,19 @@ const showCreateRole = ref(false)
 const showEditSop = ref(false)
 /** 角色编辑面板开着吗 —— 顶部「角色设置」进去的 */
 const showRoleEditor = ref(false)
+
+/**
+ * 会话列表弹窗（快捷键 `s`）。
+ *
+ * 原先它是常驻的左侧栏，小屏下那 280px 要吃掉大半个横向空间 —— 而切会话
+ * 不是每分钟都在做的事，值不当。
+ */
+const showSessions = ref(false)
+/** 会话列表实例：弹窗每次打开都让它重拉一次，关着期间可能有增删。 */
+const sessionPanelRef = ref<{ reload: () => void } | null>(null)
+watch(showSessions, open => {
+  if (open) void sessionPanelRef.value?.reload()
+})
 
 // ── 上下文 token 估算 ──────────────────────────────────────────────────────
 /** 当前窗口 + 标记下的上下文 token 估算（下一次发消息会喂进去的量） */
@@ -1475,6 +1486,15 @@ registerCommands(
     },
   },
   {
+    id: 'chat.sessions',
+    keys: ['s'],
+    scope: 'chat',
+    desc: '会话列表',
+    run: () => {
+      showSessions.value = true
+    },
+  },
+  {
     id: 'chat.stop',
     keys: ['c'],
     scope: 'chat',
@@ -1551,6 +1571,10 @@ registerCommands(
         previewModalRef.value?.onKeydown(new KeyboardEvent('keydown', { key: 'Escape' }))
       } else if (showPalette.value) {
         showPalette.value = false
+      } else if (showSessions.value) {
+        // el-dialog 自己也认 Esc，但只在焦点在弹窗内时才生效 ——
+        // 焦点还留在输入框的话，只有这里关得掉它
+        showSessions.value = false
       }
     },
   },
@@ -1562,12 +1586,15 @@ registerCommands(
  * 按 `y` 会批准背后那张看不见的审批卡 —— 作用域解决的正是这类问题。
  */
 /**
- * 插件弹窗 / 角色抽屉开着时要占 `modal` 作用域：否则开着的时候按 `y`
- * 会批准背后那张看不见的审批卡。Esc 仍由上面的 `modal.escape` 统一处理。
+ * 插件弹窗 / 角色抽屉 / 会话列表弹窗开着时要占 `modal` 作用域：否则开着的时候
+ * 按 `y` 会批准背后那张看不见的审批卡。Esc 仍由上面的 `modal.escape` 统一处理。
+ *
+ * `el-dialog` 自己走 useModal，但那是它内部的一套，不会替 `useCommands`
+ * 的注册表让出 `modal` —— 两套作用域各管各的，所以这里必须自己占。
  */
 let releaseModalScope: (() => void) | null = null
 watch(
-  () => !!(showRoleEditor.value || showPluginModal.value),
+  () => !!(showRoleEditor.value || showPluginModal.value || showSessions.value),
   open => {
     if (open && !releaseModalScope) releaseModalScope = holdScope('modal')
     else if (!open && releaseModalScope) {
@@ -1588,14 +1615,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-layout">
-    <!-- ═══ LEFT: 会话列表（原角色面板的位置）═══ -->
-    <SessionPanel
-      :currentSessionId="sessionId"
-      @select="sid => void handleSelectSession(sid)"
-      @create="handleNewSession"
-      @deleted="handleSessionDeleted"
-    />
-
     <!-- ═══ CENTER ═══ -->
     <!--
       还没建会话：满屏的创建面板。SOP 即流 ��— 在这里选定，进了会话就定了。
@@ -1961,6 +1980,35 @@ onBeforeUnmount(() => {
       @toggleOnlyInContext="onlyInContext = !onlyInContext"
     />
 
+    <!-- ═══ 会话列表弹窗（s）═══ -->
+    <!--
+      用 el-dialog 而不是自己抽外壳：它自带遮罩、Esc（焦点在弹窗内时）、
+      点遮罩关闭，且走 useModal 的 modal 作用域。这里只需要负责「打开 / 关闭」
+      和内容 —— 内容就是 SessionPanel，它不再有自己的侧栏样式。
+    -->
+    <ElDialog
+      v-model="showSessions"
+      width="min(560px, 92vw)"
+      top="8vh"
+      append-to-body
+      class="session-dialog"
+    >
+      <!-- 新建按钮放标题栏：它是这个弹窗的主操作，占列表第一行只会白吃一条高度 -->
+      <template #header="{ titleId, titleClass }">
+        <div class="session-dialog__head">
+          <span :id="titleId" :class="titleClass">会话</span>
+          <button class="btn btn-primary" @click="showSessions = false; handleNewSession()">＋ 新建</button>
+        </div>
+      </template>
+
+      <SessionPanel
+        ref="sessionPanelRef"
+        :currentSessionId="sessionId"
+        @select="sid => { showSessions = false; void handleSelectSession(sid) }"
+        @deleted="handleSessionDeleted"
+      />
+    </ElDialog>
+
     <!-- ═══ SOP 设置（顶部「角色设置」进来）═══ -->
     <RoleSettingsDialog
       v-model="showRoleEditor"
@@ -2068,6 +2116,18 @@ onBeforeUnmount(() => {
   /* 错误正文常含长串（模型名、请求编号），必须能折行，否则撑破布局 */
   word-break: break-word;
   white-space: pre-wrap;
+}
+
+/* ── 会话列表弹窗 ────────────────────────────────────────────── */
+.session-dialog :deep(.el-dialog__body) {
+  padding-top: 4px;
+}
+
+.session-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 /* ── Layout ─────────────────────────────────────────────────── */

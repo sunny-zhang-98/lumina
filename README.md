@@ -1,6 +1,7 @@
 <p align="center">
-  <img src="icon.png" width="128" height="120">
+  <img src="logo.png" width="128" height="120">
 </p>
+
 **Lumina** 是一个以人为核心的Agent框架。
 
 透明可控，人类决策，sop经验，反MCP工具注册，Lua工具宏，个人成长系统

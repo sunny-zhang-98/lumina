@@ -1,12 +1,9 @@
 <script setup lang="ts">
 /**
- * 会话列表侧栏 —— 占原来角色面板的位置。
+ * 会话列表 —— 弹窗内容（由 ChatView 用 `el-dialog` 包起来，快捷键 `s` 打开）。
  *
- * 角色栏已经删了：角色在进会话时选定，进了就不能换。左侧剩下的常驻内容
- * 是「我在哪些会话里」，那才是这一栏真正该回答的问题。
- *
- * 会话列表原先是弹窗，挪到这里之后少一次点击：切会话是高频动作，弹窗每次
- * 都要开关一遍，成本白付。
+ * 不再常驻一栏：小屏下那 280px 能吃掉大半个横向空间，而切会话不是每分钟
+ * 都在做的事。这里只管「列表长什么样」，外壳（宽度、关闭）交给外面。
  */
 import { ref, watch } from 'vue'
 import { deleteSession, fetchSessions, type SessionInfo } from '@/api/chat'
@@ -39,6 +36,10 @@ async function reload(): Promise<void> {
 // 切会话后列表要刷新（标题可能是刚由第一条消息补上的）
 watch(() => props.currentSessionId, () => void reload(), { immediate: true })
 
+// 弹窗每次打开都要重拉：关着的那段时间可能新建 / 删除了会话，
+// 只靠上面那个 watch 会看到一份过期列表。
+defineExpose({ reload })
+
 function handleDelete(sid: string, e: Event): void {
   e.stopPropagation()
   if (!confirm('确定删除这个会话？')) return
@@ -51,12 +52,11 @@ function handleDelete(sid: string, e: Event): void {
 }
 
 function formatDate(d: string): string {
-  // 只显示到分钟：侧栏很窄，秒没有任何信息量
   const dt = new Date(d)
   return `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
 }
 
-/** token 压缩显示：侧栏窄，1.2k / 3.4M 比原数字好读。 */
+/** token 压缩显示：1.2k / 3.4M 比原数字好读。 */
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M'
   if (n >= 1_000) return (n / 1_000).toFixed(1) + 'k'
@@ -65,12 +65,7 @@ function formatTokens(n: number): string {
 </script>
 
 <template>
-  <aside class="session-panel">
-    <div class="sp-head">
-      <h2>会话</h2>
-      <button class="btn btn-primary" @click="emit('create')">＋ 新建</button>
-    </div>
-
+  <div class="session-panel">
     <div class="sp-list">
       <div v-if="loading && sessions.length === 0" class="sp-empty">加载中…</div>
       <div v-else-if="sessions.length === 0" class="sp-empty">还没有会话</div>
@@ -102,40 +97,21 @@ function formatTokens(n: number): string {
         <button class="sp-del" title="删除会话" @click="(e: Event) => handleDelete(s.id, e)">🗑</button>
       </div>
     </div>
-  </aside>
+  </div>
 </template>
 
 <style scoped>
 .session-panel {
-  width: 280px;
-  min-width: 280px;
-  border-right: 1px solid var(--ds-border);
   display: flex;
   flex-direction: column;
-  background: var(--ds-panel-strong);
-  backdrop-filter: var(--ds-glass-blur);
   color: var(--ds-text);
-  overflow: hidden;
 }
 
-.sp-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 16px;
-  border-bottom: 1px solid var(--ds-border);
-  flex-shrink: 0;
-}
-.sp-head h2 {
-  font-size: 1.1rem;
-  margin: 0;
-  flex: 1;
-}
-
+/* 弹窗高度交给列表自己撑，封顶后内部滚动 —— 再长就把弹窗撑出屏幕 */
 .sp-list {
-  flex: 1;
+  max-height: min(60vh, 520px);
   overflow-y: auto;
-  padding: 8px;
+  padding: 0 2px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -182,7 +158,7 @@ function formatTokens(n: number): string {
   flex-wrap: wrap;
 }
 .sp-role {
-  max-width: 80px;
+  max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -218,7 +194,7 @@ function formatTokens(n: number): string {
   top: 50%;
   right: 6px;
   transform: translateY(-50%);
-  /* 默认藏起来，只在悬停该行时冒出，避免侧栏被一排垃圾桶拉低密度 */
+  /* 默认藏起来，只在悬停该行时冒出，避免列表被一排垃圾桶拉低密度 */
   opacity: 0;
   transition: opacity 0.15s, color 0.15s;
 }
