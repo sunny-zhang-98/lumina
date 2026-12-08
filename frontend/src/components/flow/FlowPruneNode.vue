@@ -29,7 +29,7 @@ const emit = defineEmits<{ edit: [] }>()
         title="编辑节点"
         @pointerdown.stop
         @click.stop="emit('edit')"
-      >✏️</button>
+      ><Icon name="edit" :size="12" /></button>
     </div>
     <div class="flow-preview">标记删除本轮未保留的消息</div>
     <Handle type="source" :position="Position.Right" />

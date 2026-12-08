@@ -52,12 +52,12 @@ const sorted = computed(() => {
 <template>
   <div class="goal-list-wrap goal-list-status">
     <form class="filter-bar" @submit.prevent>
-      <input v-model="keyword" type="search" class="search-input" placeholder="🔍 搜索标题/描述" />
+      <input v-model="keyword" type="search" class="search-input" placeholder="搜索标题/描述" />
       <select v-model="sortBy">
-        <option value="urgency">🔥 紧急度</option>
-        <option value="importance">⭐ 重要度</option>
-        <option value="difficulty">🧗 难度</option>
-        <option value="updated">🕒 最近更新</option>
+        <option value="urgency">紧急度</option>
+        <option value="importance">重要度</option>
+        <option value="difficulty">难度</option>
+        <option value="updated">最近更新</option>
       </select>
     </form>
 

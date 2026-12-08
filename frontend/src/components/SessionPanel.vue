@@ -90,11 +90,11 @@ function formatTokens(n: number): string {
               </svg>
               {{ s.branch_count }}
             </span>
-            <span class="sp-stat" title="总 token 消耗（输入+输出+缓存）">⛁ {{ formatTokens(s.total_tokens) }}</span>
+            <span class="sp-stat" title="总 token 消耗（输入+输出+缓存）"><Icon name="coin" :size="12" /> {{ formatTokens(s.total_tokens) }}</span>
             <span class="sp-time">{{ formatDate(s.updated_at) }}</span>
           </div>
         </div>
-        <button class="sp-del" title="删除会话" @click="(e: Event) => handleDelete(s.id, e)">🗑</button>
+        <button class="sp-del" title="删除会话" @click="(e: Event) => handleDelete(s.id, e)"><Icon name="delete" :size="13" /></button>
       </div>
     </div>
   </div>

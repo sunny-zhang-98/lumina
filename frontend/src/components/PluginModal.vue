@@ -465,12 +465,12 @@ function close(): void {
     <div v-if="visible" class="modal-overlay" @click.self="close">
       <div class="modal-card">
         <div class="modal-header">
-          <h2>🔌 外部插件</h2>
+          <h2><Icon name="plugin" :size="16" /> 外部插件</h2>
           <div class="modal-header-actions">
             <button class="btn" :disabled="pluginsLoading" @click="emit('refresh')">
               {{ pluginsLoading ? '刷新中…' : '刷新' }}
             </button>
-            <button class="btn-close" @click="close">✕</button>
+            <button class="btn-close" @click="close"><Icon name="close" :size="14" /></button>
           </div>
         </div>
 
@@ -605,7 +605,7 @@ function close(): void {
           <!-- 无法识别的勾选：可见可删，见脚本里的说明 -->
           <div v-if="unknownSelections.length" class="unknown-block">
             <div class="unknown-head">
-              ⚠ 有 {{ unknownSelections.length }} 项勾选指向已不存在的状态
+              <Icon name="warnFilled" :size="12" /> 有 {{ unknownSelections.length }} 项勾选指向已不存在的状态
               <span class="meta-note">插件离线或已不再声明它们；注入时会被跳过</span>
             </div>
             <div class="tool-chips">
@@ -616,7 +616,7 @@ function close(): void {
                 :disabled="readOnly || busy !== null"
                 title="点击移除"
                 @click="dropUnknown(u)"
-              >{{ u }} ✕</button>
+              >{{ u }} <Icon name="close" :size="11" /></button>
             </div>
           </div>
         </div>

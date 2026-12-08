@@ -69,7 +69,7 @@ const emit = defineEmits<{ edit: []; toggleCollapse: []; enter: [] }>()
         title="编辑目标"
         @pointerdown.stop
         @click.stop="emit('edit')"
-      >✏️</button>
+      ><Icon name="edit" :size="12" /></button>
     </div>
     <LevelBlocks
       v-if="data.urgency || data.importance || data.difficulty"
@@ -79,8 +79,8 @@ const emit = defineEmits<{ edit: []; toggleCollapse: []; enter: [] }>()
       :difficulty="data.difficulty"
     />
     <div v-if="data.time_cost || data.money_cost" class="goal-cost">
-      <span v-if="data.time_cost">⏱ {{ data.time_cost }} 小时</span>
-      <span v-if="data.money_cost">💰 {{ data.money_cost }} 元</span>
+      <span v-if="data.time_cost"><Icon name="clock" :size="11" /> {{ data.time_cost }} 小时</span>
+      <span v-if="data.money_cost"><Icon name="money" :size="11" /> {{ data.money_cost }} 元</span>
     </div>
     <Handle type="source" :position="Position.Right" />
   </div>

@@ -96,12 +96,12 @@ onMounted(load)
 
 <template>
   <div class="page-header">
-    <h1>💰 资本</h1>
+    <h1>资本</h1>
     <span class="empty" style="margin: 0">我手里有什么，能不能用得上</span>
   </div>
 
   <form class="filter-bar" @submit.prevent="save">
-    <input v-model="draftTitle" type="text" placeholder="💰 一份资本，例如「能独立落地系统」" style="flex: 1" />
+    <input v-model="draftTitle" type="text" placeholder="一份资本，例如「能独立落地系统」" style="flex: 1" />
     <input v-model="draftDesc" type="text" placeholder="说明（可选）" style="flex: 1" />
     <button type="submit" class="btn btn-primary" :disabled="!draftTitle.trim()">存</button>
   </form>
@@ -114,7 +114,9 @@ onMounted(load)
   <div v-else class="card-list">
     <div v-for="c in capitals" :key="c.id" class="card-item">
       <div class="card-main">
-        <span class="card-icon">{{ c.status === 'acquired' ? '✅' : '⬜' }}</span>
+        <span class="card-icon">
+          <i :class="c.status === 'acquired' ? 'status-dot status-verified' : 'status-dot status-unverified'" />
+        </span>
         <div>
           <div class="card-title">{{ c.title }}</div>
           <div v-if="c.description" class="card-desc">{{ c.description }}</div>
@@ -124,15 +126,15 @@ onMounted(load)
         <button type="button" class="btn btn-sm" @click="toggleStatus(c)">
           {{ c.status === 'acquired' ? '已获得' : '未获得' }}
         </button>
-        <button type="button" class="btn btn-sm btn-ghost" @click="startEdit(c)">✎ 编辑</button>
-        <button type="button" class="btn btn-sm btn-ghost" @click="remove(c)">🗑 删除</button>
+        <button type="button" class="btn btn-sm btn-ghost" @click="startEdit(c)">编辑</button>
+        <button type="button" class="btn btn-sm btn-ghost" @click="remove(c)">删除</button>
       </div>
     </div>
   </div>
 
   <div v-if="editing" class="modal-mask" @click.self="editing = null">
     <div class="modal-box">
-      <h3>✎ 编辑资本</h3>
+      <h3>编辑资本</h3>
       <label>
         标题
         <input v-model="eTitle" type="text" />

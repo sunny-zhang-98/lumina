@@ -107,7 +107,7 @@ function close(): void {
     <div v-if="visible" class="palette-overlay" @click.self="close">
       <div class="palette-card">
         <div class="palette-search">
-          <span class="palette-icon">🔍</span>
+          <span class="palette-icon"><Icon name="search" :size="15" /></span>
           <input
             ref="inputEl"
             v-model="query"

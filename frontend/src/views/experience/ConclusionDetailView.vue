@@ -12,7 +12,7 @@ import {
   type ExpConclusion,
   type ExpGoalLike,
 } from '@/api/experience'
-import { goalIcon, conclusionIcon } from './shared'
+import { conclusionDot, goalDot } from './shared'
 import ConclusionModal from '@/components/goals/ConclusionModal.vue'
 
 const route = useRoute()
@@ -58,20 +58,20 @@ onMounted(load)
 
   <template v-if="conclusion">
     <div class="page-header">
-      <h1>{{ conclusionIcon(conclusion.status) }} {{ conclusion.title }}</h1>
+      <h1><i :class="conclusionDot(conclusion.status)" /> {{ conclusion.title }}</h1>
       <div class="header-actions">
         <button
           v-if="conclusion.status === 'unverified'"
           class="btn btn-sm btn-success"
           @click="toggleVerified"
         >
-          ✅ 标记已验证
+          <Icon name="checkCircle" :size="13" /> 标记已验证
         </button>
         <button v-else class="btn btn-sm btn-ghost" @click="toggleVerified">
-          ⬜ 标记未验证
+          <i class="status-dot status-unverified" /> 标记未验证
         </button>
-        <button class="btn btn-sm" @click="conclusionModal?.open({ id })">✏️ 编辑</button>
-        <button class="btn btn-sm btn-danger" @click="doDelete">🗑️ 删除</button>
+        <button class="btn btn-sm" @click="conclusionModal?.open({ id })"><Icon name="edit" :size="13" /> 编辑</button>
+        <button class="btn btn-sm btn-danger" @click="doDelete"><Icon name="delete" :size="13" /> 删除</button>
       </div>
     </div>
 
@@ -80,7 +80,7 @@ onMounted(load)
         <div class="info-card">
           <div class="info-row">
             <span class="info-label">状态</span>
-            <span>{{ conclusionIcon(conclusion.status) }} {{ statusText }}</span>
+            <span><i :class="conclusionDot(conclusion.status)" /> {{ statusText }}</span>
           </div>
           <div class="info-row">
             <span class="info-label">标签</span>
@@ -88,7 +88,8 @@ onMounted(load)
           </div>
           <div class="info-row">
             <span class="info-label">所属目标</span>
-            <span>{{ goal ? `${goalIcon(goal.status)} ${goal.title}` : '（未挂目标）' }}</span>
+            <span v-if="goal"><i :class="goalDot(goal.status)" /> {{ goal.title }}</span>
+            <span v-else>（未挂目标）</span>
           </div>
           <div class="info-row"><span class="info-label">创建</span><span>{{ conclusion.created_at }}</span></div>
         </div>

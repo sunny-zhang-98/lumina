@@ -32,7 +32,7 @@ const tool = computed(() => String(props.data.config?.tool ?? ''))
         title="编辑节点"
         @pointerdown.stop
         @click.stop="emit('edit')"
-      >✏️</button>
+      ><Icon name="edit" :size="12" /></button>
     </div>
     <div class="flow-preview">{{ tool || '未选择工具' }}</div>
     <Handle type="source" :position="Position.Right" />

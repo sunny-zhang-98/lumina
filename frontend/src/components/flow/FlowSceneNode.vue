@@ -35,7 +35,7 @@ const emit = defineEmits<{ edit: [] }>()
         title="编辑节点"
         @pointerdown.stop
         @click.stop="emit('edit')"
-      >✏️</button>
+      ><Icon name="edit" :size="12" /></button>
     </div>
     <div class="flow-preview">开启新的场景段</div>
     <Handle type="source" :position="Position.Right" />

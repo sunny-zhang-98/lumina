@@ -23,14 +23,14 @@ const emit = defineEmits<{ edit: []; setStart: [] }>()
       <span class="type-badge">用户对话</span>
       <span class="title-text">{{ data.title || '未命名' }}</span>
       <span v-if="data.isCurrent" class="current-badge" title="当前进行到此节点">▶</span>
-      <span v-if="data.isStart" class="start-badge" title="start 节点">⭐</span>
+      <span v-if="data.isStart" class="start-badge" title="start 节点"><Icon name="star" :size="11" /></span>
       <button
         type="button"
         class="edit-btn nodrag nopan"
         title="编辑节点"
         @pointerdown.stop
         @click.stop="emit('edit')"
-      >✏️</button>
+      ><Icon name="edit" :size="12" /></button>
     </div>
     <button
       v-if="!data.isStart"

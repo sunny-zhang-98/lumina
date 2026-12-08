@@ -64,8 +64,8 @@ defineExpose({ open })
   <div v-if="visible" class="modal-overlay" @click.self="visible = false">
     <div class="modal-card">
       <div class="modal-header">
-        <h2>🏷️ 标签管理</h2>
-        <button class="btn-close" @click="visible = false">✕</button>
+        <h2>标签管理</h2>
+        <button class="btn-close" @click="visible = false"><Icon name="close" :size="14" /></button>
       </div>
 
       <div class="toolbar">

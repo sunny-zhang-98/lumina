@@ -17,7 +17,7 @@ import { plainBlock, textBlock } from '@/utils/markdown'
  *
  * 历史重建如果不做这次转换，界面就会和实时流对不上，具体表现为刷新后：
  * 已完成工具仍显示「需要确认」（在单条 assistant 消息里找不到它的 result）、
- * 工具名显示成 `fs_read_file`、富视图因查不到模板而丢失、多出一堆「🧑 你」
+ * 工具名显示成 `fs_read_file`、富视图因查不到模板而丢失、多出一堆「你」气泡
  * 的工具返回气泡。所以：**这里产出什么形状，`useChatStream` 就必须产出什么形状**，
  * 两边是有意对齐的。
  */
@@ -68,7 +68,7 @@ interface PendingResult {
 /**
  * 第二趟里挂不上属主的 result，退而求其次找一条 assistant 气泡安放。
  *
- * 绝不丢，也**绝不留在 `role='user'`** —— 那会渲染成一个假的「🧑 你」气泡，
+ * 绝不丢，也**绝不留在 `role='user'`** —— 那会渲染成一个假的「你」气泡，
  * 还会在消息目录里诈尸。
  */
 function findFallbackHome(

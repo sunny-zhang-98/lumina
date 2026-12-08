@@ -65,15 +65,15 @@ defineExpose({ onKeydown })
       <div class="preview-card">
         <div class="preview-header">
           <div class="preview-title">
-            <span v-if="pending" class="status-badge pending">🛡️ 需要确认</span>
-            <span v-else-if="block.approvalStatus === 'approved'" class="status-badge approved">✅ 已确认</span>
-            <span v-else-if="block.approvalStatus === 'denied'" class="status-badge denied">🚫 已拒绝</span>
+            <span v-if="pending" class="status-badge pending"><Icon name="lock" :size="12" /> 需要确认</span>
+            <span v-else-if="block.approvalStatus === 'approved'" class="status-badge approved"><Icon name="checkCircle" :size="12" /> 已确认</span>
+            <span v-else-if="block.approvalStatus === 'denied'" class="status-badge denied"><Icon name="closeCircle" :size="12" /> 已拒绝</span>
             <code class="preview-tool-name">{{ block.name }}</code>
             <span v-if="block.previewSummary" class="preview-summary">
               {{ block.previewSummary }}
             </span>
           </div>
-          <button class="btn-close" title="关闭（Esc）" @click="emit('close')">✕</button>
+          <button class="btn-close" title="关闭（Esc）" @click="emit('close')"><Icon name="close" :size="14" /></button>
         </div>
 
         <div class="preview-body">
@@ -110,8 +110,8 @@ defineExpose({ onKeydown })
               <button class="btn" @click="denying = false; reason = ''">取消</button>
             </template>
             <template v-else>
-              <button class="btn btn-success" @click="emit('approve')">✅ 确认执行</button>
-              <button class="btn btn-warning" @click="denying = true">🚫 拒绝</button>
+              <button class="btn btn-success" @click="emit('approve')"><Icon name="checkCircle" :size="13" /> 确认执行</button>
+              <button class="btn btn-warning" @click="denying = true"><Icon name="closeCircle" :size="13" /> 拒绝</button>
             </template>
           </div>
         </div>

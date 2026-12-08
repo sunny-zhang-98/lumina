@@ -701,7 +701,7 @@ const offlineModeTools = computed<string[]>(() => {
  * `modeId` 为空 = 会话没覆盖，**不是「没有模式」** —— 后端 `load_mode` 这时
  * 会回退到 SOP 的 `default_mode`，实际跑的就是那个模式。所以这里也照同样的
  * 顺序取：会话覆盖 → SOP 默认。不兜底的话，界面会显示「跟随 SOP 默认」却没有
- * 名字、也没有 ✏️，而模式其实一直在用。
+ * 名字、也没有编辑入口，而模式其实一直在用。
  */
 const currentModeId = computed(
   () => modeId.value ?? sopSpec.value?.default_mode ?? null,
@@ -1285,7 +1285,7 @@ async function sendMessage(): Promise<void> {
     messages.value.push({
       id: uid(),
       role: 'assistant',
-      content: [plainBlock(`❌ ${e instanceof Error ? e.message : String(e)}`)],
+      content: [plainBlock(`执行失败：${e instanceof Error ? e.message : String(e)}`)],
       timestamp: Date.now(),
     })
     return
@@ -1632,14 +1632,14 @@ onBeforeUnmount(() => {
 
     <main v-else class="chat-view">
       <div class="chat-header">
-        <h1>🤖 {{ sessionSopTitle || sessionSopName || '未绑定 SOP' }}</h1>
+        <h1><Icon name="agent" :size="18" /> {{ sessionSopTitle || sessionSopName || '未绑定 SOP' }}</h1>
         <span class="session-badge" v-if="sessionId">
           {{ sessionId.slice(0, 8) }}
         </span>
 
         <!-- 角色 = 流：提示词就是这张流的「人设」，放在顶部随手可改 -->
         <button class="btn btn-sm" title="编辑当前角色的提示词与工具" @click="openRoleEditor">
-          ✎ 角色设置
+          <Icon name="user" :size="13" /> 角色设置
         </button>
 
         <BranchSwitcher
@@ -1660,7 +1660,7 @@ onBeforeUnmount(() => {
             :class="{ active: showUsage }"
             title="本会话累计 token 消耗，点击查看明细"
             @click="showUsage = !showUsage"
-          >🪙 {{ formatTokens(totalTokens(sessionUsage)) }}</button>
+          ><Icon name="coin" :size="12" /> {{ formatTokens(totalTokens(sessionUsage)) }}</button>
 
           <div v-if="showUsage" class="usage-panel">
             <div class="usage-row usage-total">
@@ -1700,11 +1700,11 @@ onBeforeUnmount(() => {
           <button
             class="usage-chip context-chip"
             title="当前上下文视图下的 token 估算（下一次发消息实际带进去的量）"
-          >📦 {{ contextTokens === null ? '—' : formatTokens(contextTokens) }}</button>
+          ><Icon name="box" :size="12" /> {{ contextTokens === null ? '—' : formatTokens(contextTokens) }}</button>
         </div>
 
         <button class="btn btn-sm" @click="showPluginModal = true">
-          🔌 插件
+          <Icon name="plugin" :size="13" /> 插件
         </button>
       </div>
 
@@ -1730,13 +1730,13 @@ onBeforeUnmount(() => {
 
         <!-- 本轮报错：错误事件在这里显形。以前只进 `run.error`，界面无一处读取。 -->
         <div v-if="runError" class="run-error">
-          <span class="run-error__icon">⚠️</span>
+          <span class="run-error__icon"><Icon name="warnFilled" :size="14" /></span>
           <span class="run-error__text">{{ runError }}</span>
         </div>
         <div class="messages" ref="messagesContainer" @scroll="onMessagesScroll">
         <div v-if="messages.length === 0" class="empty-hint">
           <p v-if="!sessionSopName">这个会话没有绑定 SOP，没有流程可走。</p>
-          <p v-else>👋 向「{{ sessionSopTitle || sessionSopName }}」发送消息</p>
+          <p v-else>向「{{ sessionSopTitle || sessionSopName }}」发送消息</p>
         </div>
 
         <!--
@@ -1810,7 +1810,7 @@ onBeforeUnmount(() => {
           -->
           <span v-else-if="flowHint" class="flow-hint flow-hint-warn">{{ flowHint }}</span>
           <button type="button" class="flow-open" title="编辑当前 SOP 的流程（f）" @click="showFlowDialog = true">
-            🔀 编辑流程
+            <Icon name="flow" :size="13" /> 编辑流程
           </button>
         </div>
         <!--
@@ -1866,23 +1866,23 @@ onBeforeUnmount(() => {
                 <span class="voice-dot"></span>{{ voice.seconds.value }}s
               </template>
               <template v-else-if="voice.phase.value === 'transcribing'">
-                <span class="voice-spin">⏳</span>转写中
+                <span class="voice-spin"><Icon name="refresh" :size="13" /></span>转写中
               </template>
-              <template v-else>🎤</template>
+              <template v-else><Icon name="mic" :size="15" /></template>
             </button>
 
             <label class="think-toggle" title="思考过程：是否让模型在回答前展开推理">
-              <span class="think-label">💭 思考</span>
+              <span class="think-label"><Icon name="think" :size="12" /> 思考</span>
               <input type="checkbox" v-model="showThinking" />
               <span class="toggle-slider"></span>
             </label>
 
             <!--
               工作模式：只换「元工具间接调用」的放行策略，不动 prompt、不动工具集。
-              这里只显示**当前模式**，切换在下拉里选；点名字旁的 ✏️ 就地编辑它。
+              这里只显示**当前模式**，切换在下拉里选；点名字旁的编辑按钮就地改它。
             -->
             <div v-if="workModes.length > 0" class="mode-picker">
-              <span class="think-label" title="工作模式：元工具间接调用工具时的放行策略">🎚️ 模式</span>
+              <span class="think-label" title="工作模式：元工具间接调用工具时的放行策略"><Icon name="mode" :size="12" /> 模式</span>
               <span
                 class="mode-name"
                 :title="
@@ -1897,7 +1897,7 @@ onBeforeUnmount(() => {
                 v-if="!sopMetaTools"
                 class="mode-off"
                 title="这份 SOP 没开「元工具」，模型看不见 tool.invoke —— 换工作模式不会有任何效果。去 SOP 设置里打开元工具。"
-              >⚠️ 切换不生效</span>
+              ><Icon name="warnFilled" :size="11" /> 切换不生效</span>
               <!--
                 当前模式授权的工具里，有插件已经下线。具体是谁在模式编辑器里
                 逐个标出 —— 这一行空间有限，只做「有事发生」的信号。
@@ -1909,7 +1909,7 @@ onBeforeUnmount(() => {
                 class="mode-edit"
                 title="编辑当前模式"
                 @click="openModeEditor(currentModeId)"
-              >✏️</button>
+              ><Icon name="edit" :size="12" /></button>
             </div>
 
             <!--
@@ -1920,7 +1920,7 @@ onBeforeUnmount(() => {
               <span
                 class="trust-label"
                 title="信任度：决定本会话每轮可用于思考与回答的 token 总量。到顶时会明确停下，并给出「继续」。"
-              >🔐 信任度</span>
+              ><Icon name="lock" :size="12" /> 信任度</span>
               <div class="trust-segs">
                 <button
                   v-for="t in trustLevels"
@@ -2687,7 +2687,7 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
-/* 语音输入按钮。三态靠 class 区分：默认 🎤、recording 红点+秒数、transcribing 转圈。
+/* 语音输入按钮。三态靠 class 区分：默认话筒图标、recording 红点+秒数、transcribing 转圈。
    尺寸跟旁边那些开关对齐，不额外撑高输入栏。 */
 .voice-btn {
   display: inline-flex;

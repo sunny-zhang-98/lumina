@@ -12,7 +12,7 @@ import {
   type ExpGoalLike,
   type ExpStats,
 } from '@/api/experience'
-import { goalIcon, conclusionIcon } from './shared'
+import { conclusionDot, goalDot } from './shared'
 import GoalModal from '@/components/goals/GoalModal.vue'
 import ConclusionModal from '@/components/goals/ConclusionModal.vue'
 
@@ -41,7 +41,7 @@ onMounted(reload)
 
 <template>
   <div class="hero">
-    <h1>🧠 人类经验系统外挂</h1>
+    <h1>人类经验系统外挂</h1>
     <p>大脑随机思考，知道不等于做到。让系统帮你记住经验，在需要时精准提醒。</p>
   </div>
 
@@ -52,14 +52,17 @@ onMounted(reload)
       <div class="stat-num">{{ stats.total_goals }}</div>
       <div class="stat-label">目标</div>
       <div class="stat-detail">
-        ⚪{{ stats.open_goals }} 未开始 &nbsp; 🟡{{ stats.doing_goals }} 进行中 &nbsp; 🟢{{ stats.done_goals }} 完成
+        <i class="status-dot status-open" />{{ stats.open_goals }} 未开始 &nbsp;
+        <i class="status-dot status-doing" />{{ stats.doing_goals }} 进行中 &nbsp;
+        <i class="status-dot status-done" />{{ stats.done_goals }} 完成
       </div>
     </div>
     <div class="stat-card">
       <div class="stat-num">{{ stats.total_conclusions }}</div>
       <div class="stat-label">结论</div>
       <div class="stat-detail">
-        ✅{{ stats.verified_conclusions }} 已验证 &nbsp; ⬜{{ stats.unverified_conclusions }} 未验证
+        <i class="status-dot status-verified" />{{ stats.verified_conclusions }} 已验证 &nbsp;
+        <i class="status-dot status-unverified" />{{ stats.unverified_conclusions }} 未验证
       </div>
     </div>
   </div>
@@ -72,7 +75,7 @@ onMounted(reload)
 
   <div class="two-col">
     <div class="col">
-      <h2>🎯 最近目标</h2>
+      <h2>最近目标</h2>
       <div v-if="recentGoals.length" class="card-list">
         <RouterLink
           v-for="g in recentGoals"
@@ -80,14 +83,14 @@ onMounted(reload)
           to="/experience/goals"
           class="card-item"
         >
-          <span>{{ goalIcon(g.status) }} {{ g.title }}</span>
+          <span><i :class="goalDot(g.status)" /> {{ g.title }}</span>
         </RouterLink>
       </div>
       <p v-else class="empty">暂无目标，<a href="#" @click.prevent="goalModal?.open()">建立第一个</a></p>
     </div>
 
     <div class="col">
-      <h2>💡 最近结论</h2>
+      <h2>最近结论</h2>
       <div v-if="recentConclusions.length" class="card-list">
         <RouterLink
           v-for="c in recentConclusions"
@@ -95,7 +98,7 @@ onMounted(reload)
           :to="`/experience/conclusions/${c.id}`"
           class="card-item"
         >
-          <span>{{ conclusionIcon(c.status) }} {{ c.title }}</span>
+          <span><i :class="conclusionDot(c.status)" /> {{ c.title }}</span>
           <span v-if="c.tags.length" class="tags">{{ c.tags.join(', ') }}</span>
         </RouterLink>
       </div>

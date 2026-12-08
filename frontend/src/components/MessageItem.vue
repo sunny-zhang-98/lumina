@@ -315,7 +315,7 @@ function toggleAction(key: MessageAction): void {
     :data-message-id="msg.id"
   >
     <span class="mode-switch-label">
-      🔑 工作模式 → {{ modeLabel || '未知模式' }}
+      <Icon name="mode" :size="13" /> 工作模式 → {{ modeLabel || '未知模式' }}
       <span class="mode-switch-step">{{ stepName }}</span>
     </span>
     <span class="scene-time">{{ formatTime() }}</span>
@@ -328,7 +328,8 @@ function toggleAction(key: MessageAction): void {
     :data-message-id="msg.id"
   >
     <div class="role-label">
-      {{ msg.role === 'user' ? '🧑 你' : `🤖 ${stepName || 'Agent'}` }}
+      <template v-if="msg.role === 'user'"><Icon name="user" :size="13" /> 你</template>
+      <template v-else><Icon name="agent" :size="13" /> {{ stepName || 'Agent' }}</template>
       <span class="time">{{ formatTime() }}</span>
 
       <!-- 消息标记：决定这条消息怎么进上下文（见 plan/多视图融合进消息轮.md）。
@@ -397,7 +398,7 @@ function toggleAction(key: MessageAction): void {
             <span v-else-if="block.approvalStatus === 'approved'" class="status-badge approved">已确认</span>
             <span v-else-if="block.approvalStatus === 'denied'" class="status-badge denied">已拒绝</span>
             <span v-else class="status-badge running">工具调用</span>
-            <span v-if="block.danger && block.approvalStatus === 'pending'" class="danger-banner">⚠ 危险操作</span>
+            <span v-if="block.danger && block.approvalStatus === 'pending'" class="danger-banner"><Icon name="warnFilled" :size="12" /> 危险操作</span>
             <code class="tool-name-inline">{{ displayNameOf(block) }}</code>
             <!-- 收起态的一句话摘要：与工具名同行，不展开也知道这次干了什么 -->
             <span

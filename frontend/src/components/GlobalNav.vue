@@ -25,10 +25,10 @@ function toggleCollapse(): void {
 
 /** 经验系统子页（与旧版顶部导航一致）。 */
 const EXP_LINKS = [
-  { to: '/experience/ideas', icon: '⚡', label: '灵感' },
-  { to: '/experience/capitals', icon: '💰', label: '资本' },
-  { to: '/experience/goals', icon: '🎯', label: '目标' },
-  { to: '/experience/conclusions', icon: '💡', label: '结论' },
+  { to: '/experience/ideas', icon: 'idea', label: '灵感' },
+  { to: '/experience/capitals', icon: 'capital', label: '资本' },
+  { to: '/experience/goals', icon: 'target', label: '目标' },
+  { to: '/experience/conclusions', icon: 'conclusion', label: '结论' },
 ] as const
 
 /** 当前是否在经验系统里（决定经验子页是否高亮可用）。 */
@@ -39,26 +39,30 @@ function inExperience(): boolean {
 
 <template>
   <aside class="g-nav" :class="{ collapsed }">
-    <!-- 顶部：折叠开关 -->
-    <button class="g-nav-toggle" :title="collapsed ? '展开导航' : '折叠导航'" @click="toggleCollapse">
-      {{ collapsed ? '»' : '«' }}
-    </button>
+    <!-- 顶部：品牌 + 折叠开关 -->
+    <div class="g-nav-head">
+      <img class="g-logo" src="/logo.png" alt="Lumina" />
+      <span v-if="!collapsed" class="g-brand">Lumina</span>
+      <button class="g-nav-toggle" :title="collapsed ? '展开导航' : '折叠导航'" @click="toggleCollapse">
+        <Icon :name="collapsed ? 'expand' : 'collapse'" :size="12" />
+      </button>
+    </div>
 
     <!-- 对话 -->
     <RouterLink to="/" class="g-item" :class="{ active: route.path === '/' }" title="对话">
-      <span class="g-icon">💬</span>
+      <span class="g-icon"><Icon name="chat" :size="18" /></span>
       <span v-if="!collapsed" class="g-label">对话</span>
     </RouterLink>
 
     <!-- 指令库管理 -->
     <RouterLink to="/instructions" class="g-item" :class="{ active: route.path === '/instructions' }" title="指令库">
-      <span class="g-icon">📌</span>
+      <span class="g-icon"><Icon name="instructions" :size="18" /></span>
       <span v-if="!collapsed" class="g-label">指令库</span>
     </RouterLink>
 
     <!-- 组合工具管理 -->
     <RouterLink to="/lua-tools" class="g-item" :class="{ active: route.path === '/lua-tools' }" title="组合工具">
-      <span class="g-icon">🧩</span>
+      <span class="g-icon"><Icon name="tools" :size="18" /></span>
       <span v-if="!collapsed" class="g-label">组合工具</span>
     </RouterLink>
 
@@ -69,7 +73,7 @@ function inExperience(): boolean {
       :class="{ active: route.path === '/settings/providers' }"
       title="模型设置"
     >
-      <span class="g-icon">⚙️</span>
+      <span class="g-icon"><Icon name="settings" :size="18" /></span>
       <span v-if="!collapsed" class="g-label">模型设置</span>
     </RouterLink>
 
@@ -81,7 +85,7 @@ function inExperience(): boolean {
         :class="{ active: route.path === '/experience' }"
         title="经验系统"
       >
-        <span class="g-icon">🧠</span>
+        <span class="g-icon"><Icon name="experience" :size="18" /></span>
         <span v-if="!collapsed" class="g-label">经验系统</span>
       </RouterLink>
 
@@ -93,14 +97,14 @@ function inExperience(): boolean {
         :class="{ active: route.path.startsWith(l.to) }"
         :title="l.label"
       >
-        <span class="g-icon">{{ l.icon }}</span>
+        <span class="g-icon"><Icon :name="l.icon" :size="16" /></span>
         <span v-if="!collapsed" class="g-label">{{ l.label }}</span>
       </RouterLink>
     </div>
 
     <!-- 底部：主题切换 -->
     <button class="g-theme" :title="theme === 'dark' ? '切到浅色主题' : '切到深色主题'" @click="toggle">
-      <span class="g-icon">{{ theme === 'dark' ? '☀️' : '🌙' }}</span>
+      <span class="g-icon"><Icon :name="theme === 'dark' ? 'themeLight' : 'themeDark'" :size="18" /></span>
       <span v-if="!collapsed" class="g-label">{{ theme === 'dark' ? '浅色' : '深色' }}</span>
     </button>
   </aside>
@@ -126,19 +130,54 @@ function inExperience(): boolean {
   padding: 10px 6px;
 }
 
+/* 顶部品牌行 */
+.g-nav-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 0 2px;
+}
+.g-nav.collapsed .g-nav-head {
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+}
+.g-logo {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: var(--ds-r-sm);
+  object-fit: contain;
+}
+.g-brand {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ds-text-strong);
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 折叠开关 */
 .g-nav-toggle {
-  align-self: flex-end;
+  margin-left: auto;
   width: 24px;
   height: 24px;
-  margin-bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-r-sm);
   background: var(--ds-surface);
   color: var(--ds-text-soft);
   cursor: pointer;
-  font-size: 0.8rem;
   line-height: 1;
+  padding: 0;
+}
+.g-nav.collapsed .g-nav-toggle {
+  margin-left: 0;
 }
 .g-nav-toggle:hover {
   color: var(--ds-primary);
@@ -188,8 +227,9 @@ function inExperience(): boolean {
 .g-icon {
   flex-shrink: 0;
   width: 20px;
-  text-align: center;
-  font-size: 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .g-label {
   overflow: hidden;

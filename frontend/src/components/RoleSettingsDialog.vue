@@ -235,7 +235,7 @@ async function save(): Promise<void> {
       <div class="rs-card">
         <header class="rs-head">
           <h2>{{ isCreate ? '新建 SOP' : (title || name || 'SOP 设置') }}</h2>
-          <button class="rs-close" @click="visible = false">✕</button>
+          <button class="rs-close" @click="visible = false"><Icon name="close" :size="14" /></button>
         </header>
 
         <div class="rs-body">
@@ -287,7 +287,7 @@ async function save(): Promise<void> {
                     <input type="checkbox" :checked="t.auto_run" @change="t.auto_run = !t.auto_run" />
                     <span>{{ t.auto_run ? '自动' : '确认' }}</span>
                   </label>
-                  <button class="rs-tool-del" title="移除" @click="removeTool(t.name)">✕</button>
+                  <button class="rs-tool-del" title="移除" @click="removeTool(t.name)"><Icon name="close" :size="12" /></button>
                 </div>
                 <div v-if="tools.length === 0" class="rs-hint">还没有工具。</div>
                 <button class="rs-add" @click="openToolPicker">＋ 添加工具</button>

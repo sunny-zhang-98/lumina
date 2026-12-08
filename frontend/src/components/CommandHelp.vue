@@ -25,8 +25,8 @@ const emit = defineEmits<{
     <div v-if="visible" class="help-overlay" @click.self="emit('update:visible', false)">
       <div class="help-card">
         <div class="help-header">
-          <h2>⌨️ 快捷键</h2>
-          <button class="btn-close" @click="emit('update:visible', false)">✕</button>
+          <h2>快捷键</h2>
+          <button class="btn-close" @click="emit('update:visible', false)"><Icon name="close" :size="14" /></button>
         </div>
         <div v-if="commands.length === 0" class="help-empty">此刻没有可用的快捷键</div>
         <div v-else class="help-body">

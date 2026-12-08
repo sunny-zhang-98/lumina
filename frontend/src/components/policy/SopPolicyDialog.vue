@@ -272,7 +272,7 @@ function confirmAll(): void {
             <span class="chain-name" @click="pick(n)">{{ n }}</span>
             <button type="button" class="mini" title="上移" :disabled="i === 0" @click="move(n, -1)">↑</button>
             <button type="button" class="mini" title="下移" :disabled="i === bound.length - 1" @click="move(n, 1)">↓</button>
-            <button type="button" class="mini" title="从链里摘掉（不删定义）" @click="unlink(n)">✕</button>
+            <button type="button" class="mini" title="从链里摘掉（不删定义）" @click="unlink(n)"><Icon name="close" :size="12" /></button>
           </div>
           <div v-if="bound.length === 0" class="chain-empty">这个工具没挂任何策略。</div>
         </div>

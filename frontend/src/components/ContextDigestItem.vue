@@ -15,7 +15,8 @@ defineProps<{ entry: ContextEntry }>()
   <div class="digest-message" :data-message-id="entry.id">
     <div class="digest-card">
       <span class="digest-badge">
-        {{ entry.kind === 'compress' ? '🗜 已压缩' : '✂️ 已简写' }}
+        <template v-if="entry.kind === 'compress'"><Icon name="compress" :size="12" /> 已压缩</template>
+        <template v-else><Icon name="shorten" :size="12" /> 已简写</template>
       </span>
       <div class="digest-text">{{ entry.text }}</div>
     </div>

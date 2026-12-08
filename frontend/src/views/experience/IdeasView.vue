@@ -82,7 +82,7 @@ onMounted(load)
 
 <template>
   <div class="page-header">
-    <h1>⚡ 灵感池</h1>
+    <h1>灵感池</h1>
     <span class="empty" style="margin: 0">捕捉一切念头，先存下来，再决定要不要做</span>
   </div>
 
@@ -90,7 +90,7 @@ onMounted(load)
     <input
       v-model="draft"
       type="text"
-      placeholder="💡 记下任何念头，回车即存……"
+      placeholder="记下任何念头，回车即存……"
       style="flex: 1"
     />
     <button type="submit" class="btn btn-primary" :disabled="!draft.trim()">存</button>
@@ -104,7 +104,7 @@ onMounted(load)
   <div v-else class="card-list">
     <div v-for="idea in ideas" :key="idea.id" class="card-item">
       <div class="card-main">
-        <span class="card-icon">⚡</span>
+        <span class="card-icon"><Icon name="idea" :size="14" /></span>
         <div>
           <div class="card-title">{{ idea.content }}</div>
           <div class="card-desc">{{ new Date(idea.created_at).toLocaleString() }}</div>
@@ -112,9 +112,9 @@ onMounted(load)
       </div>
       <div class="idea-actions">
         <button type="button" class="btn btn-sm btn-primary" @click="startPromote(idea)">
-          ⬆ 升级
+          <Icon name="up" :size="12" /> 升级
         </button>
-        <button type="button" class="btn btn-sm btn-ghost" @click="discard(idea)">🗑 丢弃</button>
+        <button type="button" class="btn btn-sm btn-ghost" @click="discard(idea)"><Icon name="delete" :size="12" /> 丢弃</button>
       </div>
     </div>
   </div>
@@ -122,7 +122,7 @@ onMounted(load)
   <!-- 升级表单：只补「预期价值」+ 可选「挂目标」，确认后灵感消失、方向进看板 -->
   <div v-if="promoting" class="modal-mask" @click.self="promoting = null">
     <div class="modal-box">
-      <h3>⬆ 升级为方向</h3>
+      <h3>升级为方向</h3>
       <label>
         标题
         <input v-model="pTitle" type="text" />

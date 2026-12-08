@@ -6,7 +6,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchConclusions, fetchTags, type ExpConclusion } from '@/api/experience'
-import { conclusionIcon, truncate } from './shared'
+import { conclusionDot, truncate } from './shared'
 import ConclusionModal from '@/components/goals/ConclusionModal.vue'
 
 const route = useRoute()
@@ -80,7 +80,7 @@ watch(filterTag, load)
 
 <template>
   <div class="page-header">
-    <h1>💡 结论</h1>
+    <h1>结论</h1>
     <button class="btn btn-primary" @click="openNew">＋ 添加结论</button>
   </div>
 
@@ -89,7 +89,7 @@ watch(filterTag, load)
       v-model="filterKeyword"
       type="search"
       class="search-input"
-      placeholder="🔍 搜索标题/描述，回车"
+      placeholder="搜索标题/描述，回车"
     />
     <select v-model="filterTag">
       <option value="">全部标签</option>
@@ -126,7 +126,7 @@ watch(filterTag, load)
       @click="openEdit(c)"
     >
       <div class="card-main">
-        <span class="card-icon">{{ conclusionIcon(c.status) }}</span>
+        <span class="card-icon"><i :class="conclusionDot(c.status)" /></span>
         <div>
           <div class="card-title">{{ c.title }}</div>
           <div v-if="c.description" class="card-desc">{{ truncate(c.description) }}</div>

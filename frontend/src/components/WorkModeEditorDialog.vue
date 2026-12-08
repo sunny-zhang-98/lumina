@@ -207,7 +207,7 @@ defineExpose({ snapshot })
           :key="n"
           :class="['wm-tool', { auto: autoRun[n] }]"
         >
-          <button class="wm-tool-del" title="移除" @click="removeTool(n)">✕</button>
+          <button class="wm-tool-del" title="移除" @click="removeTool(n)"><Icon name="close" :size="12" /></button>
           <code class="wm-tool-name">{{ n }}</code>
           <span v-if="isOffline(n)" class="wm-tool-offline">离线</span>
           <button

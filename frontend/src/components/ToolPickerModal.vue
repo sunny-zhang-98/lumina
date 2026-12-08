@@ -354,14 +354,14 @@ const detailRequired = computed(() => detailParams.value.filter((p) => p.require
     <div class="modal-card">
 
         <div class="modal-search" v-if="!detail">
-          <span class="search-icon">🔍</span>
+          <span class="search-icon"><Icon name="search" :size="14" /></span>
           <input
             v-model="keyword"
             class="search-input"
             placeholder="搜索工具名 / 中文名 / 分组 / 描述…"
             autofocus
           />
-          <button v-if="keyword" class="search-clear" @click="keyword = ''">✕</button>
+          <button v-if="keyword" class="search-clear" @click="keyword = ''"><Icon name="close" :size="12" /></button>
         </div>
 
         <!-- ── 列表态：左侧服务导航 + 右侧工具清单 ──────────────────── -->

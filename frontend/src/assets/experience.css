@@ -113,6 +113,25 @@ input:focus, select:focus, textarea:focus {
   box-shadow: var(--ds-shadow-card);
 }
 .card-list { display: flex; flex-direction: column; gap: 0.35rem; }
+
+/* 状态圆点：替代原来的状态表情字符，颜色见 shared.ts 的 GOAL_STATUS_COLOR */
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ds-text-dim);
+}
+.status-open { background: var(--ds-text-dim); }
+.status-doing { background: var(--ds-primary, #4f8cff); }
+.status-done,
+.status-verified { background: var(--ds-success); }
+.status-dropped { background: var(--ds-warning); }
+.status-unverified {
+  background: transparent;
+  border: 1px solid var(--ds-text-dim);
+}
 .card-item {
   display: flex; align-items: center; justify-content: space-between;
   background: var(--ds-surface); border-radius: var(--ds-r-md); padding: 0.7rem 1rem;

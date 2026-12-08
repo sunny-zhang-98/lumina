@@ -103,8 +103,8 @@ function pick(full: string): void {
     <div v-if="visible" class="modal-overlay" @click.self="close">
       <div class="modal-card">
         <div class="modal-header">
-          <h2>👁️ 添加状态</h2>
-          <button class="btn-close" @click="close">✕</button>
+          <h2>添加状态</h2>
+          <button class="btn-close" @click="close"><Icon name="close" :size="14" /></button>
         </div>
 
         <div class="modal-search">

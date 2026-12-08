@@ -521,7 +521,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
         <ul class="mode-list">
           <li v-for="m in modes" :key="m.id" class="mode-item">
             <span class="mode-name" :title="m.id">{{ m.name }}</span>
-            <button type="button" class="mode-edit" title="编辑此模式" @click="openModeEditor(m.id)">✏️</button>
+            <button type="button" class="mode-edit" title="编辑此模式" @click="openModeEditor(m.id)"><Icon name="edit" :size="12" /></button>
           </li>
           <li v-if="modes.length === 0" class="modes-hint">还没有模式。</li>
         </ul>
@@ -561,10 +561,10 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
               class="btn"
               title="编辑选中的模式"
               @click="openModeEditor(String(form.config.mode_id ?? ''))"
-            >✏️ 编辑</button>
+            ><Icon name="edit" :size="12" /> 编辑</button>
           </div>
           <div v-if="!metaEnabled" class="modes-hint">
-            ⚠️ 这份 SOP 没开「元工具」，模型看不见 tool.invoke —— 这个节点切了也不会有任何效果。
+            <Icon name="warnFilled" :size="12" /> 这份 SOP 没开「元工具」，模型看不见 tool.invoke —— 这个节点切了也不会有任何效果。
           </div>
         </label>
 

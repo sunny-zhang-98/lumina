@@ -142,7 +142,7 @@ defineExpose({ open })
     :visible="visible"
     :error="error"
     :saving="saving"
-    :title="editId !== null ? '✏️ 编辑目标' : '＋ 新目标'"
+    :title="editId !== null ? '编辑目标' : '＋ 新目标'"
     @close="visible = false"
     @submit="save"
   >

@@ -105,7 +105,7 @@ defineExpose({ open })
     :visible="visible"
     :error="error"
     :saving="saving"
-    :title="editId !== null ? '✏️ 编辑结论' : '＋ 添加结论'"
+    :title="editId !== null ? '编辑结论' : '＋ 添加结论'"
     @close="visible = false"
     @submit="save"
   >
@@ -123,7 +123,7 @@ defineExpose({ open })
           class="chip"
           :class="{ active: status === 'verified' }"
           @click="changeStatus('verified')"
-        >✅ 已验证</button>
+        ><Icon name="checkCircle" :size="12" /> 已验证</button>
       </div>
     </div>
 

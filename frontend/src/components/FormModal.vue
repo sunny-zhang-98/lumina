@@ -29,7 +29,7 @@ function onOverlayClick(): void {
     <div class="modal-card" :class="`size-${size ?? 'md'}`">
       <div class="modal-header">
         <h2>{{ title }}</h2>
-        <button class="btn-close" @click="emit('close')">✕</button>
+        <button class="btn-close" @click="emit('close')"><Icon name="close" :size="14" /></button>
       </div>
 
       <div class="modal-body">

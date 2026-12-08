@@ -97,7 +97,7 @@ watch(open, (v) => { if (!v) error.value = '' })
       :title="modelValue || '未设置工作目录 —— 文件与命令工具不可用'"
       @click="openPicker"
     >
-      <span class="ws-icon">📁</span>
+      <span class="ws-icon"><Icon name="folder" :size="13" /></span>
       <span class="ws-path">{{ shortPath || '选择工作目录' }}</span>
       <span v-if="modelValue" class="ws-clear" title="清空（本机工具将不可用）" @click.stop="clear">×</span>
     </button>
@@ -112,7 +112,7 @@ watch(open, (v) => { if (!v) error.value = '' })
 
         <div class="ws-nav">
           <button class="ws-btn" :disabled="!listing?.parent" title="上一层" @click="goUp">↑</button>
-          <button class="ws-btn" title="回 home" @click="goHome">🏠</button>
+          <button class="ws-btn" title="回 home" @click="goHome"><Icon name="home" :size="13" /></button>
           <input
             v-model="pathInput"
             class="ws-input"
@@ -133,7 +133,7 @@ watch(open, (v) => { if (!v) error.value = '' })
               @click="browse(d.path)"
               @dblclick="choose(d.path)"
             >
-              <span class="ws-item-icon">📁</span>
+              <span class="ws-item-icon"><Icon name="folder" :size="12" /></span>
               <span class="ws-item-name">{{ d.name }}</span>
             </button>
             <div v-if="listing.dirs.length === 0" class="ws-empty">这个目录下没有子目录</div>

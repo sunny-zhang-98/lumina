@@ -51,7 +51,7 @@ const modeName = computed(() => {
         title="编辑节点"
         @pointerdown.stop
         @click.stop="emit('edit')"
-      >✏️</button>
+      ><Icon name="edit" :size="12" /></button>
     </div>
     <div class="flow-preview">{{ modeName }}</div>
     <Handle type="source" :position="Position.Right" />

@@ -11,16 +11,16 @@ defineProps<{
 }>()
 
 const LEVELS = [
-  { key: 'urgency', icon: '🔥', label: '紧急度' },
-  { key: 'importance', icon: '⭐', label: '重要度' },
-  { key: 'difficulty', icon: '🧗', label: '难度' },
+  { key: 'urgency', icon: 'urgent', label: '紧急度' },
+  { key: 'importance', icon: 'star', label: '重要度' },
+  { key: 'difficulty', icon: 'difficulty', label: '难度' },
 ] as const
 </script>
 
 <template>
   <span class="level-badges">
     <span v-for="lv in LEVELS" :key="lv.key" class="level-badge" :title="lv.label">
-      {{ lv.icon }}<span class="level-block">
+      <Icon :name="lv.icon" :size="12" /><span class="level-block">
         <i
           v-for="n in 5"
           :key="n"

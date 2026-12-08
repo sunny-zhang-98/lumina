@@ -1,27 +1,17 @@
 // 经验系统前端的共用小工具。对应原版后端注入的 STATUS_ICON / CONCLUSION_ICON
 // 和 EJS 模板里的各种格式化。
-
-/** 结论状态图标。对应原版 `CONCLUSION_ICON`。 */
-export const CONCLUSION_ICON: Record<string, string> = {
-  unverified: '⬜',
-  verified: '✅',
-}
-
-export function conclusionIcon(status: string): string {
-  return CONCLUSION_ICON[status] ?? '⬜'
-}
+//
+// 状态一律用 CSS 圆点（.status-dot，样式在 assets/experience.css），不用表情字符：
+// 表情在不同平台字重/颜色都不一样，混在正文里很脏。
 
 export const CONCLUSION_STATUS_LABEL: Record<string, string> = {
   unverified: '未验证',
   verified: '已验证',
 }
 
-/** 目标状态图标。open / doing / done / dropped。 */
-export const GOAL_ICON: Record<string, string> = {
-  open: '⚪',
-  doing: '🟡',
-  done: '🟢',
-  dropped: '⚫',
+/** 结论状态圆点 class。未验证=灰，已验证=绿。 */
+export function conclusionDot(status: string): string {
+  return `status-dot status-${status === 'verified' ? 'verified' : 'unverified'}`
 }
 
 export const GOAL_STATUS_LABEL: Record<string, string> = {
@@ -40,8 +30,10 @@ export const GOAL_STATUS_COLOR: Record<string, string> = {
   planned: 'var(--ds-text-dim)',
 }
 
-export function goalIcon(status: string): string {
-  return GOAL_ICON[status] ?? '⚪'
+/** 目标状态圆点 class。颜色与 GOAL_STATUS_COLOR 同源，避免两处对不上。 */
+export function goalDot(status: string): string {
+  const key = GOAL_STATUS_LABEL[status] ? status : 'open'
+  return `status-dot status-${key}`
 }
 
 /** 把匹配分/相关度转成百分比字符串，如 0.923 → "92%"。对应原版 `(score*100).toFixed(0)}%`。 */

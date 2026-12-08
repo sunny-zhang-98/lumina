@@ -663,7 +663,7 @@ registerCommands(
 
 <template>
   <div class="graph-head">
-    <h1>🎯 目标图</h1>
+    <h1>目标图</h1>
     <nav v-if="currentParentId !== null" class="crumbs">
       <a href="#" @click.prevent="goToLayer(null)">全部</a>
       <template v-for="(g, i) in visibleCrumbs" :key="g.id">
@@ -688,21 +688,21 @@ registerCommands(
   <div v-if="ready" class="graph-wrap">
     <div class="graph-tools">
       <button class="btn btn-ghost search-btn" @click="searchOpen = true">
-        🔍 搜索目标 <kbd>/</kbd>
+        <Icon name="search" :size="13" /> 搜索目标 <kbd>/</kbd>
       </button>
       <label class="toggle"><input v-model="hideDoneGoals" type="checkbox" @change="relayout" /> 隐藏已完成目标 <kbd>d</kbd></label>
-      <button class="btn btn-ghost" @click="relayout">🪄 自动布局 <kbd>a</kbd></button>
+      <button class="btn btn-ghost" @click="relayout"><Icon name="magic" :size="13" /> 自动布局 <kbd>a</kbd></button>
       <button
         class="btn btn-sm"
         :class="viewMode === 'list' ? 'btn-ghost' : 'btn-primary'"
         @click="setViewMode(viewMode === 'graph' ? 'list' : 'graph')"
-      >{{ viewMode === 'graph' ? '📄 列表' : '🗺 图' }}</button>
+      ><Icon :name="viewMode === 'graph' ? 'list' : 'target'" :size="13" /> {{ viewMode === 'graph' ? '列表' : '图' }}</button>
       <template v-if="selectedDep">
         <button class="btn btn-primary" @click="depToParent">↳ 改为子目标</button>
         <button class="btn btn-ghost" @click="selectedDep = null">取消</button>
       </template>
       <template v-else-if="selectedGoalId !== null">
-        <button class="btn btn-primary" @click="promoteSibling">⬆ 提到同级并反转依赖</button>
+        <button class="btn btn-primary" @click="promoteSibling"><Icon name="up" :size="13" /> 提到同级并反转依赖</button>
       </template>
       <button class="btn btn-primary" @click="openGoalModal()">＋ 新目标</button>
     </div>

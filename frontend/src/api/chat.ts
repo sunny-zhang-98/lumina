@@ -968,7 +968,7 @@ export interface ChatCallbacks {
   /**
    * 插件实例上下线 / 改名。
    *
-   * ⚠️ 这个事件**只在一次对话的流里**到达 —— 没有对话在流式传输时它等于不存在。
+   * 注意：这个事件**只在一次对话的流里**到达 —— 没有对话在流式传输时它等于不存在。
    * 所以面板的实时性不能只靠它，轮询才是真正的刷新机制，这里只是让它更跟手。
    */
   onPluginStatus: (event: PluginStatusEvent) => void
@@ -976,7 +976,7 @@ export interface ChatCallbacks {
    * 本轮**被中断**（撞上信任度上限，或流没有给出结束标记）。
    *
    * 与 `onError` 分开：这不是错误，是「模型按你给的预算停下了」，
-   * 界面该给的是「继续」的入口，而不是一个 ❌。
+   * 界面该给的是「继续」的入口，而不是一个错误提示。
    */
   onTruncated: (level: number, maxTokens: number, reason: string) => void
   /**

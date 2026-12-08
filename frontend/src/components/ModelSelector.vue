@@ -35,7 +35,7 @@ function toggle() {
 <template>
   <div class="model-selector">
     <button class="selector-btn" @click="toggle" title="切换模型">
-      <span class="model-icon">🧠</span>
+      <span class="model-icon"><Icon name="agent" :size="14" /></span>
       <span class="model-label">{{ currentModel.model }}</span>
       <span class="arrow" :class="{ up: open }">▾</span>
     </button>

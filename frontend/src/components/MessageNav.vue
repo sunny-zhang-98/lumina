@@ -284,7 +284,7 @@ function summarizeToHere(): void {
         :class="{ active: onlyInContext }"
         title="只显示这次会进上下文的消息（超出窗口和排除的都隐藏）"
         @click="emit('toggleOnlyInContext')"
-      >👁 {{ onlyInContext ?  '全部' : '渲染视图'  }}</button>
+      ><Icon name="view" :size="13" /> {{ onlyInContext ? '全部' : '渲染视图' }}</button>
     </div>
   </aside>
 </template>
