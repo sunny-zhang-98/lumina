@@ -1709,6 +1709,25 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="messages-wrap">
+        <!--
+          消息目录：浮在消息区右侧，默认收成一条窄竖条，鼠标移入展开。
+          放在 `messages-wrap` 里而不是 `.app-layout` 下 —— 它是浮动层，不该
+          参与 flex 横向分配，否则小屏下会一直吃掉对话区的宽度。
+        -->
+        <MessageNav
+          :messages="navMessages"
+          :winFrom="winFrom"
+          :totalTurns="totalTurns"
+          :turnTokens="turnTokens"
+          :winSummarize="winSummarize"
+          :onlyInContext="onlyInContext"
+          :statuses="navStatuses"
+          @scrollTo="scrollToMessage"
+          @setWindows="handleSetWindows"
+          @bulkAction="handleBulkAction"
+          @toggleOnlyInContext="onlyInContext = !onlyInContext"
+        />
+
         <!-- 本轮报错：错误事件在这里显形。以前只进 `run.error`，界面无一处读取。 -->
         <div v-if="runError" class="run-error">
           <span class="run-error__icon">⚠️</span>
@@ -1964,21 +1983,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </main>
-
-    <!-- ═══ RIGHT: Message Nav ═══ -->
-    <MessageNav
-      :messages="navMessages"
-      :winFrom="winFrom"
-      :totalTurns="totalTurns"
-      :turnTokens="turnTokens"
-      :winSummarize="winSummarize"
-      :onlyInContext="onlyInContext"
-      :statuses="navStatuses"
-      @scrollTo="scrollToMessage"
-      @setWindows="handleSetWindows"
-      @bulkAction="handleBulkAction"
-      @toggleOnlyInContext="onlyInContext = !onlyInContext"
-    />
 
     <!-- ═══ 会话列表弹窗（s）═══ -->
     <!--
@@ -2273,12 +2277,15 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* 消息目录（MessageNav）绝对定位的基准 */
+  isolation: isolate;
 }
 
 .messages {
   flex: 1;
   overflow-y: auto;
-  padding: 16px;
+  /* 右边留出消息目录的宽度：它浮在消息区上，不留白的话文字会被横条压住 */
+  padding: 16px 76px 16px 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -2287,7 +2294,7 @@ onBeforeUnmount(() => {
 /* 「回到底部」浮标：钉在消息区右下角，不随内容滚动 */
 .scroll-to-bottom {
   position: absolute;
-  right: 18px;
+  right: 78px;
   bottom: 14px;
   width: 36px;
   height: 36px;

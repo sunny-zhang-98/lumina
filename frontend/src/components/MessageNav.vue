@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import type { Message, MessageAction } from '@/api/chat'
 
 const props = defineProps<{
@@ -34,30 +34,52 @@ const selectedIds = ref<Set<string>>(new Set())
 /** 目录列表的滚动容器：轮次一多就撑出滚动条，要贴到最新那一轮。 */
 const listEl = ref<HTMLElement | null>(null)
 
-// ── 拖动调宽 ────────────────────────────────────────────────────────────────
-// 从右往左拖 = 变宽，所以偏移量取负。
-const MIN_W = 320
-const MAX_W = 640
-const panelWidth = ref(360)
-const dragging = ref(false)
+// ── 折叠 / 展开 ─────────────────────────────────────────────────────────────
+//
+// 目录浮在消息列表右侧。展开显示内容，收起只剩右边的横条。
+//
+// 面板宽度**由内容决定**（`max-content`）：内容在就宽，内容没了就只剩横条宽，
+// 且始终贴右 —— 所以横条那一列的位置在任何状态下都不动。
+//
+// 进出都给延迟、且**离开比进入长**：进入要快（用户已经表达意图了），离开要慢
+// ——鼠标从横条挪进面板的途中会短暂离开根元素，没有余量的话面板会闪一下再弹
+// 回来。250ms 足够穿过缝隙，又短到不会让人觉得「怎么还不收」。
+const HOVER_IN_MS = 150
+const HOVER_OUT_MS = 250
 
-function startResize(e: MouseEvent): void {
-  const startX = e.clientX
-  const startW = panelWidth.value
-  dragging.value = true
+const expanded = ref(false)
+let hoverTimer: ReturnType<typeof setTimeout> | null = null
 
-  const onMove = (ev: MouseEvent) => {
-    const next = startW - (ev.clientX - startX)
-    panelWidth.value = Math.min(MAX_W, Math.max(MIN_W, next))
+function clearHoverTimer(): void {
+  if (hoverTimer !== null) {
+    clearTimeout(hoverTimer)
+    hoverTimer = null
   }
-  const onUp = () => {
-    dragging.value = false
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
-  }
-  window.addEventListener('mousemove', onMove)
-  window.addEventListener('mouseup', onUp)
 }
+
+function onEnter(): void {
+  clearHoverTimer()
+  hoverTimer = setTimeout(() => {
+    expanded.value = true
+    hoverTimer = null
+  }, HOVER_IN_MS)
+}
+
+function onLeave(): void {
+  clearHoverTimer()
+  hoverTimer = setTimeout(() => {
+    expanded.value = false
+    hoverTimer = null
+  }, HOVER_OUT_MS)
+}
+
+// 收起时清掉拖选：选区在面板里，面板一藏用户看不见它，
+// 却还挂在那儿等下一次「排除至此」—— 那是会误伤的隐形状态。
+watch(expanded, open => {
+  if (!open) selectedIds.value = new Set()
+})
+
+onBeforeUnmount(clearHoverTimer)
 
 const userMessages = computed(() =>
   // 不用再操心「后端把工具返回存成了 role='user'」—— 那是数据库的行布局，
@@ -184,15 +206,12 @@ function summarizeToHere(): void {
 </script>
 
 <template>
-  <aside class="nav-panel" :style="{ width: panelWidth + 'px' }">
-    <div
-      class="nav-resize"
-      :class="{ dragging }"
-      title="拖动调宽"
-      @mousedown="startResize"
-    ></div>
-    <div class="nav-body">
-    <div class="nav-header">📑 消息目录</div>
+  <aside
+    class="nav-panel"
+    :class="{ expanded }"
+    @mouseenter="onEnter"
+    @mouseleave="onLeave"
+  >
     <div class="nav-list" v-if="userMessages.length" ref="listEl">
       <div
         v-for="(msg, i) in userMessages"
@@ -200,29 +219,34 @@ function summarizeToHere(): void {
         class="nav-item"
         :class="{ selected: selectedIds.has(msg.id) }"
         :data-msg-id="msg.id"
-        title="单击选中这一轮（再点取消）；按住拖到另一行 = 区间多选"
-        @mousedown="onItemDown($event, msg)"
+        :title="expanded
+          ? '单击选中这一轮（再点取消）；按住拖到另一行 = 区间多选'
+          : `第 ${i + 1} 轮 · ${statusLabel(statuses[msg.id] ?? 'original')}`"
+        @mousedown="expanded && onItemDown($event, msg)"
       >
-        <span
-          class="nav-index"
-          :class="{ 'idx-exclude': i + 1 <= winFrom, 'idx-summary': i + 1 > winFrom && i + 1 <= winSummarize }"
-        >{{ i + 1 }}</span>
-        <span class="nav-preview">{{ getPreview(msg) }}</span>
-        <span v-if="turnTokens[msg.id] !== undefined" class="nav-tokens" title="这一轮自身内容的 token 估算">{{ formatTokens(turnTokens[msg.id] ?? 0) }}</span>
-        <span
-          v-if="statuses[msg.id]"
-          class="nav-status"
-          :class="statuses[msg.id]"
-        >{{ statusLabel(statuses[msg.id] ?? '') }}</span>
+        <!-- 左列：序号 / 预览 / token / 状态，折叠时整块隐藏 -->
+        <span class="nav-main">
+          <span
+            class="nav-index"
+            :class="{ 'idx-exclude': i + 1 <= winFrom, 'idx-summary': i + 1 > winFrom && i + 1 <= winSummarize }"
+          >{{ i + 1 }}</span>
+          <span class="nav-preview">{{ getPreview(msg) }}</span>
+          <span v-if="turnTokens[msg.id] !== undefined" class="nav-tokens" title="这一轮自身内容的 token 估算">{{ formatTokens(turnTokens[msg.id] ?? 0) }}</span>
+          <span
+            v-if="statuses[msg.id]"
+            class="nav-status"
+            :class="statuses[msg.id]"
+          >{{ statusLabel(statuses[msg.id] ?? '') }}</span>
+        </span>
+        <!-- 右列：横条。永远在这一列，位置不随状态变 -->
+        <span class="nav-bar" :class="statuses[msg.id] ?? 'original'"></span>
       </div>
     </div>
     <div v-else class="nav-empty">暂无用户消息</div>
 
-    <!-- 拖选出来的区间：批量改标记 -->
+    <!-- 拖选出来的区间：批量改标记。折叠时选中已被清空，不会渲染 -->
     <div v-if="selectedIds.size" class="nav-bulk">
-      <span class="bulk-count">已选 {{ selectedIds.size }} 轮（{{ selectedIds.size === 1 ? '' : '第 ' }}{{
-        [...selectedIds].map(id => userMessages.findIndex(m => m.id === id) + 1).filter(n => n > 0).sort((a, b) => a - b).join('、')
-      }} 轮）</span>
+      <span class="bulk-count">已选 {{ selectedIds.size }} 轮</span>
       <div class="bulk-btns">
         <button
           v-for="(label, key) in bulkLabel"
@@ -236,11 +260,11 @@ function summarizeToHere(): void {
       </div>
     </div>
 
-    <!-- 上下文窗口控制器：排除边界（简写终点保持原值）+ 只看未排除 -->
+    <!-- 上下文窗口控制器 -->
     <div class="nav-controls">
-      <div class="ctrl-total">
+      <span class="ctrl-total">
         <b>{{ winFrom }}</b> 前排除 ／ 简写止 <b>{{ winSummarize }}</b> ／ 共 <b>{{ totalTurns }}</b> 轮
-      </div>
+      </span>
       <div class="bulk-btns">
         <button
           class="action-chip chip-danger"
@@ -260,48 +284,51 @@ function summarizeToHere(): void {
         :class="{ active: onlyInContext }"
         title="只显示这次会进上下文的消息（超出窗口和排除的都隐藏）"
         @click="emit('toggleOnlyInContext')"
-      >👁 {{ onlyInContext ? '只看未排除' : '显示全部' }}</button>
-    </div>
+      >👁 {{ onlyInContext ?  '全部' : '渲染视图'  }}</button>
     </div>
   </aside>
 </template>
 
 <style scoped>
 .nav-panel {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: row;
-  background: var(--ds-surface);
-  overflow: hidden;
-}
-
-/* 拖动手柄：贴在面板左沿，抓它调宽度。默认几乎看不见，悬停 / 拖动时点亮。 */
-.nav-resize {
-  width: 5px;
-  flex-shrink: 0;
-  cursor: col-resize;
-  background: transparent;
-  transition: background 0.15s;
-}
-.nav-resize:hover,
-.nav-resize.dragging {
-  background: var(--ds-primary);
-}
-
-.nav-body {
-  flex: 1;
-  min-width: 0;
+  /* 浮在消息区右侧。宽度由内容决定：展开是完整面板宽，收起只剩横条宽。 */
+  position: absolute;
+  top: 0;
+  right: 10px;
+  bottom: 0;
+  z-index: 30;
   display: flex;
   flex-direction: column;
+  width: max-content;
+  max-width: min(640px, 60vw);
 }
 
-.nav-header {
+.nav-panel.expanded {
+  background: var(--ds-surface);
+  border-left: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-md) 0 0 var(--ds-r-md);
+  box-shadow: var(--ds-shadow-float);
+}
+
+.nav-rail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 16px;
+  border-bottom: 1px solid var(--ds-border);
+  flex-shrink: 0;
   font-size: 0.9rem;
   font-weight: 600;
   color: var(--ds-text-strong);
-  border-bottom: 1px solid var(--ds-border);
-  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.rail-count {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 400;
+  font-family: var(--ds-font-mono);
+  color: var(--ds-text-dim);
 }
 
 .nav-list {
@@ -311,13 +338,26 @@ function summarizeToHere(): void {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  /* 这些行是目录项，点/拖用来选轮次，不能让浏览器顺手选中文字 */
+  user-select: none;
 }
 
+/* ── 行 ──────────────────────────────────────────────────────────────────
+   固定高度 + 两列 flex：左边内容，右边横条。
+   内容在就占宽度，内容没了（折叠）就只剩横条那一列 —— 面板跟着变窄，
+   但横条贴着右边，所以位置一直不变。
+
+   折叠时**不改 padding**：横条靠 `margin-left: auto` 贴右，一旦收掉
+   左右内边距，横条离面板右沿的距离就和展开态对不上了。只隐藏内容即可。 */
 .nav-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  height: 38px;
+  /* 关键：不让 flex 容器压扁行高。不加这条的话，行数超过面板高度时
+     每行会被均匀压扁，而不是出现滚动条 */
+  flex-shrink: 0;
+  padding: 0 0 0 10px;
   border-radius: var(--ds-r-sm);
   cursor: pointer;
   font-size: 0.82rem;
@@ -326,6 +366,59 @@ function summarizeToHere(): void {
   border: 1px solid transparent;
 }
 
+.nav-panel:not(.expanded) .nav-item {
+  cursor: default;
+}
+
+/* 左列：几个元素横排，定宽 260px；超出省略 */
+.nav-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 260px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+/* 折叠时只藏内容，别的都不动 */
+.nav-panel:not(.expanded) .nav-main {
+  display: none;
+}
+
+/* 折叠时这些块整体隐藏 */
+.nav-panel:not(.expanded) .nav-empty,
+.nav-panel:not(.expanded) .nav-controls {
+  display: none;
+}
+
+/* 折叠时标题**占位但看不见**，不能用 display:none ——
+   横条是按行流排下来的，标题一消失整列横条就整体上移，
+   和展开态对不上，鼠标扫过去位置是飘的。
+   用 visibility 保住高度，横条那一列在任何状态下都对齐。 */
+.nav-panel:not(.expanded) .nav-rail-head {
+  visibility: hidden;
+  width: 0;
+}
+
+/* 折叠时横条是唯一的可视内容，鼠标图标给整块面板 */
+.nav-panel:not(.expanded) {
+  cursor: pointer;
+}
+
+/* 横条：靠右。`margin-left: auto` 把它顶到行尾 */
+.nav-bar {
+  width: 24px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ds-border-strong);
+}
+
+.nav-bar.exclude { background: var(--ds-danger); }
+.nav-bar.summarize { background: var(--ds-warning); }
+.nav-bar.compress { background: var(--ds-primary); }
+.nav-bar.keep { background: var(--ds-success); }
+
+.nav-item:hover,
 .nav-item.selected {
   background: var(--ds-primary-bg);
   border-color: var(--ds-primary);
@@ -339,9 +432,16 @@ function summarizeToHere(): void {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  background: var(--ds-surface-2);
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
-.bulk-count { font-size: 0.72rem; color: var(--ds-text-soft); }
+.bulk-count {
+  font-size: 0.72rem;
+  color: var(--ds-text-soft);
+  /* 轮次一多这行会很长，撑爆面板 —— 允许折行 */
+  word-break: break-word;
+}
 .bulk-btns { display: flex; flex-wrap: wrap; gap: 4px; }
 
 /* 批量条里的 chip 复用消息气泡那套样式（这里没有气泡，给个本地版本） */
@@ -382,11 +482,6 @@ function summarizeToHere(): void {
 }
 .action-chip.chip-accent:hover:not(:disabled) {
   background: var(--ds-primary-bg);
-}
-
-.nav-item:hover {
-  background: var(--ds-primary-bg);
-  border-color: var(--ds-primary);
 }
 
 .nav-index {
