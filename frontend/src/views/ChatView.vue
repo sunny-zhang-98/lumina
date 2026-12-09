@@ -7,6 +7,7 @@ import {
   type Branch,
   type ContextEntry,
   createBranch,
+  createSession,
   EMPTY_USAGE,
   fetchContextTokens,
   fetchPlugins,
@@ -1047,18 +1048,16 @@ async function handleSelectSession(sid: string): Promise<boolean> {
  * 早先那条 `startRoleFlow` 是给「先建空会话、再挂流」的旧模型用的，现在
  * 那套接口已经删了。
  */
-async function handleCreateSession(sopName: string, title: string): Promise<void> {
+async function handleCreateSession(
+  sopName: string,
+  title: string,
+  workspaceRoot: string | null = null,
+): Promise<void> {
   if (creatingSession.value) return
 
   creatingSession.value = true
   try {
-    const res = await fetch('/api/sessions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sop_name: sopName, title }),
-    })
-    if (!res.ok) throw new Error(await res.text())
-    const session = (await res.json()) as { id: string }
+    const session = await createSession({ sopName, title, workspaceRoot })
 
     const ok = await handleSelectSession(session.id)
     if (!ok) throw new Error('会话创建后加载失败')

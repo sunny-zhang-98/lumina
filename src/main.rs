@@ -556,6 +556,8 @@ async fn main() {
         // 选工作目录用的只读目录浏览。**不受会话沙箱限制** —— 选目录的时候
         // 恰恰还没有目录。详见 `api/fs.rs` 的模块头。
         .route("/api/fs/list", get(api::fs::list_dirs))
+        // 同一套「不受沙箱限制」的只读通路，给选目录弹层顶部的「最近使用」用。
+        .route("/api/fs/recent", get(api::fs::recent_dirs))
         .route(
             "/api/sessions/{id}/turns",
             get(api::sessions::list_session_turns),

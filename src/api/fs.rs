@@ -103,6 +103,33 @@ pub(crate) async fn list_dirs(
     })))
 }
 
+/// 最近用过的目录最多给几个。再多也翻不到，反而把常用的挤出视野。
+const RECENT_LIMIT: u64 = 12;
+
+/// GET /api/fs/recent — 最近用过的工作目录，按最近活动倒序；没有时 `[]`。
+pub(crate) async fn recent_dirs(
+    axum::extract::State(state): axum::extract::State<std::sync::Arc<crate::AppState>>,
+) -> Result<axum::Json<Value>, String> {
+    let rows = crate::repositories::session::SessionRepository::recent_workspaces(
+        &state.sea_db,
+        RECENT_LIMIT,
+    )
+    .await
+    .map_err(|e| format!("db: {e}"))?;
+
+    Ok(axum::Json(json!(keep_existing(rows))))
+}
+
+/// 剔除已经不存在的目录 —— 留着它只会让用户点一下收获一句报错。
+/// 只判 `is_dir`，**不 canonicalize**：存的就是用户当初选的路径。
+fn keep_existing(
+    rows: Vec<crate::repositories::session::RecentWorkspace>,
+) -> Vec<crate::repositories::session::RecentWorkspace> {
+    rows.into_iter()
+        .filter(|r| Path::new(&r.path).is_dir())
+        .collect()
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct ListQuery {
     path: Option<String>,
@@ -253,6 +280,24 @@ mod tests {
 
         let v = list(link.to_str().unwrap()).await;
         assert_eq!(v["path"].as_str().unwrap(), real.to_str().unwrap());
+    }
+
+    /// 已删掉的目录不能露出来：点一下就是一句报错，比不显示更烦人。
+    #[tokio::test]
+    async fn recent_drops_vanished_dirs() {
+        use crate::repositories::session::RecentWorkspace;
+
+        let d = tmpdir("recent");
+        let gone = d.join("gone");
+        let mk = |p: &Path, uses: i64| RecentWorkspace {
+            path: p.to_string_lossy().into_owned(),
+            last_used: chrono::Utc::now(),
+            uses,
+        };
+
+        let out = keep_existing(vec![mk(&d, 2), mk(&gone, 1)]);
+        let paths: Vec<&str> = out.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, vec![d.to_str().unwrap()], "不存在的目录应被剔除");
     }
 
     #[test]

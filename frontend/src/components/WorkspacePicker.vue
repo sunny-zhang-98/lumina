@@ -10,7 +10,7 @@
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { listDirs, lastBrowsedPath, type DirListing } from '@/api/fs'
+import { listDirs, recentDirs, lastBrowsedPath, type DirListing, type RecentDir } from '@/api/fs'
 
 const props = defineProps<{
   /** 当前工作目录。null = 没设，本机工具不可用 */
@@ -26,6 +26,20 @@ const error = ref('')
 const listing = ref<DirListing | null>(null)
 /** 手输框里的内容。和列表分开，免得每敲一个字就打一次接口 */
 const pathInput = ref('')
+/** 最近用过的目录（来自后端会话表）。空则不显示这一块 */
+const recent = ref<RecentDir[]>([])
+
+/**
+ * 拉「最近使用」。**失败就静默留空** —— 它只是个快捷入口，为了它弹一句
+ * 红字，比没有它更打扰。
+ */
+async function loadRecent(): Promise<void> {
+  try {
+    recent.value = await recentDirs()
+  } catch {
+    recent.value = []
+  }
+}
 
 /** 目录名太长时中间省略，保住头尾 —— 尾部才是能区分不同目录的部分 */
 const shortPath = computed(() => {
@@ -56,6 +70,8 @@ async function browse(path?: string | null): Promise<void> {
 function openPicker(): void {
   if (props.disabled) return
   open.value = true
+  // 快捷入口和目录列表各拉各的：最近使用挂了不该拖住浏览
+  void loadRecent()
   // 已经设过就从当前目录开始，否则从上次浏览到的地方（最终回落到 home）
   void browse(props.modelValue ?? lastBrowsedPath.value)
 }
@@ -117,11 +133,29 @@ watch(open, (v) => { if (!v) error.value = '' })
             v-model="pathInput"
             class="ws-input"
             placeholder="输入路径后回车，支持 ~"
-            @keydown.enter="goto"
+            @keydown.enter.stop="goto"
           />
         </div>
 
         <div v-if="error" class="ws-error">{{ error }}</div>
+
+        <!--
+          最近用过：点一下直接选中。放在浏览列表**上面** —— 它的用处就是
+          省掉浏览这一步，塞在底下等于没做。
+        -->
+        <div v-if="recent.length" class="ws-recent">
+          <div class="ws-recent-title">最近使用</div>
+          <button
+            v-for="r in recent"
+            :key="r.path"
+            class="ws-recent-item"
+            :title="`${r.path}（${r.uses} 个会话用过）`"
+            @click="choose(r.path)"
+          >
+            <span class="ws-recent-icon"><Icon name="folder" :size="12" /></span>
+            <span class="ws-recent-path">{{ r.path }}</span>
+          </button>
+        </div>
 
         <div class="ws-list">
           <div v-if="loading" class="ws-empty">加载中…</div>
@@ -224,6 +258,30 @@ watch(open, (v) => { if (!v) error.value = '' })
 }
 
 .ws-list { flex: 1; overflow-y: auto; padding: 6px; }
+
+.ws-recent {
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--ds-border);
+  /* 最多占三成高度：它是捷径，不能把「接着浏览」挤出去 */
+  max-height: 30%;
+  overflow-y: auto;
+}
+.ws-recent-title {
+  padding: 0 4px 4px;
+  font-size: .7rem; color: var(--ds-text-dim);
+}
+.ws-recent-item {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 5px 8px; background: none; border: none; border-radius: var(--ds-r-sm);
+  color: var(--ds-text); font: inherit; font-size: .78rem;
+  text-align: left; cursor: pointer;
+}
+.ws-recent-item:hover { background: var(--ds-surface-3); }
+.ws-recent-icon { flex: none; opacity: .7; }
+.ws-recent-path {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--ds-font-mono);
+}
 
 .ws-item {
   display: flex; align-items: center; gap: 8px; width: 100%;

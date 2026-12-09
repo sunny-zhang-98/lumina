@@ -17,6 +17,21 @@ pub(crate) struct CreateSessionBody {
     sop_name: Option<String>,
     /// 用户自填的会话标题。缺省 = 留空，等第一条消息自动补。
     title: Option<String>,
+    /// 建会话时顺手定下的工作目录。缺省 / 空串 = 不设 → 本机工具不可用。
+    /// 放在这里是因为「建完第一轮就调工具」是常见用法，忘了选会让整轮工具全废。
+    workspace_root: Option<String>,
+}
+
+/// 校验工作目录：只判存在性，**不 canonicalize** —— 存的就是用户原样输入的
+/// 路径，沙箱每次调用时自己 canonicalize，符号链接改了指向下次就跟着变。
+fn ensure_dir(root: &str) -> Result<(), String> {
+    if root.trim().is_empty() {
+        return Err("工作目录不能是空字符串（不设目录请直接不传）".to_string());
+    }
+    if !std::path::Path::new(root).is_dir() {
+        return Err(format!("`{root}` 不是一个存在的目录"));
+    }
+    Ok(())
 }
 
 /// GET /api/sessions
@@ -181,10 +196,7 @@ pub(crate) async fn set_live(
         // 而且失效原因会以「没有工作目录」的形式出现在模型那边，很难查。
         // 清空（None）不需要校验。
         if let Some(root) = &v {
-            let p = std::path::Path::new(root);
-            if !p.is_dir() {
-                return Err(format!("`{root}` 不是一个存在的目录"));
-            }
+            ensure_dir(root)?;
         }
         // **落库**，不是只写内存：它决定本机工具能不能用，重启丢了用户第二天
         // 打开就发现文件工具全废。内存那份由 `runs.live()` 缓存，这里同步刷新，
@@ -354,6 +366,17 @@ pub(crate) async fn create_session(
 ) -> Result<Json<models::session::Session>, String> {
     let title = body.title.as_deref().unwrap_or("").trim();
 
+    // 先校验再建：建出一个目录写错的会话，比当场报错麻烦得多。
+    // 空串当没传，免得前端 `v-model` 是空串时白报错。
+    let workspace_root = body
+        .workspace_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(root) = workspace_root {
+        ensure_dir(root)?;
+    }
+
     // 绑 SOP 时先确认它真的存在且能加载，再取起点。
     // 名字不存在就该当场报错，别建出一个指向空气的会话。
     let (sop_name, step_id, default_mode, default_model) = match body.sop_name.as_deref() {
@@ -375,6 +398,18 @@ pub(crate) async fn create_session(
     let session = SessionRepository::create_with_sop(&state.sea_db, title, sop_name, step_id)
         .await
         .map_err(|e| format!("db: {e}"))?;
+
+    // **必须在第一次 `runs.live()` 之前落库**：`live()` 把库里的值一次性搬进
+    // 内存副本，之后再写库本轮仍读不到。顺序错了不报错，只是工具一律 NO_WORKSPACE。
+    if let Some(root) = workspace_root {
+        SessionRepository::set_workspace_root(
+            &state.sea_db,
+            session.id,
+            Some(root.to_string()),
+        )
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+    }
 
     // 内存态跟着写一份：agent loop 每轮从 `live` 现读 SOP 名，
     // 不写的话这一轮拿不到 prompt / tools。

@@ -657,6 +657,31 @@ export async function deleteRole(id: string): Promise<void> {
 
 // ── Sessions API ─────────────────────────────────────────────────────────────
 
+/**
+ * 建会话。传 `sopName` 就绑定那份 SOP，起点由它的 `entry` 定。
+ *
+ * `workspaceRoot` 一起提交：后端先校验目录再建，填错了这里就报错，
+ * 不会建出一个「第一轮工具全废」的会话。
+ */
+export async function createSession(data: {
+  sopName: string
+  title?: string
+  workspaceRoot?: string | null
+}): Promise<{ id: string }> {
+  const resp = await fetch('/api/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sop_name: data.sopName,
+      title: data.title ?? '',
+      workspace_root: data.workspaceRoot ?? null,
+    }),
+  })
+  // 后端的错误文案（SOP 不存在 / 不是目录）比前端另编一套准，原样抛出。
+  if (!resp.ok) throw new Error(await resp.text())
+  return resp.json()
+}
+
 export async function fetchSessions(): Promise<SessionInfo[]> {
   const resp = await fetch('/api/sessions')
   if (!resp.ok) throw new Error(`Failed to fetch sessions: ${resp.status}`)

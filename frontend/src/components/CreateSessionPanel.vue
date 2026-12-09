@@ -15,6 +15,7 @@ import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { SopItem } from '@/api/chat'
 import { deleteSop } from '@/api/flow'
+import WorkspacePicker from '@/components/WorkspacePicker.vue'
 
 const props = defineProps<{
   /** 只该传能加载的 SOP（`ok === true`），失败的滤掉。 */
@@ -24,7 +25,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  create: [sopName: string, title: string]
+  create: [sopName: string, title: string, workspaceRoot: string | null]
   /** 打开「新建 SOP」弹窗 */
   createSop: []
   /** 编辑某份 SOP（父组件打开角色设置弹窗） */
@@ -35,6 +36,8 @@ const emit = defineEmits<{
 
 const pickedName = ref<string | null>(null)
 const title = ref('')
+/** 建会话时就定下的工作目录。null = 不设，本机工具不可用（和以前一样） */
+const workspaceRoot = ref<string | null>(null)
 
 const picked = computed(() => props.sops.find(s => s.name === pickedName.value) ?? null)
 
@@ -52,7 +55,7 @@ function pick(s: SopItem): void {
 
 function submit(): void {
   if (!canCreate.value || !pickedName.value) return
-  emit('create', pickedName.value, title.value.trim())
+  emit('create', pickedName.value, title.value.trim(), workspaceRoot.value)
 }
 
 /** 正在删的那份，按钮转圈 / 防连点。 */
@@ -90,9 +93,7 @@ async function remove(s: SopItem): Promise<void> {
   <div class="create-panel">
     <header class="cp-head">
       <h1>开始一个新对话</h1>
-      <p class="cp-sub">
-        选一个 SOP —— 每个 SOP 是一张会自己往下走的流。会话开始后 SOP 就定了，中途只能切工作模式。
-      </p>
+      <p class="cp-sub">选一个 SOP</p>
     </header>
 
     <section class="cp-sops">
@@ -153,6 +154,16 @@ async function remove(s: SopItem): Promise<void> {
         maxlength="120"
         @keydown.enter="submit"
       />
+
+      <!--
+        工作目录：留空也能建（行为和以前一样），但在这里选比进了会话再补强 ——
+        忘了补的代价是第一轮工具全部 NO_WORKSPACE，而那时模型已经拿着报错往下走了。
+      -->
+      <span class="cp-label">工作目录（可留空）</span>
+      <div class="cp-ws">
+        <WorkspacePicker v-model="workspaceRoot" />
+        <span class="cp-ws-hint">文件与命令工具只能在这里面操作</span>
+      </div>
     </section>
 
     <footer class="cp-foot">
@@ -311,6 +322,19 @@ async function remove(s: SopItem): Promise<void> {
 }
 .cp-input:focus {
   border-color: var(--ds-primary-border);
+}
+
+/* 目录选择器那行：按钮和说明文字同一行，窄屏才换行 */
+.cp-ws {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.cp-ws-hint {
+  font-size: 0.72rem;
+  color: var(--ds-text-dim);
 }
 
 .cp-foot {

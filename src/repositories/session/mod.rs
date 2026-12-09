@@ -46,6 +46,24 @@ struct SessionStatsRow {
     total_tokens: i64,
 }
 
+/// `recent_workspaces` 的行类型（内部用，不对外导出）。
+#[derive(Debug, FromQueryResult)]
+struct RecentWorkspaceRow {
+    path: String,
+    last_used: DateTime<Utc>,
+    uses: i64,
+}
+
+/// 一个「最近用过的工作目录」。`path` 是库里原样存的值（可能是符号链接）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RecentWorkspace {
+    pub path: String,
+    /// 该目录最近一次所属会话的更新时间。
+    pub last_used: DateTime<Utc>,
+    /// 还有几个会话指着它。
+    pub uses: i64,
+}
+
 pub struct SessionRepository;
 
 impl SessionRepository {
@@ -378,6 +396,52 @@ impl SessionRepository {
             .one(db)
             .await?
             .and_then(|m| m.trust_level))
+    }
+
+    /// 「最近用过的工作目录」：从 `sessions.workspace_root` 派生，不另存一张表 ——
+    /// 那只是换个方式看同一份事实，单独存就要担心两边不同步。
+    ///
+    /// `last_used` 是该目录所属会话的最晚 `updated_at`（活动时间，不是选中时间）；
+    /// 目录已被删掉的情况这里不管，仓储不碰文件系统，由 API 层过滤。
+    pub async fn recent_workspaces(
+        db: &DatabaseConnection,
+        limit: u64,
+    ) -> Result<Vec<RecentWorkspace>, sea_orm::DbErr> {
+        use sea_orm::sea_query::{Alias, Expr, Func, Order, Query, SimpleExpr};
+
+        let root = Expr::col(entity::Column::WorkspaceRoot);
+        let last_used =
+            SimpleExpr::from(Func::max(Expr::col(entity::Column::UpdatedAt)));
+        let stmt = Query::select()
+            .expr_as(root, Alias::new("path"))
+            .expr_as(last_used.clone(), Alias::new("last_used"))
+            .expr_as(
+                Func::count(Expr::col(entity::Column::Id)),
+                Alias::new("uses"),
+            )
+            .from(entity::Entity)
+            // NULL 和空串都是「没工作目录」，不排除会在面板里冒出空条目。
+            .and_where(Expr::col(entity::Column::WorkspaceRoot).is_not_null())
+            .and_where(Expr::col(entity::Column::WorkspaceRoot).ne(""))
+            .group_by_col(entity::Column::WorkspaceRoot)
+            // 排聚合结果而不是别名：SQLite / PG 对 GROUP BY 下 ORDER BY 别名的
+            // 宽容度不一致，重复表达式最稳。
+            .order_by_expr(last_used, Order::Desc)
+            .limit(limit)
+            .to_owned();
+
+        let backend = db.get_database_backend();
+        let rows = RecentWorkspaceRow::find_by_statement(backend.build(&stmt))
+            .all(db)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| RecentWorkspace {
+                path: r.path,
+                last_used: r.last_used,
+                uses: r.uses,
+            })
+            .collect())
     }
 
     /// 会话的工作目录。`Ok(None)` = 没设 → 本机工具不可用；会话不存在时同样 `None`。

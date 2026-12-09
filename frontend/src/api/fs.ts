@@ -33,3 +33,23 @@ export async function listDirs(path?: string | null): Promise<DirListing> {
 
 /** 组件间共享的「上次浏览到哪儿」—— 每次点开都从 home 重来太烦。 */
 export const lastBrowsedPath = ref<string | null>(null)
+
+export interface RecentDir {
+  /** 路径原样（可能是符号链接，不 canonicalize） */
+  path: string
+  /** 最近一次被哪个会话用到，ISO 时间 */
+  last_used: string
+  /** 还有几个会话指着它 */
+  uses: number
+}
+
+/**
+ * 最近用过的工作目录，按最近活动倒序；没有时返回 `[]`。
+ *
+ * 数据来自后端会话表，不是本地缓存：换浏览器还在，删掉会话就消失。
+ */
+export async function recentDirs(): Promise<RecentDir[]> {
+  const resp = await fetch('/api/fs/recent')
+  if (!resp.ok) throw new Error(await resp.text())
+  return resp.json()
+}
