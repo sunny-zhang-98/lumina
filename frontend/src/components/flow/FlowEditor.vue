@@ -621,6 +621,22 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
               @input="form.config = { ...form.config, content: ($event.target as HTMLTextAreaElement).value }"
             />
           </label>
+          <label class="chk">
+            <input
+              type="checkbox"
+              :checked="form.config.attach_input === true"
+              @change="form.config = { ...form.config, attach_input: ($event.target as HTMLInputElement).checked || undefined }"
+            />
+            <span>执行前先要用户填一句话（拼在指令内容前面）</span>
+          </label>
+          <label v-if="form.config.attach_input === true">输入框提示语
+            <input
+              type="text"
+              :value="String(form.config.input_hint ?? '')"
+              placeholder="这次要做什么"
+              @input="form.config = { ...form.config, input_hint: ($event.target as HTMLInputElement).value || undefined }"
+            />
+          </label>
           <label>最多跑几轮
             <input
               type="number"

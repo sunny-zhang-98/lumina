@@ -162,6 +162,36 @@ fn check_nodes<'a>(spec: &'a SopSpec, errs: &mut Vec<String>) -> HashMap<Uuid, &
                     ));
                 }
             }
+
+            // `attach_input` 只接受布尔值。
+            //
+            // 运行期读的是 `as_bool().unwrap_or(false)`，写 `"yes"` 会**静默**
+            // 当成没开 —— 用户以为配上了，实际根本不问他要输入，而且运行期
+            // 一点迹象都没有，只能靠这里拦。
+            match node.config.get("attach_input") {
+                None => {}
+                Some(v) if !v.is_boolean() => errs.push(format!(
+                    "send_command 节点 {} 的 attach_input 必须是 true / false",
+                    node.id
+                )),
+                Some(_) => {}
+            }
+
+            // `input_hint` 必须是字符串；写了空串等于没写（前端会退回默认文案），
+            // 但写的人多半是想让用户看见这句提示，空串说明填错了，拦下来更好。
+            if let Some(v) = node.config.get("input_hint") {
+                match v.as_str() {
+                    None => errs.push(format!(
+                        "send_command 节点 {} 的 input_hint 必须是字符串",
+                        node.id
+                    )),
+                    Some(s) if s.trim().is_empty() => errs.push(format!(
+                        "send_command 节点 {} 的 input_hint 是空串（不想要提示就删掉这个字段）",
+                        node.id
+                    )),
+                    Some(_) => {}
+                }
+            }
         }
 
         // tool_call 必须真指向一个工具，参数必须是对象。

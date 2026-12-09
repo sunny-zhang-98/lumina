@@ -16,6 +16,7 @@ impl StepExecutor for UserTalkExecutor {
         _state: &Arc<AppState>,
         _session_id: Uuid,
         step: &crate::sop::StepNode,
+        _input: &serde_json::Value,
     ) -> Result<Vec<Uuid>, String> {
         // 下游就是连线出口
         Ok(step.next.clone())

@@ -26,6 +26,7 @@ impl StepExecutor for ToolCallExecutor {
         state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
+        _input: &serde_json::Value,
     ) -> Result<Vec<Uuid>, String> {
         let tool = step
             .config

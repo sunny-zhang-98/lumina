@@ -77,6 +77,35 @@ pub async fn next(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+#[derive(Deserialize)]
+pub struct InputBody {
+    pub session_id: String,
+    /// 用户在「等输入」的节点上填的那句话。
+    pub text: String,
+}
+
+/// POST /api/flows/input —— 给等输入的 `send_command` 节点补一句话。
+///
+/// 同样 fire-and-forget：一句话补完，后面可能是一整轮 agent loop。
+/// 空串在这里直接挡掉，免得白白占一次 `flow_lock`。
+pub async fn submit_input(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<InputBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let session_id = Uuid::parse_str(&body.session_id).map_err(|_| bad("invalid session_id"))?;
+    if body.text.trim().is_empty() {
+        return Err(bad("输入不能为空"));
+    }
+
+    let engine = state.flow_engine.clone();
+    tokio::spawn(async move {
+        if let Err(e) = engine.submit_input(&state, session_id, body.text).await {
+            eprintln!("⚠️ [flow] 提交输入 {session_id} 失败: {e}");
+        }
+    });
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 /// GET /api/roles/{id}/flow —— 整张图（角色上的流：节点 + 连线）一次给前端。
 ///
 /// **没有「流程列表」了**：角色就是流，选角色的地方就是选流的地方。

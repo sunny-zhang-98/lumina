@@ -26,6 +26,7 @@ impl StepExecutor for PruneExecutor {
         state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
+        _input: &serde_json::Value,
     ) -> Result<Vec<Uuid>, String> {
         crate::repositories::message::prune_current_scene(&state.sea_db, session_id)
             .await

@@ -47,6 +47,19 @@ pub struct SendCommandConfig {
     /// 「这一轮要留」就该原样留，不该被简写成一行。
     #[serde(default)]
     pub keep_turn: bool,
+    /// 执行这一轮之前，先要用户输入一段文字，**前置拼到 `content` 之前**。
+    ///
+    /// 不是为了「模板」而模板：真正的需求是「固定长指令 + 本次一句话」。
+    /// 开了之后，`drive` 走到这个节点会**停下等输入**（和 `user_talk` 一样的
+    /// 安全停点），用户提交后才拼内容、起这一轮。
+    ///
+    /// 为什么不在这里直接 `await` 一个信号：本项目的流程推进是无状态的
+    /// （见 `flow` 模块文档），阻塞等待会让刷新页面后没人能唤醒、进程重启丢状态。
+    #[serde(default)]
+    pub attach_input: bool,
+    /// 用户输入框的提示语（如「这次要写什么」）。空 = 前端用默认文案。
+    #[serde(default)]
+    pub input_hint: Option<String>,
 }
 
 /// 分隔线 / 切换记录上显示的名字。

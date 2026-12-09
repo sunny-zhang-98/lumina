@@ -21,6 +21,7 @@ impl StepExecutor for SceneExecutor {
         state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
+        _input: &serde_json::Value,
     ) -> Result<Vec<Uuid>, String> {
         let msg = crate::repositories::message::create_scene(
             &state.sea_db,

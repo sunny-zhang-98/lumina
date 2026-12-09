@@ -16,6 +16,7 @@ impl StepExecutor for SwitchModeExecutor {
         state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
+        _input: &serde_json::Value,
     ) -> Result<Vec<Uuid>, String> {
         let mode_id = step
             .config

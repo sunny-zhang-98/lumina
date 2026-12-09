@@ -1335,8 +1335,10 @@ const {
   flowHint,
   choiceEpoch,
   flowState,
+  awaitingInput,
   refreshFlowState,
   pickChoice,
+  submitInput,
 } = useFlowEditor()
 /** 流程状态跟着 sessionId 走：首次挂载时它是 null（onMounted 拉不到），
  *  真正的 id 是 handleSelectSession 里 fetchSession 之后才赋值的。 */
@@ -1393,7 +1395,34 @@ function stopStreaming(): void {
   }
 }
 
+/**
+ * 把输入框里那句话交给「等输入」的流程节点。
+ *
+ * 先清空再等结果 —— 拼好的整段由后端落库并广播出来，本地不留副本。
+ */
+async function sendFlowInput(): Promise<void> {
+  const text = inputText.value.trim()
+  if (!text) return
+  inputText.value = ''
+  await submitInput(text, sessionId.value)
+}
+
+/** 输入框提示语。流程等输入时要说清「这次要什么」。 */
+const inputPlaceholder = computed(() => {
+  if (!awaitingInput.value) return '输入消息，Enter 发送（# 调指令）...'
+  const hint = awaitingInput.value.config?.input_hint
+  return typeof hint === 'string' && hint.trim() ? hint : '这次要做什么（回车继续）'
+})
+
 function handleKeydown(e: KeyboardEvent): void {
+  // 流程在等一句话时，输入框是交给流程的：Enter = 提交给节点，不是发给对话。
+  if (awaitingInput.value) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      void sendFlowInput()
+    }
+    return
+  }
   // 指令补全面板在显示时优先消费：Esc / Ctrl+j/k / Enter
   if (instruction.handleKey(e)) return
   // Ctrl+Enter：发送并存为指令（文档五节）
@@ -1786,6 +1815,11 @@ onBeforeUnmount(() => {
               <span class="flow-status-node">{{ flowState.current_step.title || '未命名节点' }}</span>
             </span>
           </template>
+          <!--
+            流程停在「要用户补一句话」的节点上。这里必须给一句说明：
+            此时没有卡片可点，不说清楚的话，界面上就是「什么都没有」。
+          -->
+          <span v-if="awaitingInput" class="flow-hint">在等你的输入，回车继续</span>
           <template v-if="flowChoices.length">
             <span class="flow-hint">流程待选：</span>
             <!--
@@ -1834,7 +1868,7 @@ onBeforeUnmount(() => {
           @focus="instruction.focus()"
           @blur="instruction.blur()"
           :disabled="isStreaming"
-          placeholder="输入消息，Enter 发送（# 调指令）..."
+          :placeholder="inputPlaceholder"
           rows="1"
         />
 

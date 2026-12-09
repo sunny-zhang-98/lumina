@@ -273,6 +273,32 @@ nodes:
 - 工具是否存在**不在加载期校验**：SOP 是磁盘文件、可离线编辑，而工具集合运行期才齐
   （`fs.*` / `web.*` 要 host 客户端连上才出现）。加载期拦「没注册过」会把好文件判坏。
 
+### send_command 的 `attach_input`：先要用户一句话
+
+固定长指令（规范、要求）是不变的，每次只差「这次做什么」。把两者拼在一份
+`content` 里，等于每次手打一遍长文。所以 `send_command` 支持在执行前先跟用户要一句：
+
+```yaml
+  - id: 3a1b2c3d-0008-4000-8000-000000000000
+    type: send_command
+    title: 写代码
+    config:
+      attach_input: true            # 执行前先要用户填一句话
+      input_hint: 这次要写什么       # 输入框提示语，可选
+      content: |
+        你是资深 Rust 工程师，规范如下：……
+    next: [3a1b2c3d-0009-4000-8000-000000000000]
+```
+
+- **拼接顺序**：用户填的在前，`content` 在后 —— `用户输入 + "\n\n" + content`。
+- **停点，不是阻塞**：流程走到这里就停住（和 `user_talk` 同一种安全停点），
+  不占推进锁、不挂常驻任务。用户提交 → `POST /api/flows/input` → 再进一次 `drive`。
+  所以刷新页面、重启进程都不丢；前端看 `current_step.config.attach_input` 就知道在等，
+  **后端不额外记「等待中」这个状态**。
+- **不落库**：那句话只在这一次推进里有效，拼好的整段由执行器落成一条普通 user 消息。
+  别处再存一份只会带来「哪份算数」。
+- 一个节点一次只吃一句话；连着两个 `attach_input` 节点会各停一次。
+
 ### 校验清单
 
 一句话看懂：这部分就是“开工前先体检”，一次把所有毛病都查出来告诉你，而不是查到一个就停。
@@ -597,6 +623,7 @@ M0 一次性导出器：
 | GET | `/api/roles/{id}/flow` | **保留**，从 registry 拼，不读 DB |
 | POST/PUT/DELETE | `/api/flows/steps`、`/connects` | **保留**，内部改为写文件（§7.2） |
 | POST | `/api/flows/next` | 不变 |
+| POST | `/api/flows/input` | 新增：给 `attach_input` 的 `send_command` 节点补一句话 |
 | GET | `/api/flows/state/{session_id}` | 不变（`current_step` 内部换 registry） |
 | DELETE | `/api/roles/{id}` | 改成「停用该 SOP 实例」（清会话绑定，不动文件） |
 

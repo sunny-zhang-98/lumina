@@ -282,3 +282,17 @@ export function nextStep(sessionId: string, targetStepId: string): Promise<{ ok:
     body: JSON.stringify({ session_id: sessionId, target_step_id: targetStepId }),
   })
 }
+
+/**
+ * 给「等输入」的 `send_command` 节点补一句话。
+ *
+ * 后端把这句话**前置**拼到节点的 `content` 前面再发，所以用户填的在前、
+ * 模板长文在后。拼好的整段会当成一条普通 user 消息落库 —— 不需要另存一份。
+ */
+export function submitFlowInput(sessionId: string, text: string): Promise<{ ok: boolean }> {
+  return req<{ ok: boolean }>('/api/flows/input', {
+    method: 'POST',
+    body: JSON.stringify({ session_id: sessionId, text }),
+  })
+}
+

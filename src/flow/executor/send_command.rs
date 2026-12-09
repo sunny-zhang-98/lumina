@@ -14,12 +14,26 @@ impl StepExecutor for SendCommandExecutor {
         state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
+        input: &serde_json::Value,
     ) -> Result<Vec<Uuid>, String> {
         let cfg: SendCommandConfig =
             serde_json::from_value(step.config.clone()).map_err(|e| e.to_string())?;
 
         let step_id = step.id;
-        let content = cfg.content.clone();
+
+        // 开了 `attach_input` 就把用户那句话拼在指令**前面**。
+        //
+        // 放在这里而不是引擎里：本执行器是唯一知道「这条指令最终长什么样」的
+        // 地方。引擎改写 `config` 再递下来，读代码的人在执行器里看不到拼过什么。
+        //
+        // 没开 `attach_input` 却拿到了 `input` 说明配置和运行期对不上（引擎只
+        // 在该开的时候才递），此时按没开处理，不偷偷把内容拼进去。
+        let content = match (cfg.attach_input, input.get("input").and_then(|v| v.as_str())) {
+            (true, Some(text)) if !text.trim().is_empty() => {
+                format!("{}\n\n{}", text.trim(), cfg.content)
+            }
+            _ => cfg.content.clone(),
+        };
 
         // 这是流程指令节点：先把指令落成一条 user 消息（框架不知道消息从哪来，
         // 落库是节点自己的事），再起这一轮。

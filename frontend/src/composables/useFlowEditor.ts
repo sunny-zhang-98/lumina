@@ -33,6 +33,19 @@ export function useFlowEditor() {
   )
 
   /**
+   * 当前节点在等用户补一句话吗？
+   *
+   * 判据全在前端：节点是 `send_command` 且 `config.attach_input === true`。
+   * 后端**没有**「等待中」这个状态可查 —— 文件里写着就是等着，刷新重算一遍就有，
+   * 也就不存在「状态和文件对不上」这种事。
+   */
+  const awaitingInput = computed(() => {
+    const cur = flowState.value?.current_step
+    if (!cur || cur.type !== 'send_command') return null
+    return cur.config?.attach_input === true ? cur : null
+  })
+
+  /**
    * 待选「轮次」：流程真的又往前走了一步才 +1。
    *
    * 为什么不能只比卡片内容：用户点完卡片，流程可能转一圈又停在**同一个**节点、
@@ -70,6 +83,8 @@ export function useFlowEditor() {
     if (s?.error) {
       return `流程推进失败：「${cur.title || cur.type}」—— ${s.error}`
     }
+    // 在等用户填一句话：输入框本身已经说明了，不用再叠一句「什么都不许点」。
+    if (awaitingInput.value) return null
     // 停在非 user_talk：流程没推到底，通常是上游还卡着（比如发指令那轮还没跑完）。
     if (cur.type !== 'user_talk') {
       return `流程停在「${cur.title || cur.type}」（${cur.type}），它不会等用户输入。`
@@ -127,16 +142,37 @@ export function useFlowEditor() {
     // 每 300ms 看一眼，最多看 10 秒（`send_command` 要跑一整轮，可能几十秒，
     // 所以不指望这里能等到 —— 真正的通知靠 WS 推的 `flow_state` 帧，
     // 这里只是兜底，让「走完一小段就停住」的情况能及时反映出来）。
+    await waitForStop(sid)
+  }
+
+  /**
+   * 等流程停在下一个「该用户出手」的地方。
+   *
+   * 两个停点：`user_talk`（点卡片）和 `attach_input` 的 `send_command`（填一句话）。
+   * `switch_mode` 之类的中间节点不该停手，否则界面会卡在一个没啥可做的节点上。
+   */
+  async function waitForStop(sid: string): Promise<void> {
     for (let i = 0; i < 33; i++) {
       await new Promise(r => setTimeout(r, REFRESH_DELAY))
       await refreshFlowState(sid)
       const cur = flowState.value?.current_step
-      // 停在 user_talk = 已经到位。`switch_mode` / `send_command` 是中间态，
-      // 继续往后走，别在这儿停手。
-      if (cur && cur.type === 'user_talk') return
       // 没有任何当前位置 = 流走完了（或会话没绑 SOP），也没有更多可等。
       if (!cur) return
+      if (cur.type === 'user_talk' || awaitingInput.value) return
     }
+  }
+
+  /** 用户填完「等输入」节点要的那句话 → 交给后端拼进本轮指令并继续。 */
+  async function submitInput(text: string, sid: string | null): Promise<void> {
+    const t = text.trim()
+    if (!sid || !t) return
+    try {
+      await flowApi.submitFlowInput(sid, t)
+    } catch (e) {
+      console.error('Failed to submit flow input:', e)
+      return
+    }
+    await waitForStop(sid)
   }
 
   return {
@@ -145,7 +181,9 @@ export function useFlowEditor() {
     flowChoices,
     flowHint,
     choiceEpoch,
+    awaitingInput,
     refreshFlowState,
     pickChoice,
+    submitInput,
   }
 }

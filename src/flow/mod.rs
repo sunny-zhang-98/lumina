@@ -8,6 +8,7 @@
 //! drive(session)       循环推到底，直到「需要外部输入」或「没有下游」
 //!   step = sessions.step_id 对应的节点
 //!   if step 是 user_talk → 停住（它就是安全停点，等用户点卡片）
+//!   if step 是 send_command 且 attach_input → 没带输入就停住（等用户填一句话）
 //!   执行 step → 拿下游列表 → 写一条新 frame → 继续
 //!   没有下游 → 写一条指向 entry 的 frame（流程回到起点，没有「结束」态）
 //! ```
@@ -28,7 +29,30 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// 这个节点执行前，要不要先跟用户要一句话？
+///
+/// 只看 `sop.yaml` 里有没有 `attach_input: true`，**不查库** ——
+/// 「在等输入」是文件里的事实，刷新重算一遍就有，不用记一份会过期的状态。
+fn wants_input(step: &crate::sop::StepNode) -> bool {
+    step.r#type == "send_command"
+        && step
+            .config
+            .get("attach_input")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+}
+
 /// 执行器接口。返回「下一步要启动的端点」列表，空 = 无下游。
+///
+/// `input` 是**这一次运行才有的**东西，和 `step.config`（文件里写死的配置）
+/// 严格分开：
+/// - `step.config`：作者写好吗、每次跑都一样的；
+/// - `input`：用户刚填的那句话之类，一次运行结束后就没了。
+///
+/// 目前只有 `send_command` 开了 `attach_input` 时才非空，形如
+/// `{"input": "用户填的那句话"}`；其余情况传 `&json!({})`。
+/// **引擎不改 `step.config`** —— 拼指令是执行器自己的事，一旦引擎插手改写，
+/// 「这条指令到底长什么样」在执行器里就看不出来了。
 #[async_trait::async_trait]
 pub trait StepExecutor: Send + Sync {
     async fn execute(
@@ -36,6 +60,7 @@ pub trait StepExecutor: Send + Sync {
         state: &Arc<AppState>,
         session_id: Uuid,
         step: &crate::sop::StepNode,
+        input: &serde_json::Value,
     ) -> Result<Vec<Uuid>, String>;
 }
 
@@ -216,6 +241,33 @@ impl FlowEngine {
         Ok(())
     }
 
+    /// 用户在「等输入」的节点上提交那句话，然后继续推进。
+    ///
+    /// **不落库**：这句话的唯一去处是拼进本轮的 `content`，之后它就是一条普通的
+    /// user 消息（`send_command` 执行器会落库），别处再存一份只会问「哪份算数」。
+    pub async fn submit_input(
+        &self,
+        state: &Arc<AppState>,
+        session_id: Uuid,
+        text: String,
+    ) -> Result<(), String> {
+        let _guard = self.lock_flow(state, session_id).await?;
+        let cur = self
+            .current_step(state, session_id)
+            .await?
+            .ok_or_else(|| "当前没有在跑流程".to_string())?;
+
+        if !wants_input(&cur) {
+            return Err("当前节点不需要用户输入".to_string());
+        }
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("输入不能为空".to_string());
+        }
+
+        self.drive(state, session_id, Some(text.to_string())).await
+    }
+
     /// 记下「走到 target」并推进到底。
     async fn commit_and_drive(
         &self,
@@ -230,7 +282,7 @@ impl FlowEngine {
         )
         .await
         .map_err(|e| e.to_string())?;
-        self.drive(state, session_id).await
+        self.drive(state, session_id, None).await
     }
 
     /// 从当前位置一路推到「需要外部输入」或「没有下游」。
@@ -238,8 +290,16 @@ impl FlowEngine {
     /// 这是 [`drive_inner`] 的包壳：**任何失败都要广播出去**。
     /// 流程推进是 `tokio::spawn` 里跑的，错误只 `eprintln` 到服务端的话，
     /// 前端只会看到「界面卡住不动」，完全不知道为什么 —— 这个坑踩过一次。
-    async fn drive(&self, state: &Arc<AppState>, session_id: Uuid) -> Result<(), String> {
-        let out = self.drive_inner(state, session_id).await;
+    ///
+    /// `input` = 用户刚填的那句话。**只这一次调用有效**，用掉就没了 ——
+    /// 提交它的那个 HTTP 请求一直握到跑完，中间没有断开的地方，不需要落库。
+    async fn drive(
+        &self,
+        state: &Arc<AppState>,
+        session_id: Uuid,
+        input: Option<String>,
+    ) -> Result<(), String> {
+        let out = self.drive_inner(state, session_id, input).await;
         if let Err(e) = &out {
             // ① 记进当前位置那条 frame —— 广播是一次性的，用户刷新时早就没了。
             //    `flow_state` 每次都会读最后一条，所以错误能一直挂在那儿，
@@ -267,9 +327,14 @@ impl FlowEngine {
     /// 真正的推进循环。
     ///
     /// 每推一步都在同一事务里改 `sessions.step_id` 并追加一条轨迹。
-    async fn drive_inner(&self, state: &Arc<AppState>, session_id: Uuid) -> Result<(), String> {
+    async fn drive_inner(
+        &self,
+        state: &Arc<AppState>,
+        session_id: Uuid,
+        mut input: Option<String>,
+    ) -> Result<(), String> {
         loop {
-            let Some(step) = self.current_step(state, session_id).await? else {
+            let Some(mut step) = self.current_step(state, session_id).await? else {
                 return Err("流里还没有当前位置".to_string());
             };
 
@@ -291,10 +356,34 @@ impl FlowEngine {
                 return Ok(());
             }
 
+            // send_command 开了 `attach_input`：先拿到用户的一句话再跑。
+            // 没拿到就停在这儿等 —— 和上面 user_talk 同一种安全停点：
+            // 不占 `flow_lock`、不挂常驻任务，用户提交后走 `submit_input` 再进一次。
+            //
+            // 引擎只负责把这句话**递进** `input` 字典，拼接是 `SendCommandExecutor`
+            // 自己的事。引擎改 `step.config` 再递下去的话，执行器读到的
+            // `cfg.content` 就是被人悄悄改过的一份，「这条指令到底长什么样」
+            // 在真正发出去的地方反而看不出来。
+            let step_input = match (wants_input(&step), input.take()) {
+                (true, Some(text)) => serde_json::json!({ "input": text }),
+                (true, None) => {
+                    let _ = state.flow_state_tx.send((
+                        session_id,
+                        serde_json::json!({ "running": true, "current_step": &step }),
+                    ));
+                    return Ok(());
+                }
+                // 不需要输入的节点：用户那句话（如果还有）直接丢弃。
+                // 走到这里说明上一个节点没用掉它，留到下一个节点只会串味。
+                (false, _) => serde_json::Value::Null,
+            };
+
             let Some(ex) = self.registry.get(ty) else {
                 return Err(format!("没有注册 {} 的执行器", step.r#type));
             };
-            let nexts = ex.execute(state, session_id, &step).await?;
+            let nexts = ex
+                .execute(state, session_id, &step, &step_input)
+                .await?;
 
             let Some(next) = nexts.first().copied() else {
                 // 无下游 = 这一圈走完了。**流程没有结束状态，也不该有**：
