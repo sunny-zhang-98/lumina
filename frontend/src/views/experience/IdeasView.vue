@@ -5,6 +5,8 @@
  */
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import { createIdea, discardIdea, listIdeas, promoteIdea, type ExpIdea } from '@/api/experience-graph'
 
 const router = useRouter()
@@ -120,9 +122,14 @@ onMounted(load)
   </div>
 
   <!-- 升级表单：只补「预期价值」+ 可选「挂目标」，确认后灵感消失、方向进看板 -->
-  <div v-if="promoting" class="modal-mask" @click.self="promoting = null">
+  <ElDialog
+    :model-value="promoting !== null"
+    title="升级为方向"
+    width="380px"
+    append-to-body
+    @update:model-value="v => { if (!v) promoting = null }"
+  >
     <div class="modal-box">
-      <h3>升级为方向</h3>
       <label>
         标题
         <input v-model="pTitle" type="text" />
@@ -131,12 +138,15 @@ onMounted(load)
         预期价值（越大越优先，仅用于排序）
         <input v-model.number="pValue" type="number" step="any" />
       </label>
+    </div>
+
+    <template #footer>
       <div class="modal-actions">
         <button type="button" class="btn" @click="promoting = null">取消</button>
         <button type="button" class="btn btn-primary" @click="confirmPromote">确认升级</button>
       </div>
-    </div>
-  </div>
+    </template>
+  </ElDialog>
 </template>
 
 <style scoped>
@@ -146,29 +156,10 @@ onMounted(load)
   flex-shrink: 0;
 }
 
-.modal-mask {
-  position: fixed;
-  inset: 0;
-  background: var(--ds-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 50;
-}
-
 .modal-box {
-  background: var(--ds-surface);
-  border-radius: var(--ds-r-md);
-  padding: 1.25rem 1.5rem;
-  width: 380px;
-  max-width: 90vw;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-}
-
-.modal-box h3 {
-  margin: 0;
 }
 
 .modal-box label {
@@ -183,6 +174,5 @@ onMounted(load)
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
-  margin-top: 0.25rem;
 }
 </style>

@@ -19,7 +19,9 @@ export interface PaletteItem {
  *
  * 打开时由调用方 `holdScope('modal')`，于是背后的 `y` / `t` 自动闭嘴。
  */
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 
 const props = defineProps<{
   visible: boolean
@@ -39,6 +41,18 @@ const query = ref('')
 const activeIndex = ref(0)
 const inputEl = ref<HTMLInputElement | null>(null)
 
+/** ElDialog 的双向绑定，桥接到 `visible` prop / `update:visible` 事件。 */
+const dialogVisible = computed({
+  get: () => props.visible,
+  set: v => emit('update:visible', v),
+})
+
+/** 打开时把高亮放在当前已选项上；没有就第一项 */
+function resetActive(): void {
+  const idx = props.items.findIndex(i => i.id === props.currentId)
+  activeIndex.value = Math.max(idx, 0)
+}
+
 /**
  * 筛选：空白分词，全部命中才算 —— 「cam plan」能同时命中 `camera-studio / get_plan`
  * 这类名字，比整串精确匹配好用得多。
@@ -52,16 +66,14 @@ const filtered = computed<PaletteItem[]>(() => {
   })
 })
 
+// 打开时清空输入并重置高亮。聚焦交给 ElDialog 的 `@opened`：
+// dialog 打开时自己抢焦点，写在 nextTick 里会被它覆盖。
 watch(
   () => props.visible,
-  async open => {
+  open => {
     if (!open) return
     query.value = ''
-    // 打开时把高亮放在当前已选项上；没有就第一项
-    const idx = props.items.findIndex(i => i.id === props.currentId)
-    activeIndex.value = Math.max(idx, 0)
-    await nextTick()
-    inputEl.value?.focus()
+    resetActive()
   },
 )
 
@@ -100,71 +112,60 @@ function onKeydown(e: KeyboardEvent): void {
 function close(): void {
   emit('update:visible', false)
 }
+
+/** ElDialog 打开动画结束、焦点已落位后再把输入框抢过来 */
+function onOpened(): void {
+  inputEl.value?.focus()
+}
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="visible" class="palette-overlay" @click.self="close">
-      <div class="palette-card">
-        <div class="palette-search">
-          <span class="palette-icon"><Icon name="search" :size="15" /></span>
-          <input
-            ref="inputEl"
-            v-model="query"
-            class="palette-input"
-            :placeholder="placeholder ?? title"
-            @keydown="onKeydown"
-          />
-        </div>
+  <ElDialog
+    v-model="dialogVisible"
+    width="680px"
+    top="12vh"
+    append-to-body
+    destroy-on-close
+    :show-close="false"
+    class="command-palette-dialog"
+    @opened="onOpened"
+  >
+    <div class="palette-search">
+      <span class="palette-icon"><Icon name="search" :size="15" /></span>
+      <input
+        ref="inputEl"
+        v-model="query"
+        class="palette-input"
+        :placeholder="placeholder ?? title"
+        @keydown="onKeydown"
+      />
+    </div>
 
-        <div v-if="filtered.length === 0" class="palette-empty">没有匹配项</div>
-        <div v-else class="palette-list">
-          <div
-            v-for="(item, i) in filtered"
-            :key="item.id"
-            :class="['palette-item', { active: i === activeIndex, current: item.id === currentId }]"
-            @mouseenter="activeIndex = i"
-            @click="emit('select', item); emit('update:visible', false)"
-          >
-            <span class="palette-label">{{ item.label }}</span>
-            <span v-if="item.sub" class="palette-sub">{{ item.sub }}</span>
-          </div>
-        </div>
-
-        <div class="palette-footer">
-          <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
-          <span><kbd>Enter</kbd> 确认</span>
-          <span><kbd>Esc</kbd> 关闭</span>
-        </div>
+    <div v-if="filtered.length === 0" class="palette-empty">没有匹配项</div>
+    <div v-else class="palette-list">
+      <div
+        v-for="(item, i) in filtered"
+        :key="item.id"
+        :class="['palette-item', { active: i === activeIndex, current: item.id === currentId }]"
+        @mouseenter="activeIndex = i"
+        @click="emit('select', item); close()"
+      >
+        <span class="palette-label">{{ item.label }}</span>
+        <span v-if="item.sub" class="palette-sub">{{ item.sub }}</span>
       </div>
     </div>
-  </Teleport>
+
+    <template #footer>
+      <div class="palette-footer">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+        <span><kbd>Enter</kbd> 确认</span>
+        <span><kbd>Esc</kbd> 关闭</span>
+      </div>
+    </template>
+  </ElDialog>
 </template>
 
 <style scoped>
-.palette-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--ds-overlay);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 12vh;
-  z-index: 1100;
-}
-
-.palette-card {
-  background: var(--ds-surface);
-  border-radius: var(--ds-r-lg);
-  width: 680px;
-  max-width: 92vw;
-  max-height: 64vh;
-  display: flex;
-  flex-direction: column;
-  box-shadow: var(--ds-shadow-modal);
-  overflow: hidden;
-}
-
 .palette-search {
   display: flex;
   align-items: center;
@@ -201,7 +202,7 @@ function close(): void {
 
 .palette-list {
   overflow-y: auto;
-  padding: 6px;
+  max-height: 52vh;
 }
 
 .palette-item {
@@ -243,11 +244,8 @@ function close(): void {
 .palette-footer {
   display: flex;
   gap: 14px;
-  padding: 8px 16px;
-  border-top: 1px solid var(--ds-border);
   font-size: 0.72rem;
   color: var(--ds-text-dim);
-  flex-shrink: 0;
 }
 
 .palette-footer kbd {

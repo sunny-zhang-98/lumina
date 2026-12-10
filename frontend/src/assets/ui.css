@@ -137,41 +137,6 @@
 }
 .ds-switch__label { font-size: .85rem; color: var(--ds-text-soft); }
 
-/* ══════════ 模态框壳 ══════════ */
-.ds-modal {
-  width: 100%; max-width: 420px;
-  background: var(--ds-surface-2);
-  border: 1px solid var(--ds-border-strong);
-  border-radius: var(--ds-r-lg);
-  box-shadow: var(--ds-shadow-lg);
-  overflow: hidden;
-  color: var(--ds-text);
-}
-.ds-modal__head {
-  padding: 15px 18px; border-bottom: 1px solid var(--ds-border);
-  display: flex; align-items: center; gap: 8px;
-}
-.ds-modal__head h3 { font-size: .96rem; color: var(--ds-text-strong); font-weight: 600; }
-.ds-modal__head .ds-modal__close {
-  margin-left: auto; color: var(--ds-text-dim); cursor: pointer;
-  border: none; background: none; font-size: .9rem;
-}
-.ds-modal__body { padding: 18px; font-size: .87rem; color: var(--ds-text-soft); }
-.ds-modal__foot {
-  padding: 13px 18px; border-top: 1px solid var(--ds-border);
-  display: flex; gap: 8px; justify-content: flex-end;
-  background: rgba(9,22,36,.35);
-}
-
-/* 遮罩层（可选配合 ds-modal 使用） */
-.ds-overlay {
-  position: fixed; inset: 0; z-index: 1000;
-  background: rgba(6, 16, 26, .62);
-  backdrop-filter: blur(3px);
-  display: flex; align-items: center; justify-content: center;
-  padding: 24px;
-}
-
 /* ══════════ 旧类名别名 ══════════
  * 项目里历史遗留的 .btn / .btn-primary 等类名，统一指向 ds-btn 的样式，
  * 避免在几十个组件里逐个改类名。视觉由 ds-btn 一处控制。

@@ -2156,9 +2156,6 @@ onBeforeUnmount(() => {
 }
 
 /* ── 会话列表弹窗 ────────────────────────────────────────────── */
-.session-dialog :deep(.el-dialog__body) {
-  padding-top: 4px;
-}
 
 .session-dialog__head {
   display: flex;

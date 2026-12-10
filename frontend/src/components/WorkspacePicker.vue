@@ -10,6 +10,8 @@
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import { listDirs, recentDirs, lastBrowsedPath, type DirListing, type RecentDir } from '@/api/fs'
 
 const props = defineProps<{
@@ -118,14 +120,22 @@ watch(open, (v) => { if (!v) error.value = '' })
       <span v-if="modelValue" class="ws-clear" title="清空（本机工具将不可用）" @click.stop="clear">×</span>
     </button>
 
-    <div v-if="open" class="ws-overlay" @click.self="open = false">
-      <div class="ws-dialog">
+    <ElDialog
+      v-model="open"
+      width="560px"
+      top="10vh"
+      append-to-body
+      destroy-on-close
+      class="ws-dialog-box"
+    >
+      <template #header>
         <div class="ws-head">
           <span class="ws-title">选择工作目录</span>
           <span class="ws-hint">文件与命令工具只能在这里面操作</span>
-          <button class="ws-close" @click="open = false">×</button>
         </div>
+      </template>
 
+      <div class="ws-dialog">
         <div class="ws-nav">
           <button class="ws-btn" :disabled="!listing?.parent" title="上一层" @click="goUp">↑</button>
           <button class="ws-btn" title="回 home" @click="goHome"><Icon name="home" :size="13" /></button>
@@ -184,7 +194,7 @@ watch(open, (v) => { if (!v) error.value = '' })
           </button>
         </div>
       </div>
-    </div>
+    </ElDialog>
   </div>
 </template>
 
@@ -208,31 +218,17 @@ watch(open, (v) => { if (!v) error.value = '' })
 .ws-clear { opacity: .55; padding: 0 2px; }
 .ws-clear:hover { opacity: 1; color: var(--ds-danger); }
 
-.ws-overlay {
-  position: fixed; inset: 0; z-index: 1200;
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 0, 0, .45);
-}
-
 .ws-dialog {
   display: flex; flex-direction: column;
-  width: min(560px, 92vw); height: min(520px, 82vh);
-  background: var(--ds-surface); border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-lg); box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
+  height: min(520px, 70vh);
   overflow: hidden;
 }
 
 .ws-head {
   display: flex; align-items: baseline; gap: 8px;
-  padding: 12px 14px; border-bottom: 1px solid var(--ds-border);
 }
-.ws-title { font-weight: 600; font-size: .9rem; }
+.ws-title { font-weight: 600; font-size: .9rem; color: var(--ds-text-strong); }
 .ws-hint { font-size: .72rem; color: var(--ds-text-dim); }
-.ws-close {
-  margin-left: auto; background: none; border: none; cursor: pointer;
-  color: var(--ds-text-dim); font-size: 1.1rem; line-height: 1;
-}
-.ws-close:hover { color: var(--ds-text); }
 
 .ws-nav {
   display: flex; gap: 6px; padding: 8px 14px;
@@ -300,6 +296,7 @@ watch(open, (v) => { if (!v) error.value = '' })
 .ws-foot {
   display: flex; align-items: center; gap: 10px;
   padding: 10px 14px; border-top: 1px solid var(--ds-border);
+  flex-shrink: 0;
 }
 .ws-current {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

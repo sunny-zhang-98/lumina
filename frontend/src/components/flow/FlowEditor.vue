@@ -21,6 +21,8 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import { layoutLR } from '@/composables/useGoalLayout'
 import { ElMessage } from 'element-plus'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import FlowUserNode from '@/components/flow/FlowUserNode.vue'
 import FlowSwitchModeNode from '@/components/flow/FlowSwitchModeNode.vue'
 import FlowSceneNode from '@/components/flow/FlowSceneNode.vue'
@@ -529,7 +531,16 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
     </div>
 
     <!-- 节点编辑弹窗：三种类型各一套表单，靠 editing.type 切换 -->
-    <div v-if="editing && editingId" class="modal-mask" @click.self="editingId = null">
+    <!-- `v-if` 不只是控制显示：它同时让模板里的 `editing` 收窄成非 null -->
+    <ElDialog
+      v-if="editing && editingId"
+      model-value
+      :title="editing.type === 'user_talk' ? '用户对话' : editing.type === 'switch_mode' ? '切模式' : '节点'"
+      width="640px"
+      top="8vh"
+      append-to-body
+      @update:model-value="v => { if (!v) editingId = null }"
+    >
       <div class="modal">
         <h3>{{ editing.type === 'user_talk' ? '用户对话' : editing.type === 'switch_mode' ? '切模式' : editing.type === 'scene' ? '场景分隔' : editing.type === 'prune' ? '清理过程消息' : editing.type === 'tool_call' ? '调用工具' : '发指令' }}</h3>
         <label>标题
@@ -686,7 +697,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
           <button type="button" class="btn primary" @click="saveStep">保存</button>
         </footer>
       </div>
-    </div>
+    </ElDialog>
 
     <WorkModeEditorDialog
       v-if="editingModeId"
@@ -950,26 +961,10 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
   gap: 6px;
   flex-shrink: 0;
 }
-.modal-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.4);
-}
 .modal {
-  /* 弹窗里有要动手写的 JSON 编辑器，420px 太窄 —— 参数和 schema 并排放不下。
-     宽一点，但两边留出遮罩，窄屏（<900px）时退化成 96vw。 */
-  width: min(960px, 96vw);
-  max-height: 88vh;
   display: flex;
   flex-direction: column;
-  overflow: auto;
   padding: 16px 20px;
-  border-radius: var(--ds-r-lg);
-  background: var(--ds-surface);
 }
 .modal h3 {
   margin: 0 0 12px;

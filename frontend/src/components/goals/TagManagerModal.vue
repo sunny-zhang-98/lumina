@@ -1,8 +1,12 @@
 <script setup lang="ts">
 /**
  * 标签管理弹窗 —— 列出全部标签及使用次数，可只看未使用、删除未使用标签。
+ *
+ * 外壳用 `ElDialog`：遮罩、动画、Esc、焦点约束、a11y 属性都由它托管。
  */
 import { computed, ref } from 'vue'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import { deleteTag, fetchTagStats, type TagStat } from '@/api/experience'
 
 const emit = defineEmits<{ changed: [] }>()
@@ -61,13 +65,16 @@ defineExpose({ open })
 </script>
 
 <template>
-  <div v-if="visible" class="modal-overlay" @click.self="visible = false">
+  <ElDialog
+    v-model="visible"
+    title="标签管理"
+    width="560px"
+    top="12vh"
+    append-to-body
+    destroy-on-close
+    class="tag-manager-dialog"
+  >
     <div class="modal-card">
-      <div class="modal-header">
-        <h2>标签管理</h2>
-        <button class="btn-close" @click="visible = false"><Icon name="close" :size="14" /></button>
-      </div>
-
       <div class="toolbar">
         <label class="switch">
           <input v-model="onlyUnused" type="checkbox" />
@@ -100,60 +107,28 @@ defineExpose({ open })
           <span v-else class="row-lock">使用中</span>
         </div>
       </div>
+    </div>
 
+    <template #footer>
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" @click="visible = false">关闭</button>
       </div>
-    </div>
-  </div>
+    </template>
+  </ElDialog>
 </template>
 
 <style scoped>
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--ds-overlay);
-  backdrop-filter: blur(3px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
 .modal-card {
-  background: var(--ds-surface);
-  border-radius: var(--ds-r-lg);
-  width: 560px;
-  max-width: 94vw;
-  max-height: 88vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: var(--ds-shadow-modal);
-}
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 24px 14px;
-  border-bottom: 1px solid var(--ds-border);
-}
-.modal-header h2 {
-  font-size: 1.15rem;
-  margin: 0;
-  color: var(--ds-text-strong);
-}
-.btn-close {
-  background: none;
-  border: none;
-  font-size: 1rem;
-  cursor: pointer;
-  color: var(--ds-text-dim);
+  max-height: 70vh;
 }
 .toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.6rem 24px;
+  padding: 0.6rem 0;
   border-bottom: 1px solid var(--ds-border);
 }
 .switch {
@@ -165,7 +140,7 @@ defineExpose({ open })
   cursor: pointer;
 }
 .modal-body {
-  padding: 0.5rem 24px 1rem;
+  padding: 0;
   overflow-y: auto;
 }
 .tag-row {
@@ -204,7 +179,5 @@ defineExpose({ open })
 .modal-footer {
   display: flex;
   justify-content: flex-end;
-  padding: 14px 24px;
-  border-top: 1px solid var(--ds-border);
 }
 </style>

@@ -6,9 +6,12 @@
  * 所以不可能出现「表上写着能按、按了没反应」。这也是它唯一的用处：裸字母
  * 快捷键的代价就是**看不见**，不给一张表，用户永远不知道 `y` 存在。
  */
+import { computed } from 'vue'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import type { Command } from '@/composables/useCommands'
 
-defineProps<{
+const props = defineProps<{
   visible: boolean
   commands: Command[]
 }>()
@@ -17,83 +20,42 @@ const emit = defineEmits<{
   'update:visible': [visible: boolean]
 }>()
 
-// Esc / 作用域 / 注销由 App.vue 的 useModal(showHelp) 统一处理，这里只管展示
+/** ElDialog 的双向绑定，桥接到 `visible` prop / `update:visible` 事件。 */
+const dialogVisible = computed({
+  get: () => props.visible,
+  set: v => emit('update:visible', v),
+})
+
+// 作用域 / 注销由 App.vue 的 useModal(showHelp) 统一处理；
+// Esc 与点遮罩交给 ElDialog，最终都收敛到同一个 `update:visible`。
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="visible" class="help-overlay" @click.self="emit('update:visible', false)">
-      <div class="help-card">
-        <div class="help-header">
-          <h2>快捷键</h2>
-          <button class="btn-close" @click="emit('update:visible', false)"><Icon name="close" :size="14" /></button>
-        </div>
-        <div v-if="commands.length === 0" class="help-empty">此刻没有可用的快捷键</div>
-        <div v-else class="help-body">
-          <div v-for="cmd in commands" :key="cmd.id" class="help-row">
-            <kbd>{{ cmd.keys[0] }}</kbd>
-            <span class="help-desc">{{ cmd.desc }}</span>
-          </div>
-        </div>
-        <div class="help-hint">按 <kbd>Esc</kbd> 关闭</div>
+  <ElDialog
+    v-model="dialogVisible"
+    title="快捷键"
+    width="380px"
+    align-center
+    append-to-body
+    destroy-on-close
+    class="command-help-dialog"
+  >
+    <div v-if="commands.length === 0" class="help-empty">此刻没有可用的快捷键</div>
+    <div v-else class="help-body">
+      <div v-for="cmd in commands" :key="cmd.id" class="help-row">
+        <kbd>{{ cmd.keys[0] }}</kbd>
+        <span class="help-desc">{{ cmd.desc }}</span>
       </div>
     </div>
-  </Teleport>
+    <template #footer>
+      <div class="help-hint">按 <kbd>Esc</kbd> 关闭</div>
+    </template>
+  </ElDialog>
 </template>
 
 <style scoped>
-.help-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--ds-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1100;
-}
-
-.help-card {
-  background: var(--ds-surface);
-  border-radius: var(--ds-r-lg);
-  width: 380px;
-  max-width: 90vw;
-  max-height: 70vh;
-  display: flex;
-  flex-direction: column;
-  box-shadow: var(--ds-shadow-modal);
-}
-
-.help-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--ds-border);
-  flex-shrink: 0;
-}
-
-.help-header h2 {
-  font-size: 1rem;
-  margin: 0;
-}
-
-.btn-close {
-  background: none;
-  border: none;
-  font-size: 1rem;
-  cursor: pointer;
-  color: var(--ds-text-soft);
-  padding: 2px 6px;
-  border-radius: var(--ds-r-sm);
-}
-
-.btn-close:hover {
-  background: var(--ds-surface-2);
-  color: var(--ds-text-strong);
-}
-
 .help-body {
-  padding: 8px 18px;
+  max-height: 52vh;
   overflow-y: auto;
 }
 
@@ -136,10 +98,8 @@ const emit = defineEmits<{
 }
 
 .help-hint {
-  padding: 10px 18px;
-  border-top: 1px solid var(--ds-border);
   font-size: 0.72rem;
   color: var(--ds-text-dim);
-  flex-shrink: 0;
+  text-align: left;
 }
 </style>

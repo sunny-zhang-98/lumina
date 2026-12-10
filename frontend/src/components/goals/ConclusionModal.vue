@@ -3,9 +3,10 @@
  * 结论弹窗 —— 新建/编辑共用。字段：标题/描述/标签/所属方向。
  */
 import { ref } from 'vue'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import { addConclusion, editConclusion, fetchConclusionDetail, setConclusionStatus } from '@/api/experience'
 import { listGoals, type ExpGoal } from '@/api/experience-graph'
-import FormModal from '@/components/FormModal.vue'
 
 const emit = defineEmits<{ saved: [id: number] }>()
 
@@ -101,15 +102,18 @@ defineExpose({ open })
 </script>
 
 <template>
-  <FormModal
-    :visible="visible"
-    :error="error"
-    :saving="saving"
+  <ElDialog
+    v-model="visible"
     :title="editId !== null ? '编辑结论' : '＋ 添加结论'"
-    @close="visible = false"
-    @submit="save"
+    width="560px"
+    top="8vh"
+    append-to-body
+    destroy-on-close
+    :close-on-click-modal="false"
   >
-    <div v-if="editId !== null">
+    <div class="modal-body">
+      <div v-if="error" class="alert alert-error">{{ error }}</div>
+      <div v-if="editId !== null">
       <label>验证状态</label>
       <div class="status-row">
         <button
@@ -141,7 +145,15 @@ defineExpose({ open })
       <option :value="null">不挂方向</option>
       <option v-for="g in goalOptions" :key="g.id" :value="g.id">{{ g.title }}</option>
     </select>
-  </FormModal>
+    </div>
+
+    <template #footer>
+      <button type="button" class="btn btn-ghost" @click="visible = false">取消</button>
+      <button type="button" class="btn btn-primary" :disabled="saving" @click="save">
+        {{ saving ? '保存中…' : '保存' }}
+      </button>
+    </template>
+  </ElDialog>
 </template>
 
 <style scoped>

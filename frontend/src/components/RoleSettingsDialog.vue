@@ -13,6 +13,8 @@ import { type Provider, type ToolDef } from '@/api/chat'
 import { getSop, saveSop, patchSopMeta, type SopSpec } from '@/api/flow'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
 import { ElMessage } from 'element-plus'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 
 const props = defineProps<{
   modelValue: boolean
@@ -230,15 +232,18 @@ async function save(): Promise<void> {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="visible" class="rs-overlay" @click.self="visible = false">
-      <div class="rs-card">
-        <header class="rs-head">
-          <h2>{{ isCreate ? '新建 SOP' : (title || name || 'SOP 设置') }}</h2>
-          <button class="rs-close" @click="visible = false"><Icon name="close" :size="14" /></button>
-        </header>
-
-        <div class="rs-body">
+  <ElDialog
+    v-model="visible"
+    :title="isCreate ? '新建 SOP' : (title || name || 'SOP 设置')"
+    width="920px"
+    top="6vh"
+    append-to-body
+    destroy-on-close
+    :close-on-click-modal="false"
+    class="role-settings-dialog"
+  >
+    <div class="rs-card">
+      <div class="rs-body">
           <div class="rs-cols">
             <div class="rs-col">
               <label class="rs-label">名称</label>
@@ -319,16 +324,17 @@ async function save(): Promise<void> {
             </div>
           </div>
         </div>
-
-        <footer class="rs-foot">
-          <button class="btn" @click="visible = false">取消</button>
-          <button class="btn btn-primary" :disabled="!canSave" @click="save">
-            {{ saving ? (isCreate ? '创建中…' : '保存中…') : (isCreate ? '创建' : '保存') }}
-          </button>
-        </footer>
       </div>
-    </div>
-  </Teleport>
+
+    <template #footer>
+      <div class="rs-foot">
+        <button class="btn" @click="visible = false">取消</button>
+        <button class="btn btn-primary" :disabled="!canSave" @click="save">
+          {{ saving ? (isCreate ? '创建中…' : '保存中…') : (isCreate ? '创建' : '保存') }}
+        </button>
+      </div>
+    </template>
+  </ElDialog>
 
   <ToolPickerModal
     v-model:visible="showToolPicker"
@@ -339,46 +345,10 @@ async function save(): Promise<void> {
 </template>
 
 <style scoped>
-.rs-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 900;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--ds-overlay);
-}
-
 .rs-card {
-  width: min(920px, 94vw);
-  height: min(680px, 88vh);
   display: flex;
   flex-direction: column;
-  border-radius: var(--ds-r-lg);
-  background: var(--ds-surface);
-  box-shadow: var(--ds-shadow-modal);
-}
-
-.rs-head {
-  display: flex;
-  align-items: center;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--ds-border);
-}
-.rs-head h2 {
-  margin: 0;
-  font-size: 1.05rem;
-  flex: 1;
-}
-.rs-close {
-  border: none;
-  background: none;
-  color: var(--ds-text-soft);
-  font-size: 1rem;
-  cursor: pointer;
-}
-.rs-close:hover {
-  color: var(--ds-danger);
+  height: min(680px, 72vh);
 }
 
 .rs-body {
@@ -575,7 +545,5 @@ async function save(): Promise<void> {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--ds-border);
 }
 </style>

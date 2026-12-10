@@ -9,8 +9,13 @@
  *
  * 与插件面板里的勾选**不是**一套交互：那里要的是「勾选框挨着该状态的实时值」，
  * 这里要的是「跨插件的可搜索列表」。
+ *
+ * 外壳用 `ElDialog`（与 `ToolPickerModal` 一致）：遮罩、动画、Esc、焦点约束、
+ * a11y 属性都由它托管，这里只管内容。
  */
 import { computed, ref, watch } from 'vue'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import type { PluginInfo } from '@/api/chat'
 
 const props = defineProps<{
@@ -26,6 +31,12 @@ const emit = defineEmits<{
 }>()
 
 const keyword = ref('')
+
+/** ElDialog 的双向绑定，桥接到 `visible` prop / `update:visible` 事件。 */
+const dialogVisible = computed({
+  get: () => props.visible,
+  set: (v: boolean) => emit('update:visible', v),
+})
 
 watch(
   () => props.visible,
@@ -99,111 +110,70 @@ function pick(full: string): void {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="visible" class="modal-overlay" @click.self="close">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h2>添加状态</h2>
-          <button class="btn-close" @click="close"><Icon name="close" :size="14" /></button>
+  <ElDialog
+    v-model="dialogVisible"
+    title="添加状态"
+    width="560px"
+    top="15vh"
+    append-to-body
+    destroy-on-close
+    class="state-picker-dialog"
+  >
+    <div class="modal-card">
+      <div class="modal-search">
+        <input
+          v-model="keyword"
+          class="search-input"
+          placeholder="搜索状态名 / 中文名 / 描述..."
+          autofocus
+        />
+      </div>
+
+      <div class="modal-body">
+        <div v-if="available.length === 0" class="modal-empty">
+          {{ keyword.trim() ? '没有匹配的状态' : '所有状态都已添加' }}
         </div>
 
-        <div class="modal-search">
-          <input
-            v-model="keyword"
-            class="search-input"
-            placeholder="搜索状态名 / 中文名 / 描述..."
-            autofocus
-          />
-        </div>
-
-        <div class="modal-body">
-          <div v-if="available.length === 0" class="modal-empty">
-            {{ keyword.trim() ? '没有匹配的状态' : '所有状态都已添加' }}
-          </div>
-
-          <button
-            v-for="c in available"
-            :key="c.full"
-            class="state-option"
-            @click="pick(c.full)"
-          >
-            <div class="state-option-main">
-              <div class="state-option-head">
-                <code class="state-option-name">{{ c.full }}</code>
-                <span class="state-option-cn">{{ c.chinese_name }}</span>
-                <span v-if="!c.online" class="state-option-badge offline">离线</span>
-              </div>
-              <div class="state-option-desc" v-if="c.description">{{ c.description }}</div>
+        <button
+          v-for="c in available"
+          :key="c.full"
+          class="state-option"
+          @click="pick(c.full)"
+        >
+          <div class="state-option-main">
+            <div class="state-option-head">
+              <code class="state-option-name">{{ c.full }}</code>
+              <span class="state-option-cn">{{ c.chinese_name }}</span>
+              <span v-if="!c.online" class="state-option-badge offline">离线</span>
             </div>
-            <span class="state-option-add">＋</span>
-          </button>
-        </div>
-
-        <div class="modal-footer">
-          <span class="footer-hint">
-            点击状态即可加入，可连续添加
-            <template v-if="pluginCount > 1">（来自 {{ pluginCount }} 个插件）</template>
-          </span>
-          <button class="btn btn-primary" @click="close">完成</button>
-        </div>
+            <div class="state-option-desc" v-if="c.description">{{ c.description }}</div>
+          </div>
+          <span class="state-option-add">＋</span>
+        </button>
       </div>
     </div>
-  </Teleport>
+
+    <template #footer>
+      <div class="modal-footer">
+        <span class="footer-hint">
+          点击状态即可加入，可连续添加
+          <template v-if="pluginCount > 1">（来自 {{ pluginCount }} 个插件）</template>
+        </span>
+        <button class="btn btn-primary" @click="close">完成</button>
+      </div>
+    </template>
+  </ElDialog>
 </template>
 
 <style scoped>
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--ds-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
 .modal-card {
-  background: var(--ds-surface);
-  border-radius: var(--ds-r-lg);
-  width: 560px;
-  max-width: 90vw;
-  max-height: 70vh;
   display: flex;
   flex-direction: column;
-  box-shadow: var(--ds-shadow-modal);
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--ds-border);
-  flex-shrink: 0;
-}
-
-.modal-header h2 {
-  font-size: 1.1rem;
-  margin: 0;
-}
-
-.btn-close {
-  background: none;
-  border: none;
-  font-size: 1.1rem;
-  cursor: pointer;
-  color: var(--ds-text-soft);
-  padding: 2px 6px;
-  border-radius: var(--ds-r-sm);
-}
-
-.btn-close:hover {
-  background: var(--ds-surface-2);
-  color: var(--ds-text-strong);
+  max-height: 60vh;
 }
 
 .modal-search {
-  padding: 12px 16px 4px;
+  padding: 0 0 10px;
   flex-shrink: 0;
 }
 
@@ -224,7 +194,7 @@ function pick(full: string): void {
 
 .modal-body {
   overflow-y: auto;
-  padding: 8px 16px 16px;
+  padding: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -320,7 +290,6 @@ function pick(full: string): void {
   justify-content: space-between;
   padding: 12px 20px;
   border-top: 1px solid var(--ds-border);
-  flex-shrink: 0;
 }
 
 .footer-hint {

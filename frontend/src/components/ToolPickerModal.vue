@@ -535,14 +535,6 @@ const detailRequired = computed(() => detailParams.value.filter((p) => p.require
 </template>
 
 <style scoped>
-/* ElDialog 的 body 默认有 padding，这里内容自己管边距 */
-:deep(.el-dialog__body) {
-  padding: 0;
-}
-:deep(.el-dialog__header) {
-  padding: 0;
-  margin: 0;
-}
 .modal-card {
   background: var(--ds-surface);
   height: 70vh;
@@ -555,7 +547,6 @@ const detailRequired = computed(() => detailParams.value.filter((p) => p.require
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  padding: 0;
   background: var(--ds-surface);
   flex-shrink: 0;
 }
@@ -610,13 +601,13 @@ const detailRequired = computed(() => detailParams.value.filter((p) => p.require
 
 .modal-search {
   position: relative;
-  padding: 8px 24px 10px;
+  padding: 8px 0 10px;
   flex-shrink: 0;
 }
 
 .search-icon {
   position: absolute;
-  left: 36px;
+  left: 12px;
   top: 50%;
   transform: translateY(-40%);
   font-size: 0.85rem;
@@ -645,7 +636,7 @@ const detailRequired = computed(() => detailParams.value.filter((p) => p.require
 
 .search-clear {
   position: absolute;
-  right: 34px;
+  right: 10px;
   top: 50%;
   transform: translateY(-40%);
   background: none;
@@ -779,7 +770,7 @@ const detailRequired = computed(() => detailParams.value.filter((p) => p.require
 
 .modal-body {
   overflow-y: auto;
-  padding: 4px 30px 26px;
+  padding: 4px 0 26px;
   flex: 1;
   min-width: 0;
 }

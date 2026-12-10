@@ -28,6 +28,8 @@
  * 而不是 `null`（后者会把那个取消动作吃掉）。
  */
 import { computed, ref, watch } from 'vue'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import {
   probeStates,
   setPluginBinding,
@@ -458,34 +460,47 @@ async function probe(p: PluginInfo): Promise<void> {
 function close(): void {
   emit('update:visible', false)
 }
+
+/** ElDialog 的双向绑定，桥接到 `visible` prop / `update:visible` 事件。 */
+const dialogVisible = computed({
+  get: () => props.visible,
+  set: (v: boolean) => emit('update:visible', v),
+})
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="visible" class="modal-overlay" @click.self="close">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h2><Icon name="plugin" :size="16" /> 外部插件</h2>
-          <div class="modal-header-actions">
-            <button class="btn" :disabled="pluginsLoading" @click="emit('refresh')">
-              {{ pluginsLoading ? '刷新中…' : '刷新' }}
-            </button>
-            <button class="btn-close" @click="close"><Icon name="close" :size="14" /></button>
-          </div>
+  <ElDialog
+    v-model="dialogVisible"
+    width="680px"
+    top="8vh"
+    append-to-body
+    destroy-on-close
+    class="plugin-dialog"
+  >
+    <template #header>
+      <div class="modal-header">
+        <h2><Icon name="plugin" :size="16" /> 外部插件</h2>
+        <div class="modal-header-actions">
+          <button class="btn" :disabled="pluginsLoading" @click="emit('refresh')">
+            {{ pluginsLoading ? '刷新中…' : '刷新' }}
+          </button>
         </div>
+      </div>
+    </template>
 
-        <div v-if="readOnly" class="banner none">{{ banner.text }}</div>
-        <div v-else :class="['banner', banner.tone]">
-          <span>{{ banner.text }}</span>
-          <button
-            v-if="localSelection !== null"
-            class="btn"
-            :disabled="busy !== null"
-            @click="followRoleDefault"
-          >恢复跟随角色默认</button>
-        </div>
+    <div class="modal-card">
+      <div v-if="readOnly" class="banner none">{{ banner.text }}</div>
+      <div v-else :class="['banner', banner.tone]">
+        <span>{{ banner.text }}</span>
+        <button
+          v-if="localSelection !== null"
+          class="btn"
+          :disabled="busy !== null"
+          @click="followRoleDefault"
+        >恢复跟随角色默认</button>
+      </div>
 
-        <div class="modal-body" v-if="pluginsLoading && plugins.length === 0">
+      <div class="modal-body" v-if="pluginsLoading && plugins.length === 0">
           <div class="modal-empty">加载中...</div>
         </div>
 
@@ -621,44 +636,29 @@ function close(): void {
           </div>
         </div>
       </div>
-    </div>
-  </Teleport>
+  </ElDialog>
 </template>
 
 <style scoped>
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--ds-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
 .modal-card {
-  background: var(--ds-surface);
-  border-radius: var(--ds-r-lg);
-  width: 680px;
-  max-width: 92vw;
-  max-height: 78vh;
   display: flex;
   flex-direction: column;
-  box-shadow: var(--ds-shadow-modal);
+  max-height: 66vh;
 }
 
 .modal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--ds-border);
-  flex-shrink: 0;
+  gap: 8px;
 }
 
 .modal-header h2 {
   font-size: 1.1rem;
   margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .modal-header-actions {
@@ -666,21 +666,6 @@ function close(): void {
   align-items: center;
   gap: 8px;
 }
-
-
-.btn-refresh:hover:not(:disabled) { background: var(--ds-border); }
-
-.btn-close {
-  background: none;
-  border: none;
-  font-size: 1.1rem;
-  cursor: pointer;
-  color: var(--ds-text-soft);
-  padding: 2px 6px;
-  border-radius: var(--ds-r-sm);
-}
-
-.btn-close:hover { background: var(--ds-surface-2); color: var(--ds-text-strong); }
 
 /* ── 勾选来源横幅：null 与 [] 必须长得不一样 ─────────────────────────────── */
 .banner {
@@ -698,12 +683,9 @@ function close(): void {
 .banner.override { background: var(--ds-warning-bg); color: var(--ds-warning); }
 .banner.none { background: var(--ds-surface); color: var(--ds-text-soft); }
 
-
-.btn-follow:hover:not(:disabled) { background: var(--ds-surface-3); }
-
 .modal-body {
   overflow-y: auto;
-  padding: 8px 16px 16px;
+  padding: 0;
   flex: 1;
 }
 

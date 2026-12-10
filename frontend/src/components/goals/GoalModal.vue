@@ -4,8 +4,9 @@
  * 由父页调用 open(goal?) 打开，保存成功后 emit saved 让父页刷新。
  */
 import { ref } from 'vue'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import { createGoal, listGoals, setGoalStatus, updateGoal, type ExpGoal } from '@/api/experience-graph'
-import FormModal from '@/components/FormModal.vue'
 import { useModal } from '@/composables/useModalScope'
 import { GOAL_STATUS_COLOR } from '@/views/experience/shared'
 
@@ -138,15 +139,18 @@ defineExpose({ open })
 </script>
 
 <template>
-  <FormModal
-    :visible="visible"
-    :error="error"
-    :saving="saving"
+  <ElDialog
+    v-model="visible"
     :title="editId !== null ? '编辑目标' : '＋ 新目标'"
-    @close="visible = false"
-    @submit="save"
+    width="560px"
+    top="8vh"
+    append-to-body
+    destroy-on-close
+    :close-on-click-modal="false"
   >
-    <label>标题 <span class="required">*</span></label>
+    <div class="modal-body">
+      <div v-if="error" class="alert alert-error">{{ error }}</div>
+      <label>标题 <span class="required">*</span></label>
     <input v-model="title" type="text" placeholder="例如：掌握经验系统" />
 
     <div v-if="editId !== null">
@@ -202,7 +206,15 @@ defineExpose({ open })
     </div>
 
     <p class="hint">依赖关系（拆解边）在目标图右侧面板里添加。</p>
-  </FormModal>
+    </div>
+
+    <template #footer>
+      <button type="button" class="btn btn-ghost" @click="visible = false">取消</button>
+      <button type="button" class="btn btn-primary" :disabled="saving" @click="save">
+        {{ saving ? '保存中…' : '保存' }}
+      </button>
+    </template>
+  </ElDialog>
 </template>
 
 <style scoped>

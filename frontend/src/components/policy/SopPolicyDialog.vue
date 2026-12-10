@@ -327,17 +327,6 @@ function confirmAll(): void {
 </template>
 
 <style scoped>
-:deep(.el-dialog__body) {
-  padding: 0;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-}
-:deep(.el-dialog__header) {
-  padding: 16px 24px 12px;
-  margin: 0;
-  border-bottom: 1px solid var(--ds-border);
-}
 .hd h2 {
   font-size: 1.25rem;
   margin: 0;
@@ -357,7 +346,7 @@ function confirmAll(): void {
   flex: 1;
   display: flex;
   gap: 20px;
-  padding: 18px 24px;
+  padding: 18px 0;
   min-height: 0;
   height: 68vh;
   overflow: hidden;
@@ -601,8 +590,7 @@ function confirmAll(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 24px;
-  border-top: 1px solid var(--ds-border);
+  width: 100%;
 }
 .ft-hint {
   font-size: 0.76rem;

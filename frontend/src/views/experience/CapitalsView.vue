@@ -4,6 +4,8 @@
  * 每条可标记「已获得 / 未获得」，只有「记录 / 编辑 / 删除」。
  */
 import { onMounted, ref } from 'vue'
+import { ElDialog } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import {
   createCapital,
   deleteCapital,
@@ -132,9 +134,14 @@ onMounted(load)
     </div>
   </div>
 
-  <div v-if="editing" class="modal-mask" @click.self="editing = null">
+  <ElDialog
+    :model-value="editing !== null"
+    title="编辑资本"
+    width="380px"
+    append-to-body
+    @update:model-value="v => { if (!v) editing = null }"
+  >
     <div class="modal-box">
-      <h3>编辑资本</h3>
       <label>
         标题
         <input v-model="eTitle" type="text" />
@@ -143,12 +150,15 @@ onMounted(load)
         说明
         <input v-model="eDesc" type="text" />
       </label>
+    </div>
+
+    <template #footer>
       <div class="modal-actions">
         <button type="button" class="btn" @click="editing = null">取消</button>
         <button type="button" class="btn btn-primary" @click="confirmEdit">保存</button>
       </div>
-    </div>
-  </div>
+    </template>
+  </ElDialog>
 </template>
 
 <style scoped>
@@ -158,29 +168,10 @@ onMounted(load)
   flex-shrink: 0;
 }
 
-.modal-mask {
-  position: fixed;
-  inset: 0;
-  background: var(--ds-overlay);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 50;
-}
-
 .modal-box {
-  background: var(--ds-surface);
-  border-radius: var(--ds-r-md);
-  padding: 1.25rem 1.5rem;
-  width: 380px;
-  max-width: 90vw;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-}
-
-.modal-box h3 {
-  margin: 0;
 }
 
 .modal-box label {
@@ -195,6 +186,5 @@ onMounted(load)
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
-  margin-top: 0.25rem;
 }
 </style>
