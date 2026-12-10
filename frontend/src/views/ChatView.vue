@@ -197,6 +197,22 @@ agentEvents({
     // `onRunEnd` 覆盖，再响一次就是两下杂音叠在一起。
     if (chatSessions.get(sid).run.pendingApprovals.length > 0) playSound('alert')
   },
+  /**
+   * 刷新过页面：`run` 是空的，`tool_result` 在 `run.blocks` 里找不到属主，
+   * 而界面画的卡片来自 `messages`（读库来的）—— reducer 碰不到它。
+   *
+   * 这里直接把那张卡翻面。结果本身已经落库，缺的只是「卡片该更新」这个动作。
+   */
+  onOrphanToolResult(sid, toolUseId, isError) {
+    if (sid !== sessionId.value) return
+    for (const m of messages.value) {
+      for (const b of m.content) {
+        if (b.type === 'tool_use' && b.id === toolUseId) {
+          b.approvalStatus = isError ? 'denied' : 'approved'
+        }
+      }
+    }
+  },
 })
 
 // 连一次，整页共用。`connect()` 内部是幂等的，重连也由它自己管，
@@ -2881,12 +2897,5 @@ onBeforeUnmount(() => {
   margin-left: auto;
   flex-shrink: 0;
 }
-
-
-.btn-send:hover:not(:disabled) { background: var(--ds-primary-hover); }
-
-
-.btn-continue:hover:not(:disabled) { background: var(--ds-surface-3); }
-
 
 </style>

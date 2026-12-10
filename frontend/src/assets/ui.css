@@ -17,8 +17,8 @@
   font-family: inherit;
   transition: background .15s, transform .08s, box-shadow .15s, border-color .15s, color .15s;
 }
-.ds-btn:hover { background: var(--ds-surface-3); color: var(--ds-text-strong); }
-.ds-btn:active { transform: translateY(1px); }
+.ds-btn:hover:not(:disabled) { background: var(--ds-surface-3); color: var(--ds-text-strong); }
+.ds-btn:active:not(:disabled) { transform: translateY(1px); }
 .ds-btn:disabled { opacity: .4; cursor: not-allowed; }
 
 .ds-btn--primary {
@@ -29,19 +29,19 @@
   font-weight: 600;
   box-shadow: 0 0 0 1px var(--ds-primary-glow), 0 4px 16px var(--ds-primary-glow);
 }
-.ds-btn--primary:hover {
+.ds-btn--primary:hover:not(:disabled) {
   background: var(--ds-primary-hover);
   box-shadow: 0 0 0 1px var(--ds-primary-glow-strong), 0 6px 20px var(--ds-primary-glow-strong);
 }
 .ds-btn--ghost { background: transparent; border-color: transparent; color: var(--ds-text-dim); }
-.ds-btn--ghost:hover { background: var(--ds-surface-2); color: var(--ds-text); }
+.ds-btn--ghost:hover:not(:disabled) { background: var(--ds-surface-2); color: var(--ds-text); }
 .ds-btn--danger { background: transparent; border-color: var(--ds-danger-border); color: var(--ds-danger); }
-.ds-btn--danger:hover { background: var(--ds-danger-hover-bg); }
+.ds-btn--danger:hover:not(:disabled) { background: var(--ds-danger-hover-bg); }
 .ds-btn--success { background: var(--ds-success); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
 .ds-btn--warning { background: var(--ds-warning); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
 .ds-btn--accent { background: var(--ds-accent); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
 .ds-btn--solid-danger { background: var(--ds-danger); color: #fff; border-color: transparent; font-weight: 600; }
-.ds-btn--success:hover, .ds-btn--warning:hover, .ds-btn--accent:hover, .ds-btn--solid-danger:hover { filter: brightness(1.1); }
+.ds-btn--success:hover:not(:disabled), .ds-btn--warning:hover:not(:disabled), .ds-btn--accent:hover:not(:disabled), .ds-btn--solid-danger:hover:not(:disabled) { filter: brightness(1.1); }
 .ds-btn--sm { padding: 4px 11px; font-size: .8rem; }
 .ds-btn--xs { padding: 2px 8px; font-size: .75rem; }
 .ds-btn--lg { padding: 9px 22px; font-size: 1rem; }
@@ -158,8 +158,10 @@
   text-decoration: none;
   transition: background .15s, transform .08s, box-shadow .15s, border-color .15s, color .15s;
 }
-.btn:hover { background: var(--ds-surface-3); color: var(--ds-text-strong); text-decoration: none; }
-.btn:active { transform: translateY(1px); }
+/* hover / active 一律排除禁用态：disabled 的按钮照样会被 `:hover` 命中，
+   不排除的话鼠标移上去背景还会变亮、按下去还会位移 —— 看着像能点。 */
+.btn:hover:not(:disabled) { background: var(--ds-surface-3); color: var(--ds-text-strong); text-decoration: none; }
+.btn:active:not(:disabled) { transform: translateY(1px); }
 .btn:disabled { opacity: .4; cursor: not-allowed; }
 
 .btn-primary {
@@ -169,15 +171,15 @@
   font-weight: 600;
   box-shadow: 0 0 0 1px var(--ds-primary-glow), 0 4px 16px var(--ds-primary-glow);
 }
-.btn-primary:hover { background: var(--ds-primary-hover); color: var(--ds-primary-ink); }
+.btn-primary:hover:not(:disabled) { background: var(--ds-primary-hover); color: var(--ds-primary-ink); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--ds-text-dim); }
-.btn-ghost:hover { background: var(--ds-surface-2); color: var(--ds-text); }
+.btn-ghost:hover:not(:disabled) { background: var(--ds-surface-2); color: var(--ds-text); }
 .btn-danger { background: transparent; border-color: var(--ds-danger-border); color: var(--ds-danger); }
-.btn-danger:hover { background: var(--ds-danger-hover-bg); color: var(--ds-danger); }
+.btn-danger:hover:not(:disabled) { background: var(--ds-danger-hover-bg); color: var(--ds-danger); }
 .btn-accent  { background: var(--ds-accent);  color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
 .btn-success { background: var(--ds-success); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
 .btn-warning { background: var(--ds-warning); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
-.btn-accent:hover, .btn-success:hover, .btn-warning:hover { filter: brightness(1.1); }
+.btn-accent:hover:not(:disabled), .btn-success:hover:not(:disabled), .btn-warning:hover:not(:disabled) { filter: brightness(1.1); }
 .btn-sm { padding: 4px 11px; font-size: .8rem; }
 .btn-xs { padding: 2px 8px; font-size: .75rem; }
 .btn-lg { padding: 9px 22px; font-size: 1rem; }

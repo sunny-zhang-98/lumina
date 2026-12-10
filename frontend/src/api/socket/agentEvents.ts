@@ -82,6 +82,14 @@ export interface AgentEventsOptions {
   onRunEnd?: (sessionId: string, runtime: SessionRuntime) => void
   /** 需要用户注意时回调（进等审批 / 出错 / 别的会话跑完）。 */
   onAttention?: (sessionId: string, runtime: SessionRuntime) => void
+  /**
+   * 收到 `tool_result`，但这一轮的 `run.blocks` 里没有对应的 `tool_use`。
+   *
+   * 只有「刷新过页面」才会这样：刷新后 `run` 是空的，界面上的卡片来自读库的
+   * `messages`，而 reducer 只认 `run.blocks` —— 它改不到那张卡上。
+   * 调用方需要自己去 `messages` 里把这张卡改成已结算。
+   */
+  onOrphanToolResult?: (sessionId: string, toolUseId: string, isError: boolean) => void
 }
 
 export function agentEvents(opts: AgentEventsOptions) {
@@ -93,6 +101,17 @@ export function agentEvents(opts: AgentEventsOptions) {
         if (!runEvent) return
 
         const rt = opts.sessions.apply(frame.session_id, frame.seq, runEvent)
+
+        // 刷新过页面时 `run.blocks` 是空的，`tool_result` 找不到属主 ——
+        // reducer 改不动界面上的卡，那条只能由调用方去 `messages` 里补。
+        if (runEvent.type === 'tool_result') {
+            const hasOwner = rt.run.blocks.some(
+                (b) => b.type === 'tool_use' && b.id === runEvent.toolUseId,
+            )
+            if (!hasOwner) {
+                opts.onOrphanToolResult?.(frame.session_id, runEvent.toolUseId, runEvent.isError)
+            }
+        }
 
         if (runEvent.type === 'done' || runEvent.type === 'error') {
             opts.onRunEnd?.(frame.session_id, rt)

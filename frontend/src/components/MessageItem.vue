@@ -1242,9 +1242,6 @@ function toggleAction(key: MessageAction): void {
 
 .truncated-text { flex: 1; min-width: 12em; }
 
-
-.btn-continue:hover:not(:disabled) { filter: brightness(1.1); }
-
 /* ── 消息标记条（跟在 role-label 的时间后面）───────────────────────── */
 
 .action-bar {
@@ -1272,6 +1269,7 @@ function toggleAction(key: MessageAction): void {
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
+.action-chip:disabled { opacity: 0.45; cursor: not-allowed; }
 .action-chip:hover:not(:disabled) { background: var(--ds-surface-3); border-color: var(--ds-border-strong); color: var(--ds-text); }
 .action-chip.active {
   background: var(--ds-primary);
