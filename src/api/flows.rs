@@ -144,24 +144,8 @@ pub async fn flow_state(
                 continue;
             };
             // 分支按钮的文字就是目标节点的标题 —— 连线本身不存名字。
-            let mut label = t.title.clone();
-            // 切工作模式节点：把目标模式名拼进 label，让流程条按钮上直接显示「切到谁」。
-            if t.r#type == "switch_mode" {
-                if let Some(mid) = t
-                    .config
-                    .get("mode_id")
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| Uuid::parse_str(s).ok())
-                {
-                    if let Some(m) = state
-                        .sops
-                        .get_by_step(target_id)
-                        .and_then(|s| s.spec.modes.get(&mid).cloned())
-                    {
-                        label = format!("{label} → {}", m.name);
-                    }
-                }
-            }
+            // 不再往 `switch_mode` 的标题后面拼模式名：按钮上只要节点名。
+            let label = t.title.clone();
             seen.push(target_id);
             out.push(serde_json::json!({
                 "target_step_id": target_id,

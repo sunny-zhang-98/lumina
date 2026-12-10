@@ -2,6 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import type { ContentBlock, Message, MessageAction, Role, ToolDef, ToolUseBlock, TrustSpec } from '@/api/chat'
 import { renderToolTemplate, renderToolText, getToolTemplate, getToolParamsText, getToolView, findToolName } from '@/utils/toolTemplate'
+import { muteSound } from '@/utils/sound'
 import PluginSandbox from '@/components/PluginSandbox.vue'
 
 /**
@@ -91,6 +92,9 @@ function onPreviewResize(): void {
 }
 
 function startDeny(id: string): void {
+  // 点「拒绝」本身就是人在跟前的信号 —— 那 9 秒的提醒到此为止，
+  // 不必等填完理由点「确认拒绝」。
+  muteSound('alert')
   denyingToolId.value = id
   denyReason.value = ''
 }
@@ -106,8 +110,16 @@ function confirmDeny(): void {
   cancelDeny()
 }
 
+/**
+ * 这条消息自己的时间。
+ *
+ * 必须读 `msg.timestamp` —— 以前是无参的 `new Date()`，渲染时刻取当下，
+ * 于是所有历史消息都显示「刚才」。`timestamp` 为 0 的是还没落库的流式消息
+ * （见 `runStateToMessage`），那种才退回当前时间。
+ */
 function formatTime(): string {
-  return new Date().toLocaleTimeString('zh-CN', {
+  const t = props.msg.timestamp > 0 ? new Date(props.msg.timestamp) : new Date()
+  return t.toLocaleTimeString('zh-CN', {
     hour: '2-digit',
     minute: '2-digit',
   })

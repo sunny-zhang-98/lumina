@@ -71,6 +71,7 @@ import {useInstructionMode} from '@/composables/useInstructionMode'
 import {useVoiceInput} from '@/composables/useVoiceInput'
 import {useChatScroll} from '@/composables/useChatScroll'
 import {createInstruction} from '@/api/instructions'
+import {playSound, preloadSounds, setSoundEnabled, soundEnabled, muteSound, unmuteSound} from '@/utils/sound'
 import {ElMessage} from 'element-plus'
 import {ElDialog} from 'element-plus'
 
@@ -175,19 +176,29 @@ agentEvents({
   socket: agentSocket,
   sessions: chatSessions,
   onRunEnd(sid) {
+    // 一轮结束 → 解除审批铃声的封锁，下一轮的 alert 照常响
+    unmuteSound('alert')
+    // 报错也走这里（`done` / `error` 都算结束）。出错时**不**响「完成音」：
+    // 那一下等于告诉用户「好了」，而实际什么都没拿到。
+    if (chatSessions.get(sid).run.phase !== 'error') playSound('done')
     // 结束后重新读库：落库的是真相，本地攒的那份只是过程。
     // 注意顺序 —— 先 reload 再 clearRun，否则界面会先闪一下空白再填上。
     if (sid === sessionId.value) void handleSelectSession(sid)
     chatSessions.clearRun(sid)
   },
-  onAttention() {
-    // 角标 / 通知留给收件箱，这里先不打扰
+  onAttention(sid) {
+    // 有工具等着点头才响。别的情况（别的会话跑完 / 出错）音效已经由
+    // `onRunEnd` 覆盖，再响一次就是两下杂音叠在一起。
+    if (chatSessions.get(sid).run.pendingApprovals.length > 0) playSound('alert')
   },
 })
 
 // 连一次，整页共用。`connect()` 内部是幂等的，重连也由它自己管，
 // 所以放在模块级调用一次就够。
 agentSocket.connect()
+
+// 提示音文件先拉一遍，第一次响才不会延迟
+preloadSounds()
 
 // ── WS 帧 → 总线的唯一转换点 ────────────────────────────────────────────────
 //
@@ -465,6 +476,25 @@ const navMessages = computed<Message[]>(() => {
   if (!onlyInContext.value) return users
   return users.filter(m => navStatuses.value[m.id] !== 'exclude')
 })
+
+/**
+ * 流式内容变化时保持吸底。
+ *
+ * `scrollToBottom(true)` 只在「发消息 / 切会话」时被调用过，而回复是**一点点
+ * 长出来**的：那些增长不会触发任何滚动，于是吸底看起来失效了。
+ *
+ * 这里盯 `displayItems`：新消息进来、流式文本变长都会让它重算。不传 `force`，
+ * 吸底关着（用户正在翻历史）就什么都不做 —— 那条互斥规则留在 composable 里。
+ */
+watch(
+  () => displayItems.value.length,
+  () => scrollToBottom(),
+)
+// 流式那条的高度是在同一条消息里长出来的，长度不变但内容变了，得单独盯一次
+watch(
+  () => streamingMessages.value.map(m => m.content.length).join(','),
+  () => scrollToBottom(),
+)
 
 // ── Plugins ─────────────────────────────────────────────────────────────────
 // TODO 考虑抽离
@@ -1211,6 +1241,9 @@ const firstPending = computed<{ toolId: string; messageId: string } | null>(() =
 })
 
 function handleApprove(tool_use_id: string, messageId: string): void {
+  // 用户已经在跟前处理这笔审批了 —— 9 秒的提醒到此为止，且本轮不再响起来
+  // （后端接着跑，下一帧还会来，光停一次压不住）。
+  muteSound('alert')
   // 正在生成的那条消息在 `RunState` 里，不在 `messages.value` —— 所以不能像
   // 以前那样先 find 再改 `messages`（find 不到会直接 return，请求都发不出去）。
   // 本地状态由 reducer 收 `tool_result` 时更新，这里只负责把请求发出去。
@@ -1237,6 +1270,8 @@ function handleApprove(tool_use_id: string, messageId: string): void {
  * 那个（两处各有一个输入框，但状态收敛在 `approvalStatus` 上，不会打架）。
  */
 function denyTool(messageId: string, tool_use_id: string, reason?: string): void {
+  // 和 `handleApprove` 一样：拒绝也算「已经看到这笔审批」，铃声该停并封一段
+  muteSound('alert')
   if (!sessionId.value) return
   // 同 `handleApprove`：先标执行中，按钮立刻消失。
   chatSessions.apply(sessionId.value, chatSessions.get(sessionId.value).lastSeq, {
@@ -1808,6 +1843,13 @@ onBeforeUnmount(() => {
           否则只留两个入口（启动流程下拉 + 打开编辑器）。编辑器也能按 f 打开。
         -->
         <div v-if="sessionId" class="flow-bar">
+          <!-- 编辑流程：挂在行首。它改的是当前 SOP 的图，跟这一行其余元素是同一次操作的对象 -->
+          <button
+            type="button"
+            class="flow-edit"
+            title="编辑当前 SOP 的流程（f）"
+            @click="showFlowDialog = true"
+          ><Icon name="edit" :size="12" /></button>
           <template v-if="flowState?.current_step">
             <span class="flow-status">
               <span class="flow-status-dot" />
@@ -1842,9 +1884,6 @@ onBeforeUnmount(() => {
             在界面上长得一模一样，只能靠猜。
           -->
           <span v-else-if="flowHint" class="flow-hint flow-hint-warn">{{ flowHint }}</span>
-          <button type="button" class="flow-open" title="编辑当前 SOP 的流程（f）" @click="showFlowDialog = true">
-            <Icon name="flow" :size="13" /> 编辑流程
-          </button>
         </div>
         <!--
           录音时的波形条。只在 recording / transcribing 时出现 ——
@@ -1860,17 +1899,49 @@ onBeforeUnmount(() => {
           :highlight-row="instruction.highlightRow.value"
           @pick="i => { instruction.highlight.value = i; instruction.pick() }"
         />
-        <textarea
-          ref="inputEl"
-          :value="inputText"
-          @input="handleInput"
-          @keydown="handleKeydown"
-          @focus="instruction.focus()"
-          @blur="instruction.blur()"
-          :disabled="isStreaming"
-          :placeholder="inputPlaceholder"
-          rows="1"
-        />
+        <!--
+          输入框 + 语音按钮同一个定位盒：按钮绝对定位在框内右上角，
+          这样它既「在输入框里面」，又不会跟着 textarea 自动长高跑位。
+          textarea 右侧要留出按钮宽度，否则长文本会钻到按钮底下。
+        -->
+        <div class="input-box">
+          <textarea
+            ref="inputEl"
+            :value="inputText"
+            @input="handleInput"
+            @keydown="handleKeydown"
+            @focus="instruction.focus()"
+            @blur="instruction.blur()"
+            :disabled="isStreaming"
+            :placeholder="inputPlaceholder"
+            rows="1"
+          />
+          <!--
+            语音输入：点一下开始录，再点一下停止并转写。转出来的字填进输入框，
+            **不自动发送** —— 同音错字要看一眼再发。
+            transcribing 那一态禁用按钮：上传已经在跑，再点会让人以为没反应。
+          -->
+          <button
+            :class="['voice-btn', voice.phase.value]"
+            :disabled="isStreaming || voice.phase.value === 'transcribing'"
+            :title="
+              voice.phase.value === 'recording'
+                ? '停止录音并转写'
+                : voice.phase.value === 'transcribing'
+                  ? '正在转写…'
+                  : '语音输入'
+            "
+            @click="voice.toggle()"
+          >
+            <template v-if="voice.phase.value === 'recording'">
+              <span class="voice-dot"></span>{{ voice.seconds.value }}s
+            </template>
+            <template v-else-if="voice.phase.value === 'transcribing'">
+              <span class="voice-spin"><Icon name="refresh" :size="13" /></span>转写中
+            </template>
+            <template v-else><Icon name="mic" :size="15" /></template>
+          </button>
+        </div>
 
         <!--
           控件栏：左边管「这一轮怎么跑」（思考 / 信任度），右边是发送。
@@ -1878,37 +1949,20 @@ onBeforeUnmount(() => {
         -->
         <div class="input-bar">
           <div class="input-opts">
-            <!--
-              语音输入：点一下开始录，再点一下停止并转写。转出来的字填进输入框，
-              **不自动发送** —— 同音错字要看一眼再发。
-              transcribing 那一态禁用按钮：上传已经在跑，再点会让人以为没反应。
-            -->
-            <button
-              :class="['voice-btn', voice.phase.value]"
-              :disabled="isStreaming || voice.phase.value === 'transcribing'"
-              :title="
-                voice.phase.value === 'recording'
-                  ? '停止录音并转写'
-                  : voice.phase.value === 'transcribing'
-                    ? '正在转写…'
-                    : '语音输入'
-              "
-              @click="voice.toggle()"
-            >
-              <template v-if="voice.phase.value === 'recording'">
-                <span class="voice-dot"></span>{{ voice.seconds.value }}s
-              </template>
-              <template v-else-if="voice.phase.value === 'transcribing'">
-                <span class="voice-spin"><Icon name="refresh" :size="13" /></span>转写中
-              </template>
-              <template v-else><Icon name="mic" :size="15" /></template>
-            </button>
-
             <label class="think-toggle" title="思考过程：是否让模型在回答前展开推理">
-              <span class="think-label"><Icon name="think" :size="12" /> 思考</span>
+              <span class="think-label">思考</span>
               <input type="checkbox" v-model="showThinking" />
               <span class="toggle-slider"></span>
             </label>
+
+            <!-- 提示音开关：回复结束 / 待审批各响一下。关掉只影响声音，不影响通知 -->
+            <button
+              type="button"
+              class="sound-toggle"
+              :class="{ off: !soundEnabled }"
+              :title="soundEnabled ? '提示音：开（点击静音）' : '提示音：静音（点击打开）'"
+              @click="setSoundEnabled(!soundEnabled)"
+            ><Icon :name="soundEnabled ? 'sound' : 'mute'" :size="14" /></button>
 
             <!--
               工作模式：只换「元工具间接调用」的放行策略，不动 prompt、不动工具集。
@@ -2450,17 +2504,22 @@ onBeforeUnmount(() => {
   font-size: 12px;
   cursor: pointer;
 }
-.flow-open {
-  margin-left: auto;
-  padding: 4px 10px;
+/* 编辑流程：钉在行首的小方块图标。和 `.flow-status` 同高，不额外撑行 */
+.flow-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-r-sm);
   background: transparent;
   color: var(--ds-text-dim);
-  font-size: 12px;
   cursor: pointer;
+  flex-shrink: 0;
 }
-.flow-open:hover {
+.flow-edit:hover {
   color: var(--ds-primary, #4f8cff);
   border-color: var(--ds-primary, #4f8cff);
 }
@@ -2517,10 +2576,16 @@ onBeforeUnmount(() => {
   color: var(--ds-text-soft);
 }
 
+/* 输入框的定位盒：语音按钮绝对定位在它内部右上角 */
+.input-box {
+  position: relative;
+}
+
 .input-area textarea {
   display: block;
   width: 100%;
-  padding: 10px 12px;
+  /* 右侧给框内的语音按钮让位，否则长文本会钻到按钮底下 */
+  padding: 10px 48px 10px 12px;
   background: var(--ds-input-bg);
   color: var(--ds-text-strong);
   border: 1px solid var(--ds-border-strong);
@@ -2547,6 +2612,9 @@ onBeforeUnmount(() => {
 }
 
 .input-area textarea:disabled { background: var(--ds-surface); }
+
+/* 输入框禁用时按钮底色跟着变，否则框里会出现一块颜色不对的补丁 */
+.input-area textarea:disabled ~ .voice-btn { background: var(--ds-surface); }
 
 .think-toggle {
   display: flex;
@@ -2718,16 +2786,21 @@ onBeforeUnmount(() => {
 }
 
 /* 语音输入按钮。三态靠 class 区分：默认话筒图标、recording 红点+秒数、transcribing 转圈。
-   尺寸跟旁边那些开关对齐，不额外撑高输入栏。 */
+   它钉在输入框内部右上角，所以背景要跟输入框一致，不能透明（否则压字）。
+   recording 态会变宽，`right` 固定 → 自动向左伸展。 */
 .voice-btn {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 6px;
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-r-md);
-  background: transparent;
+  background: var(--ds-input-bg);
   color: var(--ds-text-soft);
   font-size: 0.8rem;
   cursor: pointer;
@@ -2741,6 +2814,31 @@ onBeforeUnmount(() => {
 }
 
 .voice-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* 提示音开关：和旁边那些小按钮同尺寸，关掉时变灰 */
+.sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-md);
+  background: transparent;
+  color: var(--ds-text-soft);
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.sound-toggle:hover {
+  border-color: var(--ds-border-strong);
+  color: var(--ds-text);
+}
+
+.sound-toggle.off {
+  opacity: 0.45;
+}
 
 /* 录音中：红色边框 + 一个呼吸的红点，比静止的红更「它正在录」 */
 .voice-btn.recording {
