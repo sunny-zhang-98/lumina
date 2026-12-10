@@ -178,15 +178,21 @@ agentEvents({
   onRunEnd(sid) {
     // 一轮结束 → 解除审批铃声的封锁，下一轮的 alert 照常响
     unmuteSound('alert')
-    // 报错也走这里（`done` / `error` 都算结束）。出错时**不**响「完成音」：
-    // 那一下等于告诉用户「好了」，而实际什么都没拿到。
-    if (chatSessions.get(sid).run.phase !== 'error') playSound('done')
+    // 只在「本标签页正在看的那个会话」响。多开标签页时每个页面都收得到同一条
+    // WS 事件，不过滤就会一片齐鸣 —— 而用户只关心眼前这一个。
+    if (sid === sessionId.value) {
+      // 报错也走这里（`done` / `error` 都算结束）。出错时**不**响「完成音」：
+      // 那一下等于告诉用户「好了」，而实际什么都没拿到。
+      if (chatSessions.get(sid).run.phase !== 'error') playSound('done')
+    }
     // 结束后重新读库：落库的是真相，本地攒的那份只是过程。
     // 注意顺序 —— 先 reload 再 clearRun，否则界面会先闪一下空白再填上。
     if (sid === sessionId.value) void handleSelectSession(sid)
     chatSessions.clearRun(sid)
   },
   onAttention(sid) {
+    // 同 `onRunEnd`：本标签页没在看这个会话就不响，否则所有页面一起响。
+    if (sid !== sessionId.value) return
     // 有工具等着点头才响。别的情况（别的会话跑完 / 出错）音效已经由
     // `onRunEnd` 覆盖，再响一次就是两下杂音叠在一起。
     if (chatSessions.get(sid).run.pendingApprovals.length > 0) playSound('alert')
