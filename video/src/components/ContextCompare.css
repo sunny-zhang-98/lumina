@@ -1,0 +1,372 @@
+/* 上下文对照 · 消息列表
+ *
+ * 只放固定样式。位置 / 透明度 / 动画进度这类动态值仍在 TSX 内联。
+ * 变量统一从 --ctx-* 注入，避免硬编码颜色。
+ */
+
+/* ---------------- 一条消息 ---------------- */
+
+.ctx-msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 85%;
+  opacity: 0;
+}
+
+/* 实际页面：.message.user align-self:flex-end / .assistant flex-start */
+.ctx-msg--user {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.ctx-msg--assistant {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+
+/* 含工具卡的消息放宽到整行（照抄 .message.wide） */
+.ctx-msg--wide {
+  max-width: 100%;
+  width: 100%;
+}
+
+.ctx-msg__bubble {
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: 9px;
+  padding: 10px 14px;
+  background: var(--ctx-bubble-assistant);
+  transition: border-color 0.15s;
+}
+
+.ctx-msg__bubble--user {
+  background: var(--ctx-bubble-user);
+  border-color: var(--ctx-bubble-user-border);
+}
+
+/* 有标记时边框染色，颜色由 --ctx-mark 决定 */
+.ctx-msg__bubble--marked {
+  border-color: var(--ctx-mark);
+}
+
+/* ---------------- 顶部信息行 ---------------- */
+
+.ctx-msg__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 2px;
+  min-height: 16px;
+}
+
+.ctx-msg__icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ctx-text-dim);
+}
+
+.ctx-msg__role {
+  font-family: var(--ctx-mono);
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.ctx-msg__time {
+  font-family: var(--ctx-mono);
+  font-size: 10px;
+  color: var(--ctx-text-faint);
+}
+
+/* ---------------- 小标签 ---------------- */
+
+.ctx-tag {
+  font-family: var(--ctx-mono);
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid;
+  white-space: nowrap;
+}
+
+/* ---------------- 正文 ---------------- */
+
+.ctx-msg__line {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--ctx-text);
+  white-space: pre-wrap;
+}
+
+.ctx-msg__line--tool {
+  font-family: var(--ctx-mono);
+  color: var(--ctx-text-dim);
+}
+
+/* ---------------- 工具卡（照抄 .tool-call-card） ---------------- */
+
+.ctx-tool-card {
+  background: var(--ctx-surface-2);
+  border: 1px solid var(--ctx-border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ctx-tool-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ctx-tool-badge {
+  flex-shrink: 0;
+  font-family: var(--ctx-mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  color: var(--ctx-green);
+  background: color-mix(in srgb, var(--ctx-green) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ctx-green) 38%, transparent);
+}
+
+.ctx-tool-name {
+  font-family: var(--ctx-mono);
+  font-size: 12px;
+  color: var(--ctx-accent);
+}
+
+.ctx-tool-args {
+  font-family: var(--ctx-mono);
+  font-size: 12px;
+  color: var(--ctx-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-tool-result {
+  font-family: var(--ctx-mono);
+  font-size: 12px;
+  color: var(--ctx-text-dim);
+  padding-left: 10px;
+  border-left: 2px solid var(--ctx-border);
+}
+
+/* ---------------- 动作按钮 ---------------- */
+
+.ctx-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: opacity 0.15s;
+}
+
+/* 真实 hover 才显示（Studio 调试用；渲染时由 showActions 控制） */
+.ctx-msg:hover .ctx-actions {
+  opacity: 1 !important;
+}
+
+.ctx-chip {
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  border: 1px solid var(--ctx-border);
+  background: var(--ctx-chip-bg);
+  color: var(--ctx-text-dim);
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+
+/* 悬停：颜色由 --ctx-mark 提供 */
+.ctx-chip--hover {
+  border-color: var(--ctx-mark);
+  background: var(--ctx-chip-bg-hover);
+  color: var(--ctx-mark);
+}
+
+/* 激活 */
+.ctx-chip--active {
+  border-color: var(--ctx-mark);
+  background: var(--ctx-chip-bg-active);
+  color: var(--ctx-mark);
+  box-shadow: 0 0 6px var(--ctx-chip-glow);
+}
+
+.ctx-chip--pressed {
+  box-shadow: 0 0 12px var(--ctx-chip-glow);
+}
+
+.ctx-chip--interactive {
+  cursor: pointer;
+}
+
+.ctx-chip__note {
+  font-family: var(--ctx-mono);
+  font-size: 10px;
+  margin-left: 2px;
+  white-space: nowrap;
+}
+
+/* 分叉按钮（只有用户消息有） */
+.ctx-chip--fork {
+  margin-left: 2px;
+}
+
+/* ---------------- 两栏骨架 ---------------- */
+
+.ctx-root {
+  display: flex;
+  gap: 36px;
+  align-items: stretch;
+  height: 100%;
+}
+
+.ctx-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ctx-col__title {
+  font-family: var(--ctx-mono);
+  font-size: var(--ctx-size-tiny);
+  letter-spacing: 2px;
+  color: var(--ctx-text-dim);
+  margin-bottom: 8px;
+}
+
+.ctx-panel {
+  flex: 1;
+  border: 1px solid var(--ctx-border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  overflow: hidden;
+  min-height: 0;
+  background: var(--ctx-panel);
+}
+
+/* 照抄 .messages：无边框无背景，16px padding + 16px gap，可滚动 */
+.ctx-panel--left {
+  padding: 16px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  /* 隐藏滚动条 */
+  scrollbar-width: none;
+}
+
+.ctx-panel--left::-webkit-scrollbar {
+  display: none;
+}
+
+.ctx-panel--right {
+  position: relative;
+}
+
+/* ---------------- 右栏 ---------------- */
+
+.ctx-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.ctx-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 10px;
+  padding-right: 8px;
+  height: 32px;
+  box-sizing: border-box;
+  border-left: 2px solid var(--ctx-mark);
+}
+
+.ctx-row__turn {
+  font-family: var(--ctx-mono);
+  font-size: 11px;
+  color: var(--ctx-text-faint);
+  width: 34px;
+  flex-shrink: 0;
+}
+
+.ctx-row__role {
+  font-family: var(--ctx-mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  border: 1px solid var(--ctx-border);
+  color: var(--ctx-text-dim);
+  background: var(--ctx-chip-bg);
+}
+
+.ctx-row__role--user { color: var(--ctx-accent-warm); }
+.ctx-row__role--assistant { color: var(--ctx-accent); }
+
+.ctx-row__text {
+  font-size: 12px;
+  color: var(--ctx-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* ---------------- 右栏计数 ---------------- */
+
+.ctx-count {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-family: var(--ctx-mono);
+  font-size: var(--ctx-size-tiny);
+}
+
+.ctx-count__label {
+  letter-spacing: 2px;
+  color: var(--ctx-accent);
+}
+
+.ctx-count__field {
+  color: var(--ctx-text-faint);
+}
+
+.ctx-count__num {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--ctx-text-dim);
+  line-height: 1;
+}
+
+.ctx-count__total {
+  font-size: 14px;
+  color: var(--ctx-text-faint);
+}
+
+/* ---------------- 窗口参数 ---------------- */
+
+.ctx-window {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  font-family: var(--ctx-mono);
+  font-size: 13px;
+  color: var(--ctx-accent);
+  letter-spacing: 1px;
+}

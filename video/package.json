@@ -1,0 +1,24 @@
+{
+  "name": "lumina-video",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lumina 功能讲解视频（Remotion）",
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render Main out/main.mp4",
+    "render:scene": "remotion render",
+    "still": "remotion still",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "typescript": "^5.6.3"
+  }
+}

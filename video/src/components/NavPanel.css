@@ -1,0 +1,259 @@
+/* 消息导航列表 · 照抄 MessageNav.vue 的展开态，颜色映射到 --ctx-* 变量 */
+
+.nav-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border-left: 1px solid var(--ctx-border);
+  border-radius: 9px 0 0 9px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  background: var(--ctx-panel);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+/* 收起态：只留右侧横条（照抄 .nav-panel:not(.expanded)） */
+.nav-panel:not(.expanded) .nav-main,
+.nav-panel:not(.expanded) .nav-controls,
+.nav-panel:not(.expanded) .nav-bulk,
+.nav-panel:not(.expanded) .nav-empty {
+  display: none;
+}
+
+.nav-list {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 行：左边内容，右边横条。横条靠 margin-left:auto 贴右 */
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  flex-shrink: 0;
+  padding: 0 0 0 10px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  font-size: 14px;
+  color: var(--ctx-text);
+  box-sizing: border-box;
+}
+
+.nav-item--hover,
+.nav-item.selected {
+  background: color-mix(in srgb, var(--ctx-accent) 12%, transparent);
+  border-color: var(--ctx-accent);
+}
+
+.nav-item--pressed {
+  background: color-mix(in srgb, var(--ctx-accent) 20%, transparent);
+}
+
+.nav-item--interactive {
+  cursor: pointer;
+}
+
+/* 左列：序号 / 预览 / token / 状态（照抄 .nav-main width:260px） */
+.nav-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 260px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.nav-index {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--ctx-border);
+  font-family: var(--ctx-mono);
+  font-size: 11px;
+  color: var(--ctx-text-dim);
+  font-weight: 600;
+}
+
+/* 窗口内序号配色：≤排除边界 = 红，边界..简写终点 = 黄 */
+.nav-index.idx-exclude {
+  background: color-mix(in srgb, var(--ctx-red) 18%, transparent);
+  color: var(--ctx-red);
+}
+
+.nav-index.idx-summary {
+  background: color-mix(in srgb, var(--ctx-accent-warm) 18%, transparent);
+  color: var(--ctx-accent-warm);
+}
+
+.nav-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.nav-tokens {
+  flex-shrink: 0;
+  font-family: var(--ctx-mono);
+  font-size: 11px;
+  color: var(--ctx-text-faint);
+}
+
+.nav-status {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ctx-chip-bg);
+  color: var(--ctx-text-dim);
+  white-space: nowrap;
+}
+
+.nav-status.exclude {
+  color: var(--ctx-red);
+  text-decoration: line-through;
+}
+
+.nav-status.summarize {
+  color: var(--ctx-accent-warm);
+}
+
+.nav-status.compress {
+  color: var(--ctx-accent);
+}
+
+.nav-status.keep {
+  color: var(--ctx-green);
+}
+
+/* 横条：永远在右列 */
+.nav-bar {
+  width: 24px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ctx-border);
+  flex-shrink: 0;
+}
+
+.nav-bar.exclude {
+  background: var(--ctx-red);
+}
+
+.nav-bar.summarize {
+  background: var(--ctx-accent-warm);
+}
+
+.nav-bar.compress {
+  background: var(--ctx-accent);
+}
+
+.nav-bar.keep {
+  background: var(--ctx-green);
+}
+
+/* 批量标记条：选中后出现 */
+.nav-bulk {
+  flex-shrink: 0;
+  border-top: 1px solid var(--ctx-border);
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bulk-count {
+  font-size: 14px;
+  color: var(--ctx-text-dim);
+}
+
+.bulk-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.action-chip {
+  background: var(--ctx-chip-bg);
+  border: 1px solid var(--ctx-border);
+  color: var(--ctx-text-dim);
+  border-radius: 4px;
+  padding: 3px 9px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.action-chip--hover {
+  border-color: var(--ctx-accent);
+  color: var(--ctx-accent);
+}
+
+.action-chip.chip-exclude {
+  border-color: color-mix(in srgb, var(--ctx-red) 50%, transparent);
+  color: var(--ctx-red);
+}
+
+.action-chip.chip-summarize {
+  border-color: color-mix(in srgb, var(--ctx-accent-warm) 50%, transparent);
+  color: var(--ctx-accent-warm);
+}
+
+.action-chip.chip-compress {
+  border-color: color-mix(in srgb, var(--ctx-accent) 50%, transparent);
+  color: var(--ctx-accent);
+}
+
+.action-chip.chip-keep {
+  border-color: color-mix(in srgb, var(--ctx-green) 50%, transparent);
+  color: var(--ctx-green);
+}
+
+/* 窗口控制器：贴底 */
+.nav-controls {
+  flex-shrink: 0;
+  border-top: 1px solid var(--ctx-border);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ctrl-total {
+  font-size: 14px;
+  color: var(--ctx-text-dim);
+  font-family: var(--ctx-mono);
+}
+
+.ctrl-total b {
+  color: var(--ctx-text);
+}
+
+.only-toggle {
+  align-self: flex-start;
+  background: var(--ctx-chip-bg);
+  border: 1px solid var(--ctx-border);
+  color: var(--ctx-text-dim);
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 14px;
+}
+
+/* 渲染视图开启：实心强调色（照抄 MessageNav 的 .only-toggle.active） */
+.only-toggle.active {
+  background: var(--ctx-accent);
+  border-color: var(--ctx-accent);
+  color: #0B0D12;
+  font-weight: 600;
+}
