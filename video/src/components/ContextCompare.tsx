@@ -213,13 +213,9 @@ const MessageRow: React.FC<{
   mark?: ContextMark;
   hover?: ContextMark;
   pressed?: ContextMark;
-  /** 整轮被排除 → 本条仍保留（自保）时画个提示 */
-  selfRescued: boolean;
+  progress: number;
   alwaysShow: boolean;
   interactive: boolean;
-  progress: number;
-  note?: string;
-  noteColor?: string;
   onToggle?: (key: MsgKey, mark: ContextMark) => void;
 }> = ({
   msgKey,
@@ -229,12 +225,9 @@ const MessageRow: React.FC<{
   mark,
   hover,
   pressed,
-  selfRescued,
   alwaysShow,
   interactive,
   progress,
-  note,
-  noteColor,
   onToggle,
 }) => {
   const accent = role === 'user' ? COLOR.accentWarm : COLOR.accent;
@@ -302,19 +295,6 @@ const MessageRow: React.FC<{
           ) : null}
           <span className="ctx-msg__time">12:31</span>
 
-          {selfRescued ? (
-            <span
-              className="ctx-tag"
-              style={{
-                color: COLOR.accentGreen,
-                background: `${COLOR.accentGreen}1F`,
-                borderColor: `${COLOR.accentGreen}55`,
-              }}
-            >
-              自保
-            </span>
-          ) : null}
-
           {/* 标记按钮：始终显示（视频需要），真实 UI 是 hover 才出 */}
           <span className="ctx-actions" style={{opacity: showActions ? 1 : 0}}>
             {ACTION_OPTIONS.map((opt) => {
@@ -339,12 +319,6 @@ const MessageRow: React.FC<{
                 </span>
               );
             })}
-
-            {note ? (
-              <span className="ctx-chip__note" style={{color: noteColor ?? COLOR.textFaint}}>
-                {note}
-              </span>
-            ) : null}
 
             {role === 'user' ? (
               <span className="ctx-chip ctx-chip--fork">⤴ 分叉</span>
@@ -461,7 +435,6 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
               role="assistant"
               lines={r.lines}
               tool={r.kind === 'tool'}
-              selfRescued
               alwaysShow={false}
               interactive={false}
               progress={prog(t.no)}
@@ -499,20 +472,9 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
         mark={uMark}
         hover={uHover}
         pressed={uPress}
-        selfRescued={false}
         alwaysShow={onlyInContext ? false : alwaysShowActions}
         interactive={onlyInContext ? false : interactive}
         progress={prog(t.no)}
-        note={
-          uMark === 'compress'
-            ? isCompressing
-              ? '压缩中…'
-              : '已压缩'
-            : uMark === 'summarize'
-              ? `简写：${summarizeText[uk] ?? briefOf(t)}`
-              : undefined
-        }
-        noteColor={uMark ? ACTION_COLOR[uMark] : undefined}
         onToggle={onToggle}
       />,
     );
@@ -534,9 +496,6 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
       const aMark = marks[ak];
       const aHover = hover?.key === ak ? hover.mark : undefined;
       const aPress = pressed?.key === ak ? pressed.mark : undefined;
-      // 整轮被排除、但这条靠 keep 自保
-      const rescued =
-        aMark === 'keep' && resolveMessage(turns, uk, marks, windows).kind === 'exclude';
       const lines =
         r.kind === 'tool' && pendingResults.length
           ? [...r.lines, ...pendingResults.map((x) => `↩ ${x}`)]
@@ -554,20 +513,9 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
           mark={aMark}
           hover={aHover}
           pressed={aPress}
-          selfRescued={rescued}
           alwaysShow={onlyInContext ? false : alwaysShowActions}
           interactive={onlyInContext ? false : interactive}
           progress={prog(t.no)}
-          note={
-            aMark === 'compress'
-              ? compressing.includes(ak)
-                ? '压缩中…'
-                : '已压缩'
-              : aMark === 'summarize'
-                ? `简写：${summarizeText[ak] ?? ''}`
-                : undefined
-          }
-          noteColor={aMark ? ACTION_COLOR[aMark] : undefined}
           onToggle={onToggle}
         />,
       );

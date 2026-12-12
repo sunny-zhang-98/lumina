@@ -373,9 +373,6 @@ function toggleAction(key: MessageAction): void {
           压缩中…
         </span>
         <span v-else-if="currentAction === 'compress'" class="action-note">已压缩</span>
-        <span v-else-if="currentAction === 'summarize' && msg.summarize_text" class="action-note">
-          简写：{{ msg.summarize_text }}
-        </span>
         <button
           v-if="msg.role === 'user'"
           class="action-chip fork-chip"
@@ -1391,12 +1388,4 @@ function toggleAction(key: MessageAction): void {
 }
 
 .action-pending { font-size: 0.7rem; color: var(--ds-warning); }
-.action-note {
-  font-size: 0.7rem;
-  color: var(--ds-text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 30em;
-}
 </style>
