@@ -80,11 +80,17 @@ pub enum ToolRender {
     },
 }
 
-/// 工具执行的完整产物：给 LLM 看的文本 + 给前端看的渲染描述符。
+/// 工具执行的完整产物：给 LLM 看的文本 + 可选的图片 + 给前端看的渲染描述符。
 #[derive(Debug, Clone)]
 pub struct ToolOutcome {
-    /// 回给 LLM 的文本（tool_result 的 content）
+    /// 回给 LLM 的文本（tool_result 的 content）。有图时它是图的文字说明。
     pub content: String,
+    /// 回给 LLM 的图片。空 = 纯文本结果。
+    ///
+    /// 直接复用 [`crate::assets::PreparedImage`] —— 工具产出的图**已经解码校验过**，
+    /// 存盘时不该再解一遍。上限由工具自己控制（见 `fs.read_image` 的单张限制）：
+    /// 一张 1568px 的图约 3300 token，多张会瞬间吃掉上下文。
+    pub images: Vec<crate::assets::PreparedImage>,
     /// 可选的富渲染描述符，挂在 DB/SSE 的 tool_result block 上
     pub render: Option<ToolRender>,
     /// 真正干活的工具名。**只有元工具会填**，普通工具恒为 `None`。
@@ -113,6 +119,7 @@ impl ToolContext {
         staging: std::sync::Arc<crate::tools::shell::Staging>,
         registry: ToolRegistry,
         whitelist: std::collections::HashMap<String, bool>,
+        vision: bool,
     ) -> Self {
         Self {
             session_id: session_id.into(),
@@ -122,6 +129,7 @@ impl ToolContext {
             staging,
             registry,
             whitelist,
+            vision,
         }
     }
 }
@@ -158,6 +166,14 @@ pub struct ToolContext {
     /// `tool.list` 靠它过滤，让模型只看到本角色真正被授权的工具。
     /// 与 `registry` 一样只服务元工具；业务工具不读它。
     pub whitelist: std::collections::HashMap<String, bool>,
+    /// 本轮所用模型是否接受图片输入。
+    ///
+    /// 工具靠它决定「该不该把图回给模型」：`fs.read_image` 在不支持视觉的模型上
+    /// 会把图退化成一句文字说明，而不是发出去让请求 400 —— 那样用户看到的是
+    /// 「工具成功但对话崩了」，最难排查。
+    ///
+    /// 缺省 `false`：宁可少给一张图，也不要发一个必然被拒的请求。
+    pub vision: bool,
 }
 
 impl ToolContext {
@@ -170,10 +186,24 @@ impl ToolContext {
 }
 
 impl ToolOutcome {
-    /// 纯文本结果，无富渲染
+    /// 纯文本结果，无富渲染、无图
     pub fn text(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
+            images: Vec::new(),
+            render: None,
+            display_name: None,
+        }
+    }
+
+    /// 文本 + 一组图片。`content` 是图的文字说明（模型先读它再决定要不要看图）。
+    pub fn with_images(
+        content: impl Into<String>,
+        images: Vec<crate::assets::PreparedImage>,
+    ) -> Self {
+        Self {
+            content: content.into(),
+            images,
             render: None,
             display_name: None,
         }

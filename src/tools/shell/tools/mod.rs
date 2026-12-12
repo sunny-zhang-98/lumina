@@ -23,6 +23,7 @@
 //! （预览期间文件被人改了）则报错，**不盲写**。
 
 pub mod gaze;
+pub mod image;
 pub mod move_lines;
 pub mod read;
 pub mod run;
@@ -164,6 +165,7 @@ pub fn all() -> Vec<Arc<dyn crate::tools::Tool>> {
         Arc::new(gaze::ReadFileFocus),
         Arc::new(gaze::ReadFileGlance),
         Arc::new(read::ReadMany),
+        Arc::new(image::ReadImage),
         Arc::new(read::ListDir),
         Arc::new(write::WriteFile),
         Arc::new(write::EditFile),
@@ -402,6 +404,9 @@ mod tests {
 
     /// 没设工作目录时，**所有**工具都要明确报「不可用」，
     /// 而不是退回到进程当前目录去读写 —— 那会动到不该动的文件。
+    ///
+    /// 参数给一份「过得了 schema 校验」的，否则会先撞上参数校验错误，
+    /// 测到的就不是工作目录这件事了。
     #[tokio::test]
     async fn no_workspace_makes_every_tool_unavailable() {
         let c = ToolContext {
@@ -412,7 +417,17 @@ mod tests {
             ..Default::default()
         };
         for t in all() {
-            let err = t.execute_with(serde_json::json!({}), &c).await.unwrap_err();
+            let input = match t.def().name.as_str() {
+                "fs.read_many" => serde_json::json!({"paths": ["a.txt"]}),
+                "fs.glob" => serde_json::json!({"pattern": "*"}),
+                "fs.grep" => serde_json::json!({"directory": ".", "pattern": "x"}),
+                "fs.split_file" | "fs.move_lines" => {
+                    serde_json::json!({"path": "a.txt", "from": "a.txt", "to": "b.txt"})
+                }
+                "fs.run_command" => serde_json::json!({"command": "echo hi"}),
+                _ => serde_json::json!({"path": "a.txt", "content": "x"}),
+            };
+            let err = t.execute_with(input, &c).await.unwrap_err();
             assert!(
                 err.contains("工作目录"),
                 "{} 在没设工作目录时应当明确报不可用: {err}",

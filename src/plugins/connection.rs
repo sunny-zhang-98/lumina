@@ -254,6 +254,8 @@ impl PluginConnection {
 
         Ok(ToolOutcome {
             content: parsed.result.unwrap_or_default(),
+            // 插件协议目前只有文本结果，没有图片通道 —— 留空而不是报错。
+            images: Vec::new(),
             render: parsed.render.and_then(parse_render),
             display_name: None,
         })
@@ -300,6 +302,8 @@ impl PluginConnection {
 
         Some(ToolOutcome {
             content: parsed.result.unwrap_or_default(),
+            // 预览是「假如执行会怎样」，插件协议只给文本 —— 预览不返回图片。
+            images: Vec::new(),
             render: parsed.render.and_then(parse_render),
             display_name: None,
         })

@@ -77,6 +77,30 @@ impl RunEnv {
             Arc::clone(&self.state.staging),
             self.state.registry.clone(),
             whitelist,
+            self.vision(),
         )
+    }
+
+    /// 本轮所用模型是否接受图片。
+    ///
+    /// 判据是 `LlmClient` 绑的 model —— loop 里换模型时会重建 client，
+    /// 所以它就是**这一次请求真正会用的那个**。
+    ///
+    /// ⚠️ 这里必须用 [`resolve_by_api_name`]，不能用 [`resolve`]：
+    /// `LlmClient.model` 存的是发给 API 的裸名（`deepseek-v4-flash`），
+    /// 而 `resolve` 的 key 是带 provider 前缀的（`deepseek:deepseek-v4-flash`）。
+    /// 用错会**永远查不到、永远 false**，配置里开着的 `vision: true` 一点用不上。
+    /// 两者都是 `&str`，编译器不会提醒。
+    ///
+    /// 查不到条目时按 `false`：宁可让「读图」退化成文字说明，也不要发一个
+    /// 必然 400 的请求。
+    pub fn vision(&self) -> bool {
+        let api_name = self.spec.llm.model();
+        self.state
+            .model_resolver
+            .try_read()
+            .ok()
+            .and_then(|r| r.resolve_by_api_name(api_name).map(|e| e.vision))
+            .unwrap_or(false)
     }
 }

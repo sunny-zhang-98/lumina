@@ -29,6 +29,8 @@ export function toRunEvent(event: WsEvent): RunEvent | null {
             type: 'tool_result',
             toolUseId: event.tool_use_id,
             content: event.content,
+            // 图片单独一段发（不塞进 `content` 文本），这里原样透给 reducer。
+            images: event.images,
             render: event.render,
             isError: event.is_error === true,
             // 元工具（`tool.invoke`）真正干活的工具名。漏了它，卡片只能等

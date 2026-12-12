@@ -16,6 +16,28 @@ const COMPRESS_SYSTEM_PROMPT: &str = "你是对话压缩器。把下面这段对
 /// 压缩单轮的最大输出 token。
 const COMPRESS_MAX_TOKENS: u32 = 1024;
 
+/// 从落库的 `tool_result.content` 取纯文本，图片块换成 `[图片]` 占位。
+///
+/// 两种形态都要认（字符串 / 块数组）。图片**绝不**取其 base64 —— 压缩模型是
+/// 纯文本的，喂进去既浪费 token 又毫无意义。
+fn tool_result_text(v: &serde_json::Value) -> String {
+    if let Some(s) = v.as_str() {
+        return s.to_string();
+    }
+    let Some(arr) = v.as_array() else {
+        return String::new();
+    };
+    arr.iter()
+        .map(|b| match b["type"].as_str().unwrap_or("") {
+            "text" => b["text"].as_str().unwrap_or("").to_string(),
+            "image" => "[图片]".to_string(),
+            _ => String::new(),
+        })
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// 把一轮的消息转成纯文本（喂压缩模型的 user content）。
 fn turn_to_text(msgs: &[Message]) -> String {
     let mut lines = Vec::new();
@@ -33,8 +55,14 @@ fn turn_to_text(msgs: &[Message]) -> String {
                     lines.push(format!("[助手调用工具 {name}]"));
                 }
                 "tool_result" => {
-                    let content = b["content"].as_str().unwrap_or("");
-                    let short: String = content.chars().take(200).collect();
+                    // `content` 可能是字符串，也可能是块数组（带图的工具结果）。
+                    // 直接 `as_str()` 会把数组读成 `""` —— 图连同文字一起静默丢失，
+                    // 摘要里读起来像「工具什么都没返回」。
+                    //
+                    // `tool_result_text` 把图片块换成 `[图片]` 占位：压缩模型是纯文本的
+                    // （`openai_chat_once`），绝不能把 base64 喂进去。
+                    let text = tool_result_text(&b["content"]);
+                    let short: String = text.chars().take(200).collect();
                     lines.push(format!("[工具结果] {short}"));
                 }
                 // 图片绝不喂给压缩模型：它是纯文本的（`openai_chat_once`），

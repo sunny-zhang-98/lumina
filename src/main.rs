@@ -234,6 +234,9 @@ impl AppState {
             self.registry.clone(),
             // 预览 / 流程直调都不经元工具，授权表用不上。
             Default::default(),
+            // 这两个入口不跑 LLM，也就无所谓模型能力 —— 按不支持处理，
+            // 让读图工具退化成文字说明而不是产出一张没人用的图。
+            false,
         )
     }
 }

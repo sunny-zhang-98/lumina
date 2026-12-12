@@ -36,7 +36,7 @@ pub enum ContentBlock {
     #[serde(rename = "tool_result")]
     ToolResult {
         tool_use_id: String,
-        content: String,
+        content: ToolResultContent,
         /// 工具**未成功执行**（被拒 / 报错）时为 `true`。
         ///
         /// Anthropic 靠它区分「工具失败了」与「工具成功返回了这串文本」——
@@ -45,7 +45,7 @@ pub enum ContentBlock {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         is_error: bool,
     },
-    /// 用户发来的图片。**只在出站（发给 API）时构造** —— 见 [`ImageSource`]。
+    /// 用户发来的图片，以及工具回给模型的图片。**只在出站（发给 API）时构造**。
     ///
     /// DB 里存的是 `{type:image, asset_id, media_type, w, h}`，没带 base64；
     /// `convert_messages` 读文件、编码后才有这一个块。**不要**用它去反序列化
@@ -54,6 +54,35 @@ pub enum ContentBlock {
     Image { source: ImageSource },
     #[serde(other)]
     UnknownBlock,
+}
+
+/// `tool_result` 的 `content`：既可以是纯文本，也可以是块数组（文本 + 图片）。
+///
+/// 用 `untagged` 是因为 API 侧本来就不带类型标记 —— 它是一个裸字符串或裸数组。
+/// 顺序有意义：`Text` 在前，字符串会先命中它；数组命中 `Blocks`。
+///
+/// ⚠️ 这是**出站形态**（`Blocks` 里的图是 base64）。落库形态是
+/// `{type:image, asset_id, ...}`，由 `agent::tool_exec::store_outcome` 单独产出。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ToolResultContent {
+    Text(String),
+    Blocks(Vec<TOutputBlock>),
+}
+
+/// `tool_result` 块数组里允许出现的块。**只有文本和图片** —— Anthropic 不接受
+/// 在工具结果里塞 `tool_use` / `thinking`。
+///
+/// ⚠️ 这是**出站形态**（图片是 base64），只用于拼发给 API 的请求。
+/// 落库形态是 `{type:image, asset_id, ...}`，两者由 `agent::tool_exec` 分别产出
+/// —— 同一个类型不能既装 asset_id 又装 base64，否则序列化出去必然是错的其中一种。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum TOutputBlock {
+    #[serde(rename = "text")]
+    Text { text: String },
+    #[serde(rename = "image")]
+    Image { source: ImageSource },
 }
 
 /// 图片的数据源。目前只支持 base64 —— Anthropic 的 `url` 型源，
@@ -264,7 +293,12 @@ pub enum SseEvent {
     #[serde(rename = "tool_result")]
     ToolResult {
         tool_use_id: String,
+        /// 结果的文本视图。**图不在这里** —— 图片以 `images` 单独发，前端拼起来渲染。
+        /// 这样 Eventsource / WS 的文本载荷不会因为 base64 而膨胀几十倍。
         content: String,
+        /// 工具结果里附带的图片（`fs.read_image` 等）。空数组时字段被跳过。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ImagePayload>,
         /// 结果型富渲染描述符（如插件的自定义视图）。缺省时前端回退到 result_html 模板。
         #[serde(skip_serializing_if = "Option::is_none")]
         render: Option<ToolRender>,
@@ -304,8 +338,8 @@ pub enum SseEvent {
     /// 插件实例上线 / 离线 / 改名。前端面板据此实时更新，不必轮询 `/api/plugins`。
     ///
     /// 载荷嵌在 `event` 字段里而不是摊平：`PluginStatusEvent` 是内部标记枚举
-    /// （`kind` 区分三种），摊平会和本枚举自己的 `type` 标记挤在同一层，
-    /// serde 的 `flatten` 处理内部标记枚举时行为也不可靠。多一层最省心。
+    /// （`kind` 区分三种），摊平和本枚举自己的 `type` 标记挤在同一层时
+    /// serde 的 `flatten` 行为不可靠。多一层最省心。
     #[serde(rename = "plugin_status")]
     #[allow(dead_code)]
     PluginStatus {
@@ -346,6 +380,19 @@ pub enum SseEvent {
     Done,
     #[serde(rename = "error")]
     Error { message: String },
+}
+
+/// 发给前端的图片引用。**带 id 不带字节** —— 前端用 `assetUrl()` 去
+/// `GET /api/assets/:id` 拿图，与用户发的图走完全一样的那条路。
+///
+/// 为什么不发 base64：一张 1568px 的 JPEG 编成 base64 约 400KB，走 WS 文本帧
+/// 会把这一轮的载荷撑大上百倍，而且前端还得为 `data:` URL 单独写一套渲染。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImagePayload {
+    pub asset_id: String,
+    pub media_type: String,
+    pub w: u32,
+    pub h: u32,
 }
 
 // ── SOP配置（运行时使用）────────────────────────────────────────────────
@@ -447,6 +494,11 @@ impl LlmClient {
             base_url,
             model,
         }
+    }
+
+    /// 本 client 绑定的模型 ID。给「这个模型支持图片吗」这类判断用。
+    pub fn model(&self) -> &str {
+        &self.model
     }
 
     /// 流式请求：返回一个 SSE 事件流，每条事件都是一个 ContentBlockStart/Delta/MessageStop

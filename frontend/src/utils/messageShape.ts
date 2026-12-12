@@ -1,3 +1,4 @@
+import { splitToolResultContent } from '@/api/chat'
 import type { ContentBlock, DbMessage, Message, ToolDef, ToolRender, ToolUseBlock } from '@/api/chat'
 import { plainBlock, textBlock } from '@/utils/markdown'
 
@@ -39,6 +40,28 @@ export function buildToolNameIndex(tools: ToolDef[]): Map<string, string> {
 
 function isToolResult(block: ContentBlock): boolean {
   return block.type === 'tool_result'
+}
+
+/**
+ * 把库里的一条 `tool_result` 归一成 UI 的形状：`content` 一律是字符串，
+ * 图片单独放 `images`（只有 asset_id）。
+ *
+ * 库里的 `content` 是自由 JSONB，两种形态都可能出现 —— 字符串（绝大多数工具，
+ * 以及全部历史数据）和块数组（带图的工具结果）。
+ *
+ * 这里用 `unknown` 强转读 `content`：`DbMessage.content` 的类型声明假设了
+ * `tool_result.content: string`，而实际可能是数组。**归一之后**类型才对得上，
+ * 所以这是唯一允许绕过类型系统的地方，绕完立刻恢复。
+ */
+function normalizeToolResult(block: ContentBlock): ContentBlock {
+  // 只有 tool_result 带 `content` 字段；别的块原样返回，别去猜。
+  if (block.type !== 'tool_result') return block
+  const { content, images } = splitToolResultContent(
+    (block as unknown as { content?: unknown }).content,
+  )
+  const next = { ...block, content }
+  if (images.length > 0) next.images = images
+  return next
 }
 
 function toMessage(row: DbMessage, content: ContentBlock[]): Message {
@@ -98,7 +121,11 @@ export function toUiMessages(rows: DbMessage[], tools: ToolDef[]): Message[] {
     const rest: ContentBlock[] = []
     for (const block of row.content) {
       // 只有非 assistant 行里的 tool_result 才是那个 API 约束的产物。
-      if (row.role !== 'assistant' && isToolResult(block)) results.push(block)
+      //
+      // **归一必须在这里做**：这些块直接进 `pending`，第二趟只把它们挂回属主，
+      // 不再经过 `rest.map` 那条路。只在 `rest` 里归一的话，纯 tool_result
+      // 行（带图工具结果的实际形态）会漏掉，展示层就拿不到 `images`。
+      if (row.role !== 'assistant' && isToolResult(block)) results.push(normalizeToolResult(block))
       else rest.push(block)
     }
 
@@ -135,6 +162,11 @@ export function toUiMessages(rows: DbMessage[], tools: ToolDef[]): Message[] {
           // 同一种形状：assistant 走 markdown，user 原样（见 `plainBlock`）。
           if (block.type === 'text') {
             return row.role === 'assistant' ? textBlock(block.text) : plainBlock(block.text)
+          }
+          // 带图的工具结果，库里 `content` 是块数组。归一成
+          // 「`content` 文本 + `images`」，让展示层只面对一种形状。
+          if (block.type === 'tool_result') {
+            return normalizeToolResult(block)
           }
           return block
         }),

@@ -311,7 +311,7 @@ pub(crate) async fn post_message(
                 img.height(),
                 image::guess_format(&bytes)
                     .ok()
-                    .and_then(media_type_str)
+                    .and_then(crate::assets::media_type_of)
                     .unwrap_or("image/png"),
             ),
             Err(_) => {
@@ -376,17 +376,6 @@ pub(crate) async fn post_message(
 /// 把 SeaORM 错误转成 500 响应
 pub(crate) fn sea_internal(e: sea_orm::DbErr) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
-}
-
-/// 图片格式 → MIME。落库时记下来，`convert_messages` 直接拿它填 `media_type`。
-fn media_type_str(f: image::ImageFormat) -> Option<&'static str> {
-    match f {
-        image::ImageFormat::Png => Some("image/png"),
-        image::ImageFormat::Jpeg => Some("image/jpeg"),
-        image::ImageFormat::Gif => Some("image/gif"),
-        image::ImageFormat::WebP => Some("image/webp"),
-        _ => None,
-    }
 }
 
 /// GET /api/chat/stream — Streaming chat via SSE

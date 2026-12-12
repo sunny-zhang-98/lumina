@@ -17,7 +17,9 @@
 //!
 //! 设计与伪代码见 `doc/role-tool-mode.md`。
 
-use crate::models::agent_types::{ContentBlock, SopConfig, SseEvent};
+use crate::models::agent_types::{
+    ContentBlock, ImageSource, ImagePayload, SopConfig, SseEvent, TOutputBlock, ToolResultContent,
+};
 use crate::plugins::protocol::ApprovalMode;
 use crate::repositories::session::MessageRepository;
 use crate::tools::{Tool, ToolContext, ToolOutcome, ToolRender};
@@ -346,12 +348,14 @@ impl<'a> InCall<'a> {
                 true,
             ),
         };
+        let parts = store_outcome(&outcome);
         let _ = self
             .env
             .tx
             .send(SseEvent::ToolResult {
                 tool_use_id: self.id.to_string(),
                 content: outcome.content.clone(),
+                images: parts.for_frontend,
                 render: outcome.render.clone(),
                 is_error,
                 display_name: outcome.display_name.clone(),
@@ -362,7 +366,7 @@ impl<'a> InCall<'a> {
             self.env.spec.session_id,
             self.env.spec.step_id,
             self.id,
-            &outcome.content,
+            parts.for_db,
             outcome.render.as_ref(),
             is_error,
             outcome.display_name.as_deref(),
@@ -374,7 +378,7 @@ impl<'a> InCall<'a> {
         self.env.tx.persisted();
         results.push(ContentBlock::ToolResult {
             tool_use_id: self.id.to_string(),
-            content: outcome.content,
+            content: parts.for_model,
             is_error,
         });
     }
@@ -388,6 +392,7 @@ impl<'a> InCall<'a> {
             .send(SseEvent::ToolResult {
                 tool_use_id: self.id.to_string(),
                 content: msg.clone(),
+                images: Vec::new(),
                 render: None,
                 is_error: true,
                 display_name: name.clone(),
@@ -398,7 +403,7 @@ impl<'a> InCall<'a> {
             self.env.spec.session_id,
             self.env.spec.step_id,
             self.id,
-            &msg,
+            serde_json::json!(sanitize_for_jsonb(&msg)),
             None,
             true,
             name.as_deref(),
@@ -410,7 +415,7 @@ impl<'a> InCall<'a> {
         self.env.tx.persisted();
         results.push(ContentBlock::ToolResult {
             tool_use_id: self.id.to_string(),
-            content: msg,
+            content: ToolResultContent::Text(msg),
             is_error: true,
         });
     }
@@ -525,6 +530,7 @@ pub(crate) async fn resolve_tool_uses(
                 .send(SseEvent::ToolResult {
                     tool_use_id: rest_id.clone(),
                     content: msg.clone(),
+                    images: Vec::new(),
                     render: None,
                     is_error: true,
                     display_name: None,
@@ -535,7 +541,7 @@ pub(crate) async fn resolve_tool_uses(
                 env.spec.session_id,
                 env.spec.step_id,
                 rest_id,
-                &msg,
+                serde_json::json!(sanitize_for_jsonb(&msg)),
                 None,
                 true,
                 None,
@@ -547,7 +553,7 @@ pub(crate) async fn resolve_tool_uses(
             env.tx.persisted();
             results.push(ContentBlock::ToolResult {
                 tool_use_id: rest_id.clone(),
-                content: msg,
+                content: ToolResultContent::Text(msg),
                 is_error: true,
             });
         }
@@ -557,6 +563,104 @@ pub(crate) async fn resolve_tool_uses(
     Ok((results, false))
 }
 
+/// 工具产物的三种去向，一次算清。
+struct ToolResultParts {
+    /// 回给模型的内容块 —— 图片是 **base64**（API 要求）
+    for_model: ToolResultContent,
+    /// 落库的 JSON —— 图片只存 **asset_id**（库里不出现 base64）
+    for_db: serde_json::Value,
+    /// 发给前端的图片引用 —— 只有 id，前端用 `assetUrl()` 取图
+    for_frontend: Vec<ImagePayload>,
+}
+
+/// 把工具产物拆成三种去向的形状。
+///
+/// **图片在这里落盘一次**（`assets::store_prepared`），拿到 asset_id 之后：
+/// - 库里只写 id（与用户发的图同形）
+/// - 前端拿 id 去 `/api/assets/:id` 取图
+/// - 回模型的那份编成 base64（API 要求，下一轮从库里重读时也会重新编码）
+///
+/// base64 只编一次，且**不落库** —— 这是「库不膨胀」与「出站格式正确」两件事
+/// 同时成立的关键：一个类型装不下两种形状，所以这里分开产出。
+///
+/// 落盘失败**降级成文本**而不是让整次调用失败：文件确实读到了，模型该知道
+/// 它多大、什么格式，只是这次图没能存下来。
+fn store_outcome(outcome: &ToolOutcome) -> ToolResultParts {
+    if outcome.images.is_empty() {
+        let text = sanitize_for_jsonb(&outcome.content);
+        return ToolResultParts {
+            for_model: ToolResultContent::Text(outcome.content.clone()),
+            for_db: serde_json::json!(text),
+            for_frontend: Vec::new(),
+        };
+    }
+
+    let mut model_blocks = vec![TOutputBlock::Text {
+        text: outcome.content.clone(),
+    }];
+    let mut db_blocks = vec![serde_json::json!({
+        "type": "text",
+        "text": sanitize_for_jsonb(&outcome.content),
+    })];
+    let mut payloads = Vec::with_capacity(outcome.images.len());
+    let mut dropped = 0usize;
+
+    for img in &outcome.images {
+        // 工具交过来的图**已经是解码校验过的**（`assets::prepare` 的产物），
+        // 这里只写盘，不再解一遍 —— 以前两处各缩一次，白花一倍 CPU。
+        match crate::assets::store_prepared(img) {
+            Ok(stored) => {
+                // 出站：直接用 `img.data` 编码，**不**再绕道 `read_base64` 读回来。
+                //
+                // `store_prepared` 是逐字节原样写盘（不解码、不重编码），所以
+                // `img.data` 与落盘字节完全相同 —— 读回来只会白搭一次磁盘读和
+                // 一次 base64 编码。同理 `media_type` 直接取 `img` 的，它俩同源。
+                model_blocks.push(TOutputBlock::Image {
+                    source: ImageSource::Base64 {
+                        media_type: img.media_type.to_string(),
+                        data: crate::assets::encode_base64(&img.data),
+                    },
+                });
+                // 落库：只有 id
+                db_blocks.push(serde_json::json!({
+                    "type": "image",
+                    "asset_id": stored.asset_id,
+                    "media_type": stored.media_type,
+                    "w": stored.width,
+                    "h": stored.height,
+                }));
+                payloads.push(ImagePayload {
+                    asset_id: stored.asset_id,
+                    media_type: stored.media_type,
+                    w: stored.width,
+                    h: stored.height,
+                });
+            }
+            Err(e) => {
+                eprintln!("⚠️ 工具图片落盘失败（降级为文字）: {e}");
+                dropped += 1;
+            }
+        }
+    }
+
+    // 图全丢了：退回纯文本，别给模型一个只有文字块的 Blocks ——
+    // 那和 `Text` 等价，却让下游多走一条分支。
+    if payloads.is_empty() {
+        let text = format!("{}\n（图片未能保存：{dropped} 张）", outcome.content);
+        return ToolResultParts {
+            for_model: ToolResultContent::Text(text.clone()),
+            for_db: serde_json::json!(sanitize_for_jsonb(&text)),
+            for_frontend: Vec::new(),
+        };
+    }
+
+    ToolResultParts {
+        for_model: ToolResultContent::Blocks(model_blocks),
+        for_db: serde_json::Value::Array(db_blocks),
+        for_frontend: payloads,
+    }
+}
+
 /// 把一条 tool_result 写入 DB，附带可选的富渲染描述符和「真正干活的工具名」。
 ///
 /// `render` 只供前端渲染，不会回传给 LLM —— 回给 LLM 的仍是 `content` 纯文本，
@@ -564,26 +668,24 @@ pub(crate) async fn resolve_tool_uses(
 ///
 /// `display_name` 只有元工具会填：`tool.invoke` 的卡片名字永远是 `tool.invoke`，
 /// 前端拿它查参数模板必然查不到，填上内层工具名才画得对。
+///
+/// `content` 由 `store_outcome` 备好：无图时是字符串，有图时是块数组，
+/// 图片块只含 `asset_id`（与用户发的图同形）—— **库里不出现 base64**。
 #[allow(clippy::too_many_arguments)]
 async fn save_tool_result(
     db: &DatabaseConnection,
     session_id: Uuid,
     step_id: Option<Uuid>,
     tool_use_id: &str,
-    content: &str,
+    content: serde_json::Value,
     render: Option<&ToolRender>,
     is_error: bool,
     display_name: Option<&str>,
 ) -> Result<(), String> {
-    // 清洗非法 Unicode：裸 `\u`/`\x` 转义序列（如源文件里字面的 `\u0041`）
-    // 会被 JSONB 编码路径二次解析，非法时直接报「不支持的 Unicode 转义序列」。
-    // 落库前换成替换符，从根上避开。
-    let content = sanitize_for_jsonb(content);
-
     let mut block = serde_json::json!({
         "type": "tool_result",
         "tool_use_id": tool_use_id,
-        "content": &content,
+        "content": content,
         "is_error": is_error,
     });
     if let Some(render) = render {

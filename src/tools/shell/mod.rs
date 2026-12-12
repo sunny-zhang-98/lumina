@@ -75,6 +75,7 @@ pub fn sandbox_of_path(root: &str) -> Result<Sandbox, String> {
 pub fn preview_outcome(pv: Preview) -> ToolOutcome {
     ToolOutcome {
         content: pv.summary(),
+        images: Vec::new(),
         render: Some(ToolRender::View {
             html: pv.html(),
             data: serde_json::Value::Null,

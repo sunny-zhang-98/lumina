@@ -48,6 +48,71 @@ const result = (toolUseId: string, content = 'ok'): ContentBlock => ({
 /** 一条消息只由 content 的类型序列描述，断言顺序时比逐个字段好读。 */
 const shape = (blocks: ContentBlock[]): string[] => blocks.map(b => b.type)
 
+describe('带图的工具结果', () => {
+  /**
+   * 库里带图的结果是块数组。读回来必须归一成
+   * 「`content` 文本 + `images`」，否则展示层要同时认两种形状。
+   *
+   * 图片块与用户发的图同形：只有 asset_id（不是 base64）。
+   */
+  it('块数组归一成 content 文本 + images(asset_id)', () => {
+    // 后端存的形状就是这样：content 是数组，图片块带 asset_id。
+    const raw = {
+      type: 'tool_result',
+      tool_use_id: 't1',
+      content: [
+        { type: 'text', text: '图片 a.png，64×48' },
+        { type: 'image', asset_id: 'a1b2c3', media_type: 'image/png', w: 64, h: 48 },
+      ],
+    } as unknown as ContentBlock
+
+    const withOwner = toUiMessages(
+      [row('assistant', [use('t1', 'fs_read_image'), raw])],
+      TOOLS,
+    )
+    const block = withOwner
+      .flatMap(m => m.content)
+      .find(b => b.type === 'tool_result') as Extract<ContentBlock, { type: 'tool_result' }>
+
+    expect(block.content).toBe('图片 a.png，64×48')
+    expect(block.images).toHaveLength(1)
+    expect(block.images![0]).toEqual({
+      asset_id: 'a1b2c3',
+      media_type: 'image/png',
+      w: 64,
+      h: 48,
+    })
+  })
+
+  /** 纯文本结果不能凭空长出一个 `images` 字段 —— 展示层靠它判断有没有图。 */
+  it('字符串结果不带 images', () => {
+    const messages = toUiMessages([row('user', [result('t1', 'ok')])], TOOLS)
+    const block = messages
+      .flatMap(m => m.content)
+      .find(b => b.type === 'tool_result') as Extract<ContentBlock, { type: 'tool_result' }>
+    expect(block.content).toBe('ok')
+    expect(block.images).toBeUndefined()
+  })
+
+  /** 没有 asset_id 的图块渲染不出来，跳过而不是产出加载必然失败的 `<img>`。 */
+  it('缺 asset_id 的图块被跳过', () => {
+    const raw = {
+      type: 'tool_result',
+      tool_use_id: 't1',
+      content: [
+        { type: 'text', text: 'x' },
+        { type: 'image', media_type: 'image/png' },
+      ],
+    } as unknown as ContentBlock
+    const out = toUiMessages([row('user', [raw])], TOOLS)
+    const block = out
+      .flatMap(m => m.content)
+      .find(b => b.type === 'tool_result') as Extract<ContentBlock, { type: 'tool_result' }>
+    expect(block.content).toBe('x')
+    expect(block.images).toBeUndefined()
+  })
+})
+
 describe('buildToolNameIndex', () => {
   it('按 api_name 建表，不做反向猜测', () => {
     const index = buildToolNameIndex([

@@ -65,7 +65,7 @@ pub(crate) async fn get_asset(Path(id): Path<String>) -> Result<Response, Respon
     // 类型看内容而不是看请求参数 —— 存在盘上的就是唯一的真相。
     let media_type = image::guess_format(&bytes)
         .ok()
-        .and_then(media_type_of)
+        .and_then(crate::assets::media_type_of)
         .unwrap_or("application/octet-stream");
 
     Ok((
@@ -80,16 +80,6 @@ pub(crate) async fn get_asset(Path(id): Path<String>) -> Result<Response, Respon
         Body::from(bytes),
     )
         .into_response())
-}
-
-fn media_type_of(f: image::ImageFormat) -> Option<&'static str> {
-    match f {
-        image::ImageFormat::Png => Some("image/png"),
-        image::ImageFormat::Jpeg => Some("image/jpeg"),
-        image::ImageFormat::Gif => Some("image/gif"),
-        image::ImageFormat::WebP => Some("image/webp"),
-        _ => None,
-    }
 }
 
 fn bad_request(msg: String) -> Response {

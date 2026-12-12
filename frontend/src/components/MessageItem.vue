@@ -563,6 +563,24 @@ function toggleAction(key: MessageAction): void {
               @resize="onPreviewResize"
             />
           </div>
+          <!--
+            工具返回的图片（`fs.read_image`）。**排在模板之前**：
+            模板是给文本结果用的，带图时那串文字只是图的说明，
+            图片才是模型看到的主要内容 —— 让人先看到图。
+          -->
+          <div v-else-if="block.images?.length" class="tool-result-body tool-result-images">
+            <a
+              v-for="(img, i) in block.images"
+              :key="img.asset_id"
+              :href="assetUrl(img.asset_id)"
+              target="_blank"
+              rel="noopener"
+              class="tool-result-image-link"
+            >
+              <img :src="assetUrl(img.asset_id)" :alt="`工具返回的图片 ${i + 1}`" loading="lazy" />
+            </a>
+            <div v-if="block.content" class="tool-result-caption">{{ block.content }}</div>
+          </div>
           <div
             v-else-if="getToolTemplate(allTools, findToolName(msg, block.tool_use_id) ?? '', 'result')"
             class="tool-result-body"
@@ -1184,6 +1202,39 @@ function toggleAction(key: MessageAction): void {
 .tool-result-body {
   padding: 0;
   font-size: 0.82rem;
+}
+
+/* 工具返回的图片。限高是为了让一张 1568px 的图不至于把整个会话挤出屏幕 ——
+   想看全图点开（`<a>` 指向 `/api/assets/:id`，与用户发的图同一条路）。 */
+.tool-result-images {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tool-result-image-link {
+  display: block;
+  line-height: 0;
+}
+
+.tool-result-images img {
+  max-width: 100%;
+  max-height: 360px;
+  width: auto;
+  height: auto;
+  border-radius: var(--ds-r-sm);
+  border: 1px solid var(--ds-border);
+  object-fit: contain;
+  background: var(--ds-bg);
+}
+
+.tool-result-caption {
+  font-size: 0.78rem;
+  color: var(--ds-text-dim);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 :deep(.tool-result-body pre) {

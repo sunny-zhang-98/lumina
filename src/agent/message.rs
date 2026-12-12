@@ -1,4 +1,6 @@
-use crate::models::agent_types::{AnthropicMessage, ContentBlock, ImageSource};
+use crate::models::agent_types::{
+    AnthropicMessage, ContentBlock, ImageSource, TOutputBlock, ToolResultContent,
+};
 use crate::models::session::Message;
 
 /// 把 DB 原始消息转成 Anthropic 消息列表：JSON 转换 + 合并连续同 role。
@@ -38,34 +40,23 @@ pub(super) fn convert_messages(msgs: &[Message]) -> Vec<AnthropicMessage> {
                 },
                 "tool_result" => ContentBlock::ToolResult {
                     tool_use_id: block["tool_use_id"].as_str().unwrap_or("").to_string(),
-                    content: block["content"].as_str().unwrap_or("").to_string(),
+                    content: restore_tool_result_content(block),
                     // 从落库的 `is_error` 字段还原。写入端负责写对；
                     // 旧数据没这个字段时按 `false`（正常返回）处理。
                     is_error: block["is_error"].as_bool().unwrap_or(false),
                 },
                 "image" => {
                     // 落库只有 asset_id，base64 现读现编码 —— 不把大块数据
-                    // 塞进 DB 或常驻内存。文件丢了**不让整轮请求失败**：
-                    // 一张图没了不该让整个会话死掉，插占位文本说明这里曾有图。
+                    // 塞进 DB 或常驻内存。
                     //
                     // 占位文本是必须的，不是可选的美化：Anthropic 要求 user
                     // 消息 content 非空，纯图片消息的图一旦丢了，合并后这条
                     // user 消息就变空，API 会直接 400。
-                    let asset_id = block["asset_id"].as_str().unwrap_or("");
-                    let media_type = block["media_type"].as_str().unwrap_or("image/png");
-                    match crate::assets::read_base64(asset_id) {
-                        Some(data) => ContentBlock::Image {
-                            source: ImageSource::Base64 {
-                                media_type: media_type.to_string(),
-                                data,
-                            },
+                    match inflate_image_source(block) {
+                        Some(source) => ContentBlock::Image { source },
+                        None => ContentBlock::Text {
+                            text: "[图片已丢失]".to_string(),
                         },
-                        None => {
-                            eprintln!("⚠️ 图片素材缺失，已替换为占位文本：{asset_id}");
-                            ContentBlock::Text {
-                                text: "[图片已丢失]".to_string(),
-                            }
-                        }
                     }
                 }
                 _ => continue,
@@ -94,6 +85,75 @@ pub(super) fn convert_messages(msgs: &[Message]) -> Vec<AnthropicMessage> {
     }
 
     result
+}
+
+/// 还原落库的 `tool_result.content`。
+///
+/// 两种形态并存，必须都认：
+/// - **字符串**：绝大多数工具，以及所有历史数据（那时 `content` 就是 `String`）。
+/// - **块数组**：带图片的工具结果（`fs.read_image`）。数组里是
+///   `{type:text,text}` / `{type:image,asset_id,media_type,w,h}`。
+///
+/// 图片与用户发的图**同一形状**：库里只有 asset_id，这里读文件编码成 base64 ——
+/// 与 `convert_messages` 的 `"image"` 分支同一套逻辑，出站格式才符合 API 要求。
+///
+/// 图片文件缺失时退回 `[图片已丢失]` 文本块，理由同 `"image"` 分支：`tool_result`
+/// 不能是空数组，否则请求被拒。
+///
+/// 其它任何形状（null、对象、缺字段）一律当空文本 —— 宁可给模型一个空结果，
+/// 也不要因为一条历史脏数据让整轮请求失败。
+fn restore_tool_result_content(block: &serde_json::Value) -> ToolResultContent {
+    let Some(v) = block.get("content") else {
+        return ToolResultContent::Text(String::new());
+    };
+    if let Some(s) = v.as_str() {
+        return ToolResultContent::Text(s.to_string());
+    }
+    if let Some(arr) = v.as_array() {
+        let mut out = Vec::with_capacity(arr.len());
+        for b in arr {
+            match b["type"].as_str().unwrap_or("") {
+                "text" => out.push(TOutputBlock::Text {
+                    text: b["text"].as_str().unwrap_or("").to_string(),
+                }),
+                "image" => {
+                    let asset_id = b["asset_id"].as_str().unwrap_or("");
+                    match inflate_image_source(b) {
+                        Some(source) => out.push(TOutputBlock::Image { source }),
+                        None => {
+                            eprintln!("⚠️ 工具结果里的图片缺失：{asset_id}");
+                            out.push(TOutputBlock::Text {
+                                text: "[图片已丢失]".to_string(),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if out.is_empty() {
+            return ToolResultContent::Text(String::new());
+        }
+        return ToolResultContent::Blocks(out);
+    }
+    ToolResultContent::Text(String::new())
+}
+
+/// 落库的图片块（`{type:image, asset_id, media_type, ...}`）→ 出站的 `ImageSource`。
+///
+/// 图片有两种落点 —— 用户消息自身的 `image` 块、`tool_result` 里的块数组 ——
+/// 两者的读法完全一样，所以只此一份。文件缺失时返回 `None`，由调用方插占位文本。
+///
+/// 返回 `ImageSource` 而不是某个具体的块类型，是因为上层要把它塞进
+/// 不同的块（`ContentBlock::Image` / `TOutputBlock::Image`）—— 它们内部的
+/// `source` 是同一个形状。
+fn inflate_image_source(block: &serde_json::Value) -> Option<ImageSource> {
+    let asset_id = block["asset_id"].as_str().unwrap_or("");
+    let media_type = block["media_type"].as_str().unwrap_or("image/png");
+    Some(ImageSource::Base64 {
+        media_type: media_type.to_string(),
+        data: crate::assets::read_base64(asset_id)?,
+    })
 }
 
 /// 是否是 `tool_result` 块。合并 user 消息时用它决定要不要前插。
@@ -188,6 +248,121 @@ mod tests {
         assert!(
             matches!(&out[0].content[0], ContentBlock::Text { text } if text == "[图片已丢失]")
         );
+    }
+
+    /// **带图的 tool_result 往返**：落库是 asset_id，出站必须是 base64。
+    ///
+    /// 这条钉住整个设计的关键分界 —— 同一个东西两个形态，混淆了就是
+    /// 「库里存 base64」（膨胀）或「请求里发 asset_id」（API 拒绝）。
+    #[test]
+    fn tool_result_blocks_inflate_asset_id_to_base64() {
+        let png = {
+            let img = image::RgbImage::from_pixel(8, 8, image::Rgb([0, 255, 0]));
+            let mut buf = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+                .unwrap();
+            buf
+        };
+        let stored = crate::assets::store(&png).expect("落盘失败");
+
+        // 库里就是这个形状：asset_id，没有 base64
+        let msgs = vec![msg(
+            "user",
+            vec![serde_json::json!({
+                "type": "tool_result",
+                "tool_use_id": "t1",
+                "content": [
+                    {"type": "text", "text": "图片 a.png，8×8"},
+                    {"type": "image", "asset_id": stored.asset_id,
+                     "media_type": stored.media_type, "w": 8, "h": 8},
+                ],
+            })],
+        )];
+
+        let out = convert_messages(&msgs);
+        let ContentBlock::ToolResult { content, .. } = &out[0].content[0] else {
+            panic!("应是 tool_result，实际 {:?}", out[0].content[0]);
+        };
+        let ToolResultContent::Blocks(blocks) = content else {
+            panic!("有图的结果必须是块数组");
+        };
+        assert_eq!(blocks.len(), 2);
+        assert!(
+            matches!(&blocks[0], TOutputBlock::Text { text } if text.contains("8×8")),
+            "文本块要保留"
+        );
+        match &blocks[1] {
+            TOutputBlock::Image { source } => {
+                let ImageSource::Base64 { media_type, data } = source;
+                assert_eq!(media_type, "image/png");
+                assert!(!data.is_empty(), "出站必须是 base64，不能是空");
+            }
+            _ => panic!("第二块应是图片"),
+        }
+    }
+
+    /// 纯文本结果（老数据、以及所有不带图的工具）仍走 `Text`，不能变成块数组。
+    #[test]
+    fn plain_tool_result_stays_text() {
+        let msgs = vec![msg(
+            "user",
+            vec![serde_json::json!({
+                "type": "tool_result",
+                "tool_use_id": "t1",
+                "content": "ok",
+            })],
+        )];
+        let out = convert_messages(&msgs);
+        let ContentBlock::ToolResult { content, .. } = &out[0].content[0] else {
+            panic!("应是 tool_result");
+        };
+        assert!(matches!(content, ToolResultContent::Text(s) if s == "ok"));
+    }
+
+    /// 工具结果里的图**文件丢了**也不能让 content 变空 —— 那会让请求被拒。
+    #[test]
+    fn lost_tool_image_becomes_placeholder() {
+        let msgs = vec![msg(
+            "user",
+            vec![serde_json::json!({
+                "type": "tool_result",
+                "tool_use_id": "t1",
+                "content": [
+                    {"type": "image", "asset_id": "00000000-0000-0000-0000-000000000000",
+                     "media_type": "image/png", "w": 8, "h": 8},
+                ],
+            })],
+        )];
+        let out = convert_messages(&msgs);
+        let ContentBlock::ToolResult { content, .. } = &out[0].content[0] else {
+            panic!("应是 tool_result");
+        };
+        let ToolResultContent::Blocks(blocks) = content else {
+            panic!("占位文本也要在块数组里");
+        };
+        assert!(
+            matches!(&blocks[0], TOutputBlock::Text { text } if text.contains("图片已丢失")),
+            "缺图要有占位说明"
+        );
+    }
+
+    /// 脏数据（content 是 null / 对象）当空文本，不能让整轮请求失败。
+    #[test]
+    fn malformed_tool_content_degrades_to_empty() {
+        for bad in [
+            serde_json::json!({ "type": "tool_result", "tool_use_id": "t1" }),
+            serde_json::json!({ "type": "tool_result", "tool_use_id": "t1", "content": null }),
+            serde_json::json!({ "type": "tool_result", "tool_use_id": "t1", "content": {"x": 1} }),
+        ] {
+            let out = convert_messages(&[msg("user", vec![bad])]);
+            let ContentBlock::ToolResult { content, .. } = &out[0].content[0] else {
+                panic!("应是 tool_result");
+            };
+            assert!(
+                matches!(content, ToolResultContent::Text(s) if s.is_empty()),
+                "脏数据应降级成空文本，实际 {content:?}"
+            );
+        }
     }
 
     /// 合并连续的 user 消息时，`tool_result` 必须在文本 / 图片块之前。

@@ -72,6 +72,56 @@ export function totalTokens(u: TokenUsage): number {
   )
 }
 
+/**
+ * 工具结果里的一张图。
+ *
+ * 与用户发的图**同形**：只有 `asset_id`，字节在 `/api/assets/:id`。
+ * 渲染直接用 [`assetUrl`]，两条路（用户图 / 工具图）共用同一套缓存与
+ * 错误处理，不必为 `data:` URL 另写一套。
+ */
+export interface ToolResultImage {
+  asset_id: string
+  media_type: string
+  w: number
+  h: number
+}
+
+/**
+ * 落库的工具结果 `content` 可能是字符串、也可能是块数组（工具返回了图片时）。
+ * 这里把两种形状统一成 `{content, images}`。
+ *
+ * 块数组里的图片**只有 asset_id，没有图片数据** —— 图片本体在
+ * `images/<asset_id>` 文件里，`images` 里这几项只是拿去 `assetUrl()` 取图的引用。
+ * 库里出现 base64 会让每轮 `convert_messages` 都解析一遍几 MB 的 JSONB。
+ *
+ * 纯函数，实时流和读库两条路共用。
+ */
+export function splitToolResultContent(raw: unknown): {
+  content: string
+  images: ToolResultImage[]
+} {
+  if (typeof raw === 'string') return { content: raw, images: [] }
+  if (!Array.isArray(raw)) return { content: '', images: [] }
+  const texts: string[] = []
+  const images: ToolResultImage[] = []
+  for (const b of raw as Array<Record<string, unknown>>) {
+    if (b?.type === 'text' && typeof b.text === 'string') texts.push(b.text)
+    if (b?.type === 'image') {
+      const assetId = typeof b.asset_id === 'string' ? b.asset_id : ''
+      // 没有 id 的图块渲染不出来 —— 跳过，别产生一个永远加载失败的 <img>
+      if (assetId) {
+        images.push({
+          asset_id: assetId,
+          media_type: typeof b.media_type === 'string' ? b.media_type : 'image/png',
+          w: typeof b.w === 'number' ? b.w : 0,
+          h: typeof b.h === 'number' ? b.h : 0,
+        })
+      }
+    }
+  }
+  return { content: texts.join('\n'), images }
+}
+
 export type ContentBlock =
   // `html` 是**预渲染**产物：文本一产生就渲染好存进来，展示层直接 `v-html`，
   // 不再每次重渲染去调 `renderMarkdown`。构造入口见 `textBlock`。
@@ -104,7 +154,28 @@ export type ContentBlock =
       /** 策略给出的原因（危险原因 / blacklist / whitelist 的 ask 原因）。 */
       policyNote?: string
     }
-  | { type: 'tool_result'; tool_use_id: string; content: string; render?: ToolRender; is_error?: boolean; display_name?: string }
+  | {
+      type: 'tool_result'
+      tool_use_id: string
+      /**
+       * 结果的**文字**视图。图上不了这里 —— 图在 `images`。
+       *
+       * 落库时带图的结果是个块数组，`messageShape` 会把它拆成
+       * 「`content` = 文本块拼接」+「`images` = 图块」，所以全项目只有这一种形状。
+       */
+      content: string
+      /**
+       * 工具结果里附带的图片（`fs.read_image`）。
+       *
+       * 与用户发的图**同一形状**（只有 `asset_id`），渲染一律走 [`assetUrl`]。
+       * 后端在落库前把图存进 asset 表，所以历史里的图刷新后仍在，且库里
+       * 不会因 base64 而膨胀。
+       */
+      images?: ToolResultImage[]
+      render?: ToolRender
+      is_error?: boolean
+      display_name?: string
+    }
   /**
    * 用户发来的图片。**只存 id 不存数据** —— 后端落库的也是这样一份，
    * 真正的字节在 `/api/assets/:id`（见 `assetUrl`）。
@@ -454,6 +525,8 @@ export interface WsEvent {
   input?: Record<string, unknown>
   tool_use_id?: string
   content?: string
+  /** 只有 `tool_result` 有。结果附带的图片（`fs.read_image`），空/缺省 = 纯文本结果。 */
+  images?: ToolResultImage[]
   message?: string
   render?: ToolRender
   /** 只有 `tool_result` 有。工具未成功执行（被拒 / 中断）时为 true。 */

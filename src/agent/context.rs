@@ -565,22 +565,43 @@ fn estimate_message_tokens(m: &Message) -> i64 {
 ///
 /// 与 [`estimate_message_tokens`] 分开算：那边按字符估文本，这边按 `宽×高/750`
 /// 估图，两套口径不能混在一个字符串长度里。
+///
+/// 两处都要扫：
+/// - 消息自身的 `image` 块（用户发的图）
+/// - `tool_result` 里的块数组（`fs.read_image` 等工具返回的图）
+///
+/// 漏掉后者会让「带图的工具会话」预算显著低估 —— 一张 1568px 的图约 3300 token，
+/// 读十张就是 3 万多，足够让截断判断完全失效。
 fn estimate_image_tokens(m: &Message) -> i64 {
     m.content
         .iter()
-        .filter(|b| b["type"] == "image")
-        .map(|b| {
-            let w = b["w"].as_u64().unwrap_or(0) as u32;
-            let h = b["h"].as_u64().unwrap_or(0) as u32;
-            crate::assets::estimate_tokens(w, h)
+        .map(|b| match b["type"].as_str().unwrap_or("") {
+            "image" => estimate_one_image(&b),
+            "tool_result" => b["content"]
+                .as_array()
+                .map(|arr| arr.iter().filter(|x| x["type"] == "image").map(estimate_one_image).sum())
+                .unwrap_or(0),
+            _ => 0,
         })
         .sum()
+}
+
+/// 单个图片块（`{w,h}` 形态）折成 token。
+fn estimate_one_image(b: &serde_json::Value) -> i64 {
+    let w = b["w"].as_u64().unwrap_or(0) as u32;
+    let h = b["h"].as_u64().unwrap_or(0) as u32;
+    crate::assets::estimate_tokens(w, h)
 }
 
 /// 会话当前分支里是否含图片块。
 ///
 /// `start_turn` 用它做「模型不支持图就提前拒」的判据。检查范围是**整个分支**
 /// 而不是最新一条：历史里的图同样要发给模型，模型不支持就是每一轮都发不出去。
+///
+/// 判据复用 [`estimate_image_tokens`]（> 0 即「有图」），**不要**另写一份扫描：
+/// 图片有两种落点 —— 消息自身的 `image` 块、以及 `tool_result` 里的块数组
+/// （`fs.read_image`）。只查前者会漏掉工具图，于是「预算知道有图、这里却认为
+/// 没有」，无视觉模型带着图发出去直接 400。两条口径必须同一套代码。
 pub async fn session_has_images(
     db: &DatabaseConnection,
     session_id: Uuid,
@@ -592,9 +613,7 @@ pub async fn session_has_images(
     let msgs = MessageRepository::find_path(db, session_id, session.active_branch_id, false)
         .await
         .map_err(|e| format!("db: {e}"))?;
-    Ok(msgs
-        .iter()
-        .any(|m| m.content.iter().any(|b| b["type"] == "image")))
+    Ok(msgs.iter().any(|m| estimate_image_tokens(m) > 0))
 }
 
 /// 估算「下一次发消息时实际会喂进 LLM 的上下文」token 总量。
@@ -625,6 +644,60 @@ pub async fn context_token_estimate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 图片有两种落点：消息自身的 `image` 块，和 `tool_result` 里的块数组。
+    /// **两处都必须算进 token**，否则带图工具会话的预算完全失真。
+    ///
+    /// 更关键的是：`session_has_images` 也复用这个函数判「有没有图」。
+    /// 只扫一处会造成「预算以为有图、能力检查以为没有」，
+    /// 无视觉模型带着图发出去直接 400。
+    #[test]
+    fn estimate_image_tokens_sees_both_locations() {
+        use chrono::Utc;
+        fn m(content: serde_json::Value) -> Message {
+            Message {
+                id: Uuid::new_v4(),
+                session_id: Uuid::nil(),
+                role: "user".into(),
+                content: vec![content],
+                step_id: None,
+                model_id: None,
+                created_at: Utc::now(),
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_read_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+                action: None,
+                compress_summary: None,
+                summarize_text: None,
+                branch: None,
+            }
+        }
+
+        // 用户直接发的图
+        let user_img = m(serde_json::json!({"type":"image","w":800,"h":600}));
+        assert!(estimate_image_tokens(&user_img) > 0);
+
+        // 工具结果里的图 —— 这条曾经被漏掉
+        let tool_img = m(serde_json::json!({
+            "type": "tool_result",
+            "tool_use_id": "t1",
+            "content": [
+                {"type":"text","text":"图片 a.png"},
+                {"type":"image","asset_id":"x","w":800,"h":600},
+            ],
+        }));
+        assert!(
+            estimate_image_tokens(&tool_img) > 0,
+            "tool_result 里的图必须被算进去"
+        );
+
+        // 纯文本工具结果不该被误判成有图
+        let text_only = m(serde_json::json!({
+            "type": "tool_result", "tool_use_id": "t1", "content": "42",
+        }));
+        assert_eq!(estimate_image_tokens(&text_only), 0);
+    }
 
     #[test]
     fn split_turns_groups_by_user_input() {

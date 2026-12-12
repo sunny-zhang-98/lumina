@@ -231,8 +231,22 @@ impl ModelResolver {
     }
 
     /// 根据 model_id 查找对应的 ModelEntry
+    ///
+    /// **`model_id` 必须是 `provider:model` 形态**（`from_config` 里就是这么拼的）。
+    /// 传 `api_model_name`（不带 provider 前缀）会静默返回 `None` —— 两者都是
+    /// `&str`，编译器分不出来，所以调用方务必用 `entry` 里那份而不是 `LlmClient.model`。
     pub fn resolve(&self, model_id: &str) -> Option<&ModelEntry> {
         self.models.get(model_id)
+    }
+
+    /// 按 **`api_model_name`**（发给 API 的那个裸名字）反查条目。
+    ///
+    /// 只在拿到 `LlmClient`、丢了 provider 前缀时用。条目数量是个位数，
+    /// 线性扫无所谓。
+    pub fn resolve_by_api_name(&self, api_model_name: &str) -> Option<&ModelEntry> {
+        self.models
+            .values()
+            .find(|e| e.api_model_name == api_model_name)
     }
 }
 
@@ -453,3 +467,68 @@ pub fn load_or_init_runtime(path: &Path) -> (RuntimeConfig, Option<String>) {
 
 /// 内置默认模板。编译进二进制，不依赖安装包里的任何文件。
 const DEFAULT_RUNTIME_TEMPLATE: &str = include_str!("../assets/config.default.yaml");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> ProvidersConfig {
+        ProvidersConfig {
+            providers: vec![ProviderDef {
+                id: "deepseek".into(),
+                label: "DeepSeek".into(),
+                base_url: "https://x".into(),
+                api_key: "k".into(),
+                models: vec![
+                    ModelDef {
+                        id: "deepseek-v4-flash".into(),
+                        label: "Flash".into(),
+                        kind: None,
+                        vision: true,
+                    },
+                    ModelDef {
+                        id: "deepseek-v4-pro".into(),
+                        label: "Pro".into(),
+                        kind: None,
+                        vision: false,
+                    },
+                ],
+            }],
+        }
+    }
+
+    /// `resolve` 的 key 带 provider 前缀，`LlmClient.model` 不带。
+    ///
+    /// 这条钉住两者的区别：`vision()` 曾经拿 `LlmClient.model` 去喂 `resolve`，
+    /// 于是**永远查不到、永远返回 false**，配置里开着 `vision: true` 毫无作用。
+    /// 两个参数都是 `&str`，编译器不会提示，只能靠测试守。
+    #[test]
+    fn resolver_keys_differ_from_api_names() {
+        let r = ModelResolver::from_config(cfg());
+
+        // 带前缀 → 查得到
+        let e = r.resolve("deepseek:deepseek-v4-flash").expect("按 model_id 应能查到");
+        assert!(e.vision);
+
+        // 裸名 → resolve 查不到（这正是当初的 bug 形态）
+        assert!(
+            r.resolve("deepseek-v4-flash").is_none(),
+            "resolve 用的是 `provider:model`，裸名查不到才符合预期"
+        );
+
+        // 裸名必须走 resolve_by_api_name
+        let e = r
+            .resolve_by_api_name("deepseek-v4-flash")
+            .expect("按 api_model_name 应能查到");
+        assert!(e.vision, "这就是 env::vision() 该走的路径");
+    }
+
+    /// 同一 provider 里有 vision 与非 vision 两种模型时不能串。
+    #[test]
+    fn resolve_by_api_name_does_not_mix_models() {
+        let r = ModelResolver::from_config(cfg());
+        assert!(!r.resolve_by_api_name("deepseek-v4-pro").unwrap().vision);
+        assert!(r.resolve_by_api_name("deepseek-v4-flash").unwrap().vision);
+        assert!(r.resolve_by_api_name("不存在的模型").is_none());
+    }
+}

@@ -7,7 +7,7 @@
 // 状态只描述**正在进行的一轮**，不装历史消息（历史在 DB，刷新后重新 load）。
 // 这样刷新时的恢复路径只有一条：load 历史 → 若 run 还活着就订阅它。
 
-import type { ContentBlock, TokenUsage, ToolRender } from './chat'
+import type { ContentBlock, TokenUsage, ToolRender, ToolResultImage } from './chat'
 import { renderMarkdown } from '../utils/markdown'
 
 export type RunPhase = 'idle' | 'streaming' | 'awaiting_approval' | 'done' | 'error'
@@ -68,6 +68,8 @@ export type RunEvent =
       type: 'tool_result'
       toolUseId: string
       content: string
+      /** 结果里附带的图片（`fs.read_image`）。无图时为空/undefined。 */
+      images?: ToolResultImage[]
       render?: ToolRender
       isError: boolean
       /** 元工具真正调用的内层工具名；普通工具为 undefined。 */
@@ -168,6 +170,9 @@ export function sessionReducer(state: RunState, event: RunEvent): RunState {
             type: 'tool_result',
             tool_use_id: event.toolUseId,
             content: event.content,
+            // 有图才带这个字段 —— 与读库路径（`messageShape`）保持一致，
+            // 展示层只需判断 `images?.length`。
+            ...(event.images?.length ? { images: event.images } : {}),
             render: event.render,
             is_error: event.isError,
             display_name: event.displayName,
