@@ -26,6 +26,8 @@ import {
   postMessage,
   type Provider,
   type Role,
+  assetUrl,
+  uploadAsset,
   setActiveBranch,
   setMessageAction,
   setMessageActions,
@@ -80,6 +82,99 @@ import {ElDialog} from 'element-plus'
 const messages = ref<Message[]>([])
 const inputText = ref('')
 const sessionId = ref<string | null>(null)
+
+/**
+ * 待发送的图片。
+ *
+ * 选好就**立刻上传**拿到 asset_id，发送时只带 id（见 `sendMessage`）。
+ * 这样发送这一下是纯 JSON，不会因为几张图而卡在 multipart 上传上；
+ * 用户在等待时也能先删掉不想要的。
+ */
+const pendingImages = ref<Array<{
+  assetId: string
+  mediaType: string
+  width: number
+  height: number
+  /** 上传中的本地预览 URL；上传完成后仍用它显示，省一次取回。 */
+  previewUrl: string
+}>>([])
+/** 上传中：期间禁用发送，避免发出「有图但图还没传完」的消息。 */
+const uploadingImages = ref(0)
+
+/** 选定 / 粘贴 / 拖进来的文件 → 上传 → 进待发列表。 */
+async function addImages(files: File[]): Promise<void> {
+  const images = files.filter(f => f.type.startsWith('image/'))
+  if (images.length === 0) return
+  uploadingImages.value += images.length
+  try {
+    for (const f of images) {
+      try {
+        const asset = await uploadAsset(f)
+        pendingImages.value.push({
+          assetId: asset.asset_id,
+          mediaType: asset.media_type,
+          width: asset.width,
+          height: asset.height,
+          previewUrl: URL.createObjectURL(f),
+        })
+      } catch (e) {
+        ElMessage.error(`图片上传失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        uploadingImages.value -= 1
+      }
+    }
+  } finally {
+    if (uploadingImages.value < 0) uploadingImages.value = 0
+  }
+}
+
+/** 从待发列表移除，并释放本地预览 URL。 */
+function removePendingImage(i: number): void {
+  const item = pendingImages.value[i]
+  if (item) URL.revokeObjectURL(item.previewUrl)
+  pendingImages.value.splice(i, 1)
+}
+
+/** 粘贴图片直接变成附件（截图后 Ctrl+V 是最常见的路径）。 */
+function onPaste(e: ClipboardEvent): void {
+  const files = Array.from(e.clipboardData?.files ?? [])
+  if (files.some(f => f.type.startsWith('image/'))) {
+    e.preventDefault()
+    void addImages(files)
+  }
+}
+
+/** 拖拽落进输入区。 */
+function onDrop(e: DragEvent): void {
+  const files = Array.from(e.dataTransfer?.files ?? [])
+  if (files.some(f => f.type.startsWith('image/'))) {
+    e.preventDefault()
+    void addImages(files)
+  }
+}
+
+/** 文件选择框。 */
+function onPickImages(e: Event): void {
+  const input = e.target as HTMLInputElement
+  void addImages(Array.from(input.files ?? []))
+  input.value = ''
+}
+
+/**
+ * 当前模型能不能看图。
+ *
+ * `providers` 里带了每个模型的 `vision` 标记（缺省 false）。置灰图片按钮而不是
+ * 让用户传完再被后端拒 —— 后端那层仍然保留，因为模型可能在会话中途被换掉。
+ */
+const currentModelVision = computed<boolean>(() => {
+  const id = selectedModelId.value
+  if (!id) return false
+  for (const p of providers.value) {
+    const m = p.models.find(x => x.id === id)
+    if (m) return Boolean(m.vision)
+  }
+  return false
+})
 /**
  * 当前会话是不是正在跑。
  *
@@ -165,8 +260,21 @@ const visibleMessages = computed<Message[]>(() => {
   return [...messages.value, ...fresh]
 })
 
-/** 本轮以错误收场时的提示文本。`phase === 'error'` 才有值。 */
+/**
+ * 「run 没起来」的错误。与 WS 的 `run.phase === 'error'` 是两回事 ——
+ * 那种是「run 跑了但中途失败」，这种是「请求被后端拒了、压根没起 run」，
+ * 后者永远不会有 WS 事件，只能靠这条路径显示。
+ */
+const localRunError = ref<string | null>(null)
+
+/**
+ * 本轮以错误收场时的提示文本。
+ *
+ * 先看本地那条：它是更具体的原因（后端 HTTP 状态与文案原样透传），
+ * 比泛泛的 WS 错误有用。
+ */
 const runError = computed<string | null>(() => {
+  if (localRunError.value) return localRunError.value
   if (!sessionId.value) return null
   const run = chatSessions.get(sessionId.value).run
   return run.phase === 'error' ? run.error : null
@@ -1312,13 +1420,24 @@ function denyTool(messageId: string, tool_use_id: string, reason?: string): void
 
 async function sendMessage(): Promise<void> {
   const text = inputText.value.trim()
-  if (!text || isStreaming.value) return
+  const pending = pendingImages.value
+  // 有图没字也是合法的一轮（只发图问「这是什么」）。
+  if ((!text && pending.length === 0) || isStreaming.value) return
   inputText.value = ''
+  const attached = pending.map(p => p.assetId)
+  pendingImages.value = []
+
+  const content: any[] = []
+  // 顺序与后端一致：图在前、文字在后。
+  for (const p of pending) {
+    content.push({ type: 'image', asset_id: p.assetId, media_type: p.mediaType, w: p.width, h: p.height })
+  }
+  if (text) content.push(plainBlock(text))
 
   messages.value.push({
     id: uid(),
     role: 'user',
-    content: [plainBlock(text)],
+    content,
     timestamp: Date.now(),
   })
 
@@ -1334,6 +1453,7 @@ async function sendMessage(): Promise<void> {
       sessionId.value,
       text,
       sessionId.value ? undefined : sessionBindings.value,
+      attached,
     )
     sid = res.session_id
     inFlow = Boolean((res as { flow?: boolean }).flow)
@@ -1374,11 +1494,28 @@ async function sendMessage(): Promise<void> {
     return
   }
 
-  await startRun(sid, {
-    thinkingEnabled: showThinking.value,
-    modelId: selectedModelId.value,
-    trustLevel: trustLevel.value,
-  }).catch(e => console.error('Failed to start run:', e))
+  await startRunSafely(sid)
+}
+
+/**
+ * 发起一轮，并把失败**显示出来**。
+ *
+ * 以前这里是 `.catch(e => console.error(...))` —— 后端返回 400（比如当前模型
+ * 不支持图片输入）时，错误只进了浏览器控制台，界面上什么都不发生。用户看到的
+ * 就是「消息发出去了，然后没了」，完全无从判断该改什么。
+ */
+async function startRunSafely(sid: string): Promise<void> {
+  localRunError.value = null
+  try {
+    await startRun(sid, {
+      thinkingEnabled: showThinking.value,
+      modelId: selectedModelId.value,
+      trustLevel: trustLevel.value,
+    })
+  } catch (e) {
+    localRunError.value = e instanceof Error ? e.message : String(e)
+    console.error('Failed to start run:', e)
+  }
 }
 
 /**
@@ -1438,11 +1575,7 @@ async function startResume(): Promise<void> {
   if (!sessionId.value || isStreaming.value) return
   const sid = sessionId.value
   // 先启动再订阅，理由同 `sendMessage`
-  await startRun(sid, {
-    thinkingEnabled: showThinking.value,
-    modelId: selectedModelId.value,
-    trustLevel: trustLevel.value,
-  }).catch(e => console.error('Failed to start run:', e))
+  await startRunSafely(sid)
 }
 
 function stopStreaming(): void {
@@ -1927,6 +2060,26 @@ onBeforeUnmount(() => {
           textarea 右侧要留出按钮宽度，否则长文本会钻到按钮底下。
         -->
         <div class="input-box">
+          <!--
+            待发图片。上传在选完那一刻就开始了，这里显示的是「已经拿到
+            asset_id、随时可发」的图 —— 上传中和已就绪分开画，避免用户以为
+            点了发送图却没带上。
+          -->
+          <div v-if="pendingImages.length > 0 || uploadingImages > 0" class="pending-images">
+            <div v-for="(p, i) in pendingImages" :key="p.assetId" class="pending-image">
+              <img :src="p.previewUrl" :alt="`图片 ${i + 1}`" />
+              <button
+                type="button"
+                class="pending-image__remove"
+                title="移除"
+                @click="removePendingImage(i)"
+              >×</button>
+            </div>
+            <div v-for="n in uploadingImages" :key="`up-${n}`" class="pending-image pending-image--loading">
+              <span class="pending-image__spin"><Icon name="refresh" :size="14" /></span>
+            </div>
+          </div>
+
           <textarea
             ref="inputEl"
             :value="inputText"
@@ -1934,10 +2087,37 @@ onBeforeUnmount(() => {
             @keydown="handleKeydown"
             @focus="instruction.focus()"
             @blur="instruction.blur()"
+            @paste="onPaste"
+            @dragover.prevent
+            @drop="onDrop"
             :disabled="isStreaming"
             :placeholder="inputPlaceholder"
             rows="1"
           />
+
+          <!--
+            选图。当前模型不支持看图时置灰并说明原因 —— 让用户自己去猜
+            「为什么点了没反应」是最差的一种。
+          -->
+          <label
+            :class="['image-btn', { disabled: isStreaming || !currentModelVision }]"
+            :title="
+              !currentModelVision
+                ? '当前模型不支持图片输入，请切换到带视觉能力的模型'
+                : '添加图片（也可直接粘贴或拖入）'
+            "
+          >
+            <Icon name="image" :size="15" />
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              :disabled="isStreaming || !currentModelVision"
+              @change="onPickImages"
+            />
+          </label>
+
           <!--
             语音输入：点一下开始录，再点一下停止并转写。转出来的字填进输入框，
             **不自动发送** —— 同音错字要看一眼再发。
@@ -2061,7 +2241,7 @@ onBeforeUnmount(() => {
           <div class="input-actions">
             <button
               @click="sendMessage"
-              :disabled="isStreaming || !inputText.trim()"
+              :disabled="isStreaming || uploadingImages > 0 || (!inputText.trim() && pendingImages.length === 0)"
               class="btn btn-primary"
             >发送</button>
             <button
@@ -2603,11 +2783,96 @@ onBeforeUnmount(() => {
   position: relative;
 }
 
+/* ── 待发图片 ─────────────────────────────────────────────────────────────
+   贴在 textarea 上方，横向排列。图本身就是最好的说明，不再加文件名之类
+   的信息 —— 用户只关心「要发的是不是这几张」。 */
+.pending-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pending-image {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: var(--ds-r-sm);
+  overflow: hidden;
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface-2);
+  flex-shrink: 0;
+}
+
+.pending-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pending-image__remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .55);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  transition: opacity .15s;
+}
+
+.pending-image:hover .pending-image__remove { opacity: 1; }
+
+.pending-image--loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ds-text-dim);
+}
+
+.pending-image__spin {
+  animation: img-spin 1s linear infinite;
+}
+
+@keyframes img-spin { to { transform: rotate(360deg); } }
+
+/* 选图按钮：和语音按钮同为框内小按钮，位置在左下，避免和右上角的语音挤 */
+.image-btn {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ds-r-sm);
+  color: var(--ds-text-soft);
+  cursor: pointer;
+  transition: background .2s, color .2s;
+  z-index: 1;
+}
+
+.image-btn:hover { background: var(--ds-surface-2); color: var(--ds-text-strong); }
+
+.image-btn.disabled { opacity: .4; cursor: not-allowed; }
+
 .input-area textarea {
   display: block;
   width: 100%;
-  /* 右侧给框内的语音按钮让位，否则长文本会钻到按钮底下 */
-  padding: 10px 48px 10px 12px;
+  /* 右侧给语音按钮、左侧给选图按钮让位，否则长文本会钻到按钮底下 */
+  padding: 10px 48px 10px 42px;
   background: var(--ds-input-bg);
   color: var(--ds-text-strong);
   border: 1px solid var(--ds-border-strong);

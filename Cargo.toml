@@ -10,7 +10,10 @@ license = "MIT"
 [dependencies]
 # 协议类型与命名约束的唯一权威实现，与客户端共用（见 crates/plugin-protocol）
 plugin-protocol = { path = "crates/plugin-protocol" }
-axum = { version = "0.8", features = ["ws"] }
+axum = { version = "0.8", features = ["ws", "multipart"] }
+# 图片素材：出站要 base64，上传要解码校验（不信任 Content-Type 头）
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1"
 # 要保住 `sop.yaml` 里的书写顺序（tools 等），HashMap 不行，用保序 map

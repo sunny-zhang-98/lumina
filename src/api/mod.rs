@@ -5,6 +5,7 @@
 
 pub mod actions;
 pub mod asr;
+pub mod assets;
 pub mod branches;
 pub mod chat;
 pub mod config;

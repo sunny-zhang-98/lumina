@@ -5,6 +5,9 @@
 #
 # model_id 全局唯一 = 提供商标识:模型标识
 # api_key 支持两种写法：直接写明文，或写 ${ENV_NAME} 引用环境变量
+#
+# vision: 该模型是否接受图片输入，缺省 false（不支持）。
+# 带图消息发往 vision: false 的模型会在发起前就被拒，不会白跑一趟。
 
 providers:
   - id: deepseek
@@ -12,8 +15,11 @@ providers:
     base_url: https://api.deepseek.com/anthropic
     api_key: ""
     models:
+      # DeepSeek 官方：flash 支持用户消息与工具结果里的图片输入；
+      # v4-pro 尚不支持图片，标了反而会让请求 400。
       - id: deepseek-v4-flash
         label: DeepSeek Flash
+        vision: true
       - id: deepseek-v4-pro
         label: DeepSeek Pro
 
@@ -22,13 +28,19 @@ providers:
     base_url: https://open.bigmodel.cn/api/anthropic
     api_key: ""
     models:
+      # GLM-4V 之后的全系都吃图。flash 与标准版同一套多模态底座。
       - id: glm-5.3-flash
         label: GLM-5.3-Flash
+        vision: true
       - id: glm-5.3
         label: GLM-5.3
+        vision: true
 
   # 本地 LM Studio。原生提供 Anthropic 兼容的 /v1/messages。
   # 注意 base_url 不带 /v1，代码里自行拼接。api_key 留空：LM Studio 默认不鉴权。
+  #
+  # 这里的模型只作占位：能不能看图取决于你实际加载的权重，
+  # 所以**不标 vision** —— 需要的话自己在数据目录的 providers.yaml 里加。
   - id: lmstudio
     label: LM Studio (本地)
     base_url: http://127.0.0.1:1234

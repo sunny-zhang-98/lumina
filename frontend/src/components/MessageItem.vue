@@ -3,6 +3,7 @@ import { computed, nextTick, ref } from 'vue'
 import type { ContentBlock, Message, MessageAction, Role, ToolDef, ToolUseBlock, TrustSpec } from '@/api/chat'
 import { renderToolTemplate, renderToolText, getToolTemplate, getToolParamsText, getToolView, findToolName } from '@/utils/toolTemplate'
 import { muteSound } from '@/utils/sound'
+import { assetUrl } from '@/api/chat'
 import PluginSandbox from '@/components/PluginSandbox.vue'
 
 /**
@@ -49,6 +50,16 @@ const emit = defineEmits<{
 // 拒绝理由输入框的开合状态收敛在**本条消息**内部：一张卡在拒绝时，别的卡不必知道。
 const denyingToolId = ref<string | null>(null)
 const denyReason = ref('')
+
+/**
+ * 点图看原图：直接开新标签。
+ *
+ * 不做自定义灯箱 —— 浏览器自带的看图界面就能缩放、另存、在新标签里并排对比，
+ * 为这点需求维护一套遮罩层不划算。
+ */
+function openImage(assetId: string): void {
+  window.open(assetUrl(assetId), '_blank', 'noopener')
+}
 
 /**
  * 本条消息是否含工具卡。含工具的消息气泡放宽到整行 —— 工具预览是 iframe
@@ -390,6 +401,18 @@ function toggleAction(key: MessageAction): void {
           :class="['text-block', msg.role === 'user' ? 'plain-text' : 'markdown-body']"
           v-html="block.html"
         ></div>
+        <!--
+          用户发来的图片。懒加载 + 固定尺寸上限 —— 图存在服务端文件里，
+          点开才按原尺寸看（`/api/assets/:id` 返回原图）。
+        -->
+        <div v-else-if="block.type === 'image'" class="image-block">
+          <img
+            :src="assetUrl(block.asset_id)"
+            :alt="'图片'"
+            loading="lazy"
+            @click="openImage(block.asset_id)"
+          />
+        </div>
         <span
           v-if="block.type === 'text' && msg.role === 'assistant' && isStreaming && i === msg.content.length - 1"
           class="cursor"
@@ -701,6 +724,23 @@ function toggleAction(key: MessageAction): void {
 /* 用户消息原样显示：保留他敲的换行和空格，不做 markdown */
 .plain-text {
   white-space: pre-wrap;
+}
+
+/* 消息里的图片。限高 + 自适应宽，避免一张超宽截图把气泡撑到整屏 */
+.image-block {
+  margin: 4px 0;
+}
+
+.image-block img {
+  display: block;
+  max-width: min(100%, 480px);
+  max-height: 360px;
+  width: auto;
+  height: auto;
+  border-radius: var(--ds-r-sm);
+  border: 1px solid var(--ds-border);
+  cursor: zoom-in;
+  object-fit: contain;
 }
 
 .cursor {

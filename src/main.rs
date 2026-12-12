@@ -1,5 +1,6 @@
 mod agent;
 mod api;
+mod assets;
 mod config;
 mod db;
 mod experience_api;
@@ -491,6 +492,14 @@ async fn main() {
         .route("/api/flows/state/{session_id}", get(api::flows::flow_state))
         .route("/api/ws", get(api::ws::agent_ws))
         .route("/api/preview", get(api::chat::tool_preview))
+        // 图片素材：上传后拿 asset_id，随消息一起 POST /api/chat/message。
+        .route(
+            "/api/assets",
+            axum::routing::post(api::assets::upload).layer(axum::extract::DefaultBodyLimit::max(
+                10 * 1024 * 1024,
+            )),
+        )
+        .route("/api/assets/{id}", get(api::assets::get_asset))
         .route("/api/tools", get(api::tools::list_tools))
         .route("/api/plugins", get(api::plugins::list_plugins))
         .route(

@@ -94,6 +94,13 @@ pub struct ModelDef {
     /// 模型类别，缺省 = chat；`embedding` 用于向量化（场景相似检索）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// 是否接受图片输入。缺省 = `false`。
+    ///
+    /// 默认关而不是开：认错方向的代价不对称 —— 把不支持图的模型当支持，
+    /// 用户要等一整个请求打过去才发现 400；判成不支持，最多是暂时用不了
+    /// 一个其实能用的模型，改一行配置就好。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vision: bool,
 }
 
 // ── 运行时索引结构 ────────────────────────────────────────────────────────
@@ -124,6 +131,9 @@ pub struct ModelEntry {
     pub api_key: String,
     /// 发给 API 的 model 参数值（即 provider 中 model.id 原值）
     pub api_model_name: String,
+    /// 是否接受图片输入。带图的消息发往 `vision == false` 的模型时提前拒绝，
+    /// 不让用户等一整轮才发现 400。
+    pub vision: bool,
     /// 下面两个是展示用的标签，落库/日志回显时可能用到；
     /// 目前运行期没有读，先留着不删。
     #[allow(dead_code)]
@@ -143,6 +153,8 @@ pub struct ProviderInfo {
 pub struct ModelInfo {
     pub id: String, // 全局唯一 model_id，如 "deepseek:deepseek-chat"
     pub label: String,
+    /// 是否接受图片输入。前端据此决定输入框的图片按钮是否可用。
+    pub vision: bool,
 }
 
 // ── 构造逻辑 ──────────────────────────────────────────────────────────────
@@ -162,6 +174,7 @@ impl ModelResolver {
                 model_infos.push(ModelInfo {
                     id: model_id.clone(),
                     label: m.label.clone(),
+                    vision: m.vision,
                 });
                 models.insert(
                     model_id.clone(),
@@ -170,6 +183,7 @@ impl ModelResolver {
                         // 只在这里展开 `${ENV}`：`raw` 保持原样，落盘不会把占位符固化成明文。
                         api_key: resolve_env_vars(&provider.api_key),
                         api_model_name: m.id.clone(),
+                        vision: m.vision,
                         provider_label: provider.label.clone(),
                         model_label: m.label.clone(),
                     },

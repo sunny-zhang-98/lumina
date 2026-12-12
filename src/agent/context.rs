@@ -81,7 +81,7 @@ pub fn turn_summaries(msgs: &[Message]) -> Vec<TurnSummary> {
 
         for id in &t.db_ids {
             let Some(m) = by_id.get(id) else { continue };
-            tokens += estimate_message_tokens(m);
+            tokens += estimate_message_tokens(m) + estimate_image_tokens(m);
             for b in &m.content {
                 match b["type"].as_str().unwrap_or("") {
                     "tool_use" => tool_count += 1,
@@ -383,6 +383,13 @@ fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
                         reply = b["text"].as_str().unwrap_or("").to_string();
                     }
                 }
+                // 用户只发了图没配文字时，`intent` 会一直是空的 ——
+                // 整个简写就只剩工具和回复，用户意图丢了。用占位补上。
+                "image" => {
+                    if intent.is_empty() && m.role == "user" {
+                        intent = "[图片]".to_string();
+                    }
+                }
                 "tool_use" => {
                     let api = b["name"].as_str().unwrap_or("");
                     let input = &b["input"];
@@ -545,10 +552,49 @@ fn estimate_message_tokens(m: &Message) -> i64 {
                 s.push_str(&b["input"].to_string());
             }
             "tool_result" => s.push_str(b["content"].as_str().unwrap_or("")),
+            // 图片不按文本算，按面积折 token —— 它的「字符数」是 base64 长度，
+            // 拿它当 token 会把预算估高几十倍。
+            "image" => {}
             _ => {}
         }
     }
     estimate_text_tokens(&s)
+}
+
+/// 一条消息里图片块预估的 token 合计。
+///
+/// 与 [`estimate_message_tokens`] 分开算：那边按字符估文本，这边按 `宽×高/750`
+/// 估图，两套口径不能混在一个字符串长度里。
+fn estimate_image_tokens(m: &Message) -> i64 {
+    m.content
+        .iter()
+        .filter(|b| b["type"] == "image")
+        .map(|b| {
+            let w = b["w"].as_u64().unwrap_or(0) as u32;
+            let h = b["h"].as_u64().unwrap_or(0) as u32;
+            crate::assets::estimate_tokens(w, h)
+        })
+        .sum()
+}
+
+/// 会话当前分支里是否含图片块。
+///
+/// `start_turn` 用它做「模型不支持图就提前拒」的判据。检查范围是**整个分支**
+/// 而不是最新一条：历史里的图同样要发给模型，模型不支持就是每一轮都发不出去。
+pub async fn session_has_images(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+) -> Result<bool, String> {
+    let session = SessionRepository::find_by_id(db, session_id)
+        .await
+        .map_err(|e| format!("db: {e}"))?
+        .ok_or_else(|| "session not found".to_string())?;
+    let msgs = MessageRepository::find_path(db, session_id, session.active_branch_id, false)
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+    Ok(msgs
+        .iter()
+        .any(|m| m.content.iter().any(|b| b["type"] == "image")))
 }
 
 /// 估算「下一次发消息时实际会喂进 LLM 的上下文」token 总量。
@@ -570,7 +616,10 @@ pub async fn context_token_estimate(
         .await
         .map_err(|e| format!("db: {e}"))?;
     let rendered = render_messages(&msgs, session.win_from, session.win_summarize, registry);
-    Ok(rendered.iter().map(estimate_message_tokens).sum())
+    Ok(rendered
+        .iter()
+        .map(|m| estimate_message_tokens(m) + estimate_image_tokens(m))
+        .sum())
 }
 
 #[cfg(test)]

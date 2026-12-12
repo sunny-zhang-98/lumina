@@ -106,6 +106,14 @@ export type ContentBlock =
     }
   | { type: 'tool_result'; tool_use_id: string; content: string; render?: ToolRender; is_error?: boolean; display_name?: string }
   /**
+   * 用户发来的图片。**只存 id 不存数据** —— 后端落库的也是这样一份，
+   * 真正的字节在 `/api/assets/:id`（见 `assetUrl`）。
+   *
+   * `w` / `h` 是落库时记下的原始尺寸，用于按面积估 token；
+   * 同时让 `<img>` 能在图片加载完之前就占好位置，避免消息区跳动。
+   */
+  | { type: 'image'; asset_id: string; media_type: string; w: number; h: number }
+  /**
    * 本轮被中断的标记。后端在落库时就写进 assistant 消息，所以刷新页面后
    * 它和「继续」按钮都还在 —— 这是**耐久**的提示，不是一闪而过的 toast。
    */
@@ -191,6 +199,13 @@ export interface Provider {
 export interface ModelInfo {
   id: string // 全局唯一 model_id，如 "deepseek:deepseek-chat"
   label: string
+  /**
+   * 是否接受图片输入。缺省（老配置 / 后端没标）= 不支持。
+   *
+   * 输入框据此置灰图片按钮；后端在起 run 时还有一层拦截，两处判据同源
+   * （都来自 `providers.yaml` 的 `vision`）。
+   */
+  vision?: boolean
 }
 
 export async function fetchProviders(): Promise<Provider[]> {
@@ -1030,6 +1045,7 @@ export async function postMessage(
   sessionId: string | null,
   message: string,
   bindings?: Record<string, string>,
+  imageAssetIds?: string[],
 ): Promise<{ session_id: string; message_id: string }> {
   const resp = await fetch('/api/chat/message', {
     method: 'POST',
@@ -1037,12 +1053,44 @@ export async function postMessage(
     body: JSON.stringify({
       session_id: sessionId,
       message,
+      // 只传 id，不传数据 —— 图片本体在上传时已经落盘了（见 uploadAsset）
+      image_asset_ids: imageAssetIds?.length ? imageAssetIds : undefined,
       // 只在新建会话（sessionId 为空）时带绑定，后端对已有会话会忽略
       bindings: sessionId ? undefined : bindings,
     }),
   })
   if (!resp.ok) throw await errorFrom(resp, 'Failed to send message')
   return resp.json()
+}
+
+// ── 图片素材 ────────────────────────────────────────────────────────────────
+
+export interface UploadedAsset {
+  asset_id: string
+  media_type: string
+  width: number
+  height: number
+  size: number
+}
+
+/**
+ * 上传一张图，拿到可随消息引用的 `asset_id`。
+ *
+ * 与发消息是**两步**：图先传上来，`postMessage` 只带 id。这样消息接口的 body
+ * 始终是小的 JSON，不用背 multipart，也不用把 base64 塞进回调链。
+ */
+export async function uploadAsset(file: File | Blob): Promise<UploadedAsset> {
+  const form = new FormData()
+  // 文件名不参与服务端决策（后端按内容判类型），给个占位即可。
+  form.append('file', file, 'image')
+  const resp = await fetch('/api/assets', { method: 'POST', body: form })
+  if (!resp.ok) throw await errorFrom(resp, '图片上传失败')
+  return resp.json()
+}
+
+/** 图片的取回地址。`asset_id` 内容不可变，可长缓存。 */
+export function assetUrl(assetId: string): string {
+  return `/api/assets/${assetId}`
 }
 
 // ── 启动一轮（不订阅） ──────────────────────────────────────────────────────

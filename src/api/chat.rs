@@ -212,7 +212,17 @@ pub(crate) async fn abort_run(
 #[derive(Deserialize)]
 pub(crate) struct PostMessageBody {
     session_id: Option<String>,
+    /// 文本内容。**允许为空** —— 只发图不配文字是合法用例。
+    /// 校验是「文本与图片至少一个」，见下方 handler。
+    #[serde(default)]
     message: String,
+    /// 随这条消息一起发出去的图片素材 id（来自 `POST /api/assets`）。
+    ///
+    /// 只带 id 不带数据：图片本体早就在上传时分开了（见 `assets` 模块），
+    /// 这里再塞 base64 等于让消息接口背上几 MB 的 body。
+    /// 顺序即图片在消息里的顺序，前端图上文下的约定由前端自己排。
+    #[serde(default)]
+    image_asset_ids: Vec<String>,
     /// 新建会话时一并写入的实例绑定：`plugin_id` → `instance_id`。
     ///
     /// 实例选择是「会话存在之前」做的，那时没有 `session_id` 可写
@@ -274,7 +284,56 @@ pub(crate) async fn post_message(
         }
     }
 
-    let content_blocks = vec![serde_json::json!({ "type": "text", "text": body.message })];
+    // 图与文字至少要有一个。以前 `message` 是必填 String，现在放开成可空
+    // ——但「空消息」依然不该被接受，否则会写进去一条什么都不含的用户消息。
+    if body.message.trim().is_empty() && body.image_asset_ids.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "消息内容为空".to_string(),
+        ));
+    }
+
+    // 图在前、文字在后：Anthropic 官方建议的顺序，模型对「先看到图再读问题」
+    // 的理解明显好于反过来。
+    let mut content_blocks: Vec<serde_json::Value> = Vec::new();
+    for asset_id in &body.image_asset_ids {
+        // 校验素材真实存在：id 是客户端传来的，可能已过期或压根是编的。
+        // 已经在窗口里删掉的图不该能用「猜一个 id」的方式引进来。
+        let Some(bytes) = crate::assets::read(asset_id) else {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("图片不存在或已失效：{asset_id}"),
+            ));
+        };
+        let (w, h, media_type) = match image::load_from_memory(&bytes) {
+            Ok(img) => (
+                img.width(),
+                img.height(),
+                image::guess_format(&bytes)
+                    .ok()
+                    .and_then(media_type_str)
+                    .unwrap_or("image/png"),
+            ),
+            Err(_) => {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!("图片已损坏：{asset_id}"),
+                ));
+            }
+        };
+        content_blocks.push(serde_json::json!({
+            "type": "image",
+            "asset_id": asset_id,
+            "media_type": media_type,
+            "w": w,
+            "h": h,
+        }));
+    }
+    // 纯图消息不带空 text 块：空的 text 会让部分 provider 报参数错误。
+    if !body.message.is_empty() {
+        content_blocks.push(serde_json::json!({ "type": "text", "text": body.message }));
+    }
+
     let saved = MessageRepository::create(
         &state.sea_db,
         session_id,
@@ -290,7 +349,16 @@ pub(crate) async fn post_message(
     // 首次对话设置标题
     if let Ok(Some(s)) = SessionRepository::find_by_id(&state.sea_db, session_id).await {
         if s.title.is_empty() {
-            let title: String = body.message.chars().take(50).collect();
+            // 纯图消息没有文字可用，退化成「图片」——空标题会让会话列表
+            // 出现一条什么都没有的条目。
+            let title: String = if body.message.is_empty() {
+                match body.image_asset_ids.len() {
+                    1 => "图片".to_string(),
+                    n => format!("{n} 张图片"),
+                }
+            } else {
+                body.message.chars().take(50).collect()
+            };
             let _ = SessionRepository::update_title(&state.sea_db, session_id, &title).await;
         }
     }
@@ -308,6 +376,17 @@ pub(crate) async fn post_message(
 /// 把 SeaORM 错误转成 500 响应
 pub(crate) fn sea_internal(e: sea_orm::DbErr) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+
+/// 图片格式 → MIME。落库时记下来，`convert_messages` 直接拿它填 `media_type`。
+fn media_type_str(f: image::ImageFormat) -> Option<&'static str> {
+    match f {
+        image::ImageFormat::Png => Some("image/png"),
+        image::ImageFormat::Jpeg => Some("image/jpeg"),
+        image::ImageFormat::Gif => Some("image/gif"),
+        image::ImageFormat::WebP => Some("image/webp"),
+        _ => None,
+    }
 }
 
 /// GET /api/chat/stream — Streaming chat via SSE

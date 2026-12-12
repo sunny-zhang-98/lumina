@@ -37,6 +37,10 @@ fn turn_to_text(msgs: &[Message]) -> String {
                     let short: String = content.chars().take(200).collect();
                     lines.push(format!("[工具结果] {short}"));
                 }
+                // 图片绝不喂给压缩模型：它是纯文本的（`openai_chat_once`），
+                // 塞 base64 进去既没意义又会瞬间撑爆上下文。占位即可 ——
+                // 压缩摘要要保留的是「这里有过一张图」，不是图的内容。
+                "image" => lines.push("[图片]".to_string()),
                 _ => {}
             }
         }

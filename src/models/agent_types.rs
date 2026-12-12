@@ -45,8 +45,24 @@ pub enum ContentBlock {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         is_error: bool,
     },
+    /// 用户发来的图片。**只在出站（发给 API）时构造** —— 见 [`ImageSource`]。
+    ///
+    /// DB 里存的是 `{type:image, asset_id, media_type, w, h}`，没带 base64；
+    /// `convert_messages` 读文件、编码后才有这一个块。**不要**用它去反序列化
+    /// 落库内容，两者字段不同。
+    #[serde(rename = "image")]
+    Image { source: ImageSource },
     #[serde(other)]
     UnknownBlock,
+}
+
+/// 图片的数据源。目前只支持 base64 —— Anthropic 的 `url` 型源，
+/// DeepSeek 兼容层不保证支持，接了也是给自己挖坑。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ImageSource {
+    #[serde(rename = "base64")]
+    Base64 { media_type: String, data: String },
 }
 
 /// 系统提示的一个块。

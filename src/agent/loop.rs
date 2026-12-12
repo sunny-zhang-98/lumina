@@ -516,12 +516,21 @@ impl<'a> AgentLoop<'a> {
     ///
     /// 合并到最后一个 user 消息（如果存在），避免同一 assistant 消息的
     /// tool_result 分散在多个连续的 user 消息中 —— 那违反 Anthropic API 约束。
+    ///
+    /// **结果必须排在前面**，不能直接 `extend` 追加到末尾。
+    /// DeepSeek 文档（Anthropic 兼容）与 Anthropic 官方都要求：回复工具调用时，
+    /// 所有 `tool_result` 块必须放在文本块、图片块**之前**。追加到末尾的话，
+    /// 一条「先发图再调工具」的消息合并后就成了 `[image, text, tool_result]`，
+    /// 顺序违规，请求会被拒。
     fn push_tool_results(&mut self, results: Vec<ContentBlock>) {
         if results.is_empty() {
             return;
         }
         if let Some(last) = self.messages.last_mut().filter(|m| m.role == "user") {
-            last.content.extend(results);
+            // 保持结果之间的原有顺序，只是整体前插到已有内容之前。
+            let mut merged = results;
+            merged.append(&mut last.content);
+            last.content = merged;
         } else {
             self.messages.push(AnthropicMessage {
                 role: "user".to_string(),
