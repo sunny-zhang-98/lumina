@@ -111,13 +111,20 @@ pub fn turn_summaries(msgs: &[Message]) -> Vec<TurnSummary> {
 /// - 助手 NULL 跟随锚点；助手 keep 能对抗锚点 exclude（自保）。
 /// - 锚点 NULL 走窗口默认：轮次 ≤ `win_from` 排除 / ≤ `win_summarize` 简写 / 之后保留原文。
 ///   窗口按**绝对轮次**（1-based）算，不随新轮次滑动，历史前缀才稳定、缓存才命中。
+///
+/// `vision`：本轮模型吃不吃图。吃不下就把图片块降级成 `[图片]` 文字占位，
+/// 而不是让「曾经发过图的会话」在不支持视觉的模型上整个用不了。
 pub(super) fn apply_actions(
     msgs: &[Message],
     win_from: i32,
     win_summarize: i32,
     registry: &ToolRegistry,
+    vision: bool,
 ) -> Vec<AnthropicMessage> {
-    convert_messages(&render_messages(msgs, win_from, win_summarize, registry))
+    convert_messages(
+        &render_messages(msgs, win_from, win_summarize, registry),
+        vision,
+    )
 }
 
 /// 一轮的最终处置。**判定只在这里做**，渲染与「上下文视图」都调它，不各写一份。
@@ -593,29 +600,6 @@ fn estimate_one_image(b: &serde_json::Value) -> i64 {
     crate::assets::estimate_tokens(w, h)
 }
 
-/// 会话当前分支里是否含图片块。
-///
-/// `start_turn` 用它做「模型不支持图就提前拒」的判据。检查范围是**整个分支**
-/// 而不是最新一条：历史里的图同样要发给模型，模型不支持就是每一轮都发不出去。
-///
-/// 判据复用 [`estimate_image_tokens`]（> 0 即「有图」），**不要**另写一份扫描：
-/// 图片有两种落点 —— 消息自身的 `image` 块、以及 `tool_result` 里的块数组
-/// （`fs.read_image`）。只查前者会漏掉工具图，于是「预算知道有图、这里却认为
-/// 没有」，无视觉模型带着图发出去直接 400。两条口径必须同一套代码。
-pub async fn session_has_images(
-    db: &DatabaseConnection,
-    session_id: Uuid,
-) -> Result<bool, String> {
-    let session = SessionRepository::find_by_id(db, session_id)
-        .await
-        .map_err(|e| format!("db: {e}"))?
-        .ok_or_else(|| "session not found".to_string())?;
-    let msgs = MessageRepository::find_path(db, session_id, session.active_branch_id, false)
-        .await
-        .map_err(|e| format!("db: {e}"))?;
-    Ok(msgs.iter().any(|m| estimate_image_tokens(m) > 0))
-}
-
 /// 估算「下一次发消息时实际会喂进 LLM 的上下文」token 总量。
 ///
 /// 口径与 [`apply_actions`] 一致：按当前窗口 + 标记渲染后，对保留内容的文本做估算。
@@ -792,7 +776,7 @@ mod tests {
         msgs[4].summarize_text = Some("[摘要3]".into());
 
         // 窗口传 0/0：这一条只测锚点标记，不要让轮次窗口也参与裁剪。
-        let out = apply_actions(&msgs, 0, 0, &ToolRegistry::default());
+        let out = apply_actions(&msgs, 0, 0, &ToolRegistry::default(), true);
         assert_eq!(out.len(), 3);
         assert_eq!(out[0].role, "user");
         assert_eq!(out[1].role, "assistant");

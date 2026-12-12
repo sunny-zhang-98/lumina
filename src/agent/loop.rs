@@ -164,6 +164,8 @@ impl<'a> AgentLoop<'a> {
             session.win_from,
             session.win_summarize,
             &env.state.registry,
+            // 吃不下图就把图片块降级成文字 —— 见 `apply_actions` 的 `vision` 说明。
+            env.vision(),
         );
         Ok(())
     }

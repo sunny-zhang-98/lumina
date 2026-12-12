@@ -5,7 +5,11 @@ use crate::models::session::Message;
 
 /// 把 DB 原始消息转成 Anthropic 消息列表：JSON 转换 + 合并连续同 role。
 /// 这是纯函数 —— 供「应用视图」后对筛选结果的转换使用。
-pub(super) fn convert_messages(msgs: &[Message]) -> Vec<AnthropicMessage> {
+///
+/// `vision`：本轮模型是否吃图。**不支持时把图片块换成 `[图片]` 文字占位**，
+/// 而不是拒绝整轮请求 —— 一个只能看图的老会话，换个纯文本模型就整个不能用
+/// 太粗暴了；降级之后模型至少知道「这轮里有张图」。
+pub(super) fn convert_messages(msgs: &[Message], vision: bool) -> Vec<AnthropicMessage> {
     let mut result: Vec<AnthropicMessage> = Vec::new();
     for m in msgs {
         // 将数据库中存储的 JSON content（前端格式）反向转换为 ContentBlock 枚举
@@ -40,7 +44,7 @@ pub(super) fn convert_messages(msgs: &[Message]) -> Vec<AnthropicMessage> {
                 },
                 "tool_result" => ContentBlock::ToolResult {
                     tool_use_id: block["tool_use_id"].as_str().unwrap_or("").to_string(),
-                    content: restore_tool_result_content(block),
+                    content: restore_tool_result_content(block, vision),
                     // 从落库的 `is_error` 字段还原。写入端负责写对；
                     // 旧数据没这个字段时按 `false`（正常返回）处理。
                     is_error: block["is_error"].as_bool().unwrap_or(false),
@@ -52,11 +56,18 @@ pub(super) fn convert_messages(msgs: &[Message]) -> Vec<AnthropicMessage> {
                     // 占位文本是必须的，不是可选的美化：Anthropic 要求 user
                     // 消息 content 非空，纯图片消息的图一旦丢了，合并后这条
                     // user 消息就变空，API 会直接 400。
-                    match inflate_image_source(block) {
-                        Some(source) => ContentBlock::Image { source },
-                        None => ContentBlock::Text {
-                            text: "[图片已丢失]".to_string(),
-                        },
+                    if !vision {
+                        // 模型吃不下图：换成文字占位。留着块会整轮 400。
+                        ContentBlock::Text {
+                            text: "[图片]".to_string(),
+                        }
+                    } else {
+                        match inflate_image_source(block) {
+                            Some(source) => ContentBlock::Image { source },
+                            None => ContentBlock::Text {
+                                text: "[图片已丢失]".to_string(),
+                            },
+                        }
                     }
                 }
                 _ => continue,
@@ -102,7 +113,7 @@ pub(super) fn convert_messages(msgs: &[Message]) -> Vec<AnthropicMessage> {
 ///
 /// 其它任何形状（null、对象、缺字段）一律当空文本 —— 宁可给模型一个空结果，
 /// 也不要因为一条历史脏数据让整轮请求失败。
-fn restore_tool_result_content(block: &serde_json::Value) -> ToolResultContent {
+fn restore_tool_result_content(block: &serde_json::Value, vision: bool) -> ToolResultContent {
     let Some(v) = block.get("content") else {
         return ToolResultContent::Text(String::new());
     };
@@ -117,6 +128,13 @@ fn restore_tool_result_content(block: &serde_json::Value) -> ToolResultContent {
                     text: b["text"].as_str().unwrap_or("").to_string(),
                 }),
                 "image" => {
+                    if !vision {
+                        // 同 `"image"` 分支：留图会整轮 400，换文字占位。
+                        out.push(TOutputBlock::Text {
+                            text: "[图片]".to_string(),
+                        });
+                        continue;
+                    }
                     let asset_id = b["asset_id"].as_str().unwrap_or("");
                     match inflate_image_source(b) {
                         Some(source) => out.push(TOutputBlock::Image { source }),
@@ -214,7 +232,7 @@ mod tests {
             ],
         )];
 
-        let out = convert_messages(&msgs);
+        let out = convert_messages(&msgs, true);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].content.len(), 2);
         match &out[0].content[0] {
@@ -242,7 +260,7 @@ mod tests {
                 "h": 10,
             })],
         )];
-        let out = convert_messages(&msgs);
+        let out = convert_messages(&msgs, true);
         assert_eq!(out.len(), 1);
         assert!(!out[0].content.is_empty(), "content 不能为空");
         assert!(
@@ -250,7 +268,82 @@ mod tests {
         );
     }
 
+    /// 模型吃不下图时，图片块要降级成 `[图片]` 文字，**不是**留着导致 400。
+    ///
+    /// 这条守住「兼容」这个取向：一个发过图的会话换个纯文本模型还得能用，
+    /// 而不是被一句「请切换到支持视觉的模型」顶回来。
+    #[test]
+    fn images_degrade_to_text_when_model_lacks_vision() {
+        let png = {
+            let img = image::RgbImage::from_pixel(8, 8, image::Rgb([0, 255, 0]));
+            let mut buf = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+                .unwrap();
+            buf
+        };
+        let stored = crate::assets::store(&png).expect("落盘失败");
+
+        let msgs = vec![
+            // 用户直接发的图
+            msg(
+                "user",
+                vec![serde_json::json!({
+                    "type": "image", "asset_id": stored.asset_id,
+                    "media_type": stored.media_type, "w": 8, "h": 8,
+                })],
+            ),
+            // 工具结果里的图
+            msg(
+                "user",
+                vec![serde_json::json!({
+                    "type": "tool_result", "tool_use_id": "t1",
+                    "content": [
+                        {"type": "text", "text": "图片 a.png"},
+                        {"type": "image", "asset_id": stored.asset_id,
+                         "media_type": stored.media_type, "w": 8, "h": 8},
+                    ],
+                })],
+            ),
+        ];
+
+        let out = convert_messages(&msgs, false);
+
+        // 两条 user 会被合并成一条（同 role 合并），所以往整条里找。
+        let blocks = &out[0].content;
+        assert!(
+            blocks
+                .iter()
+                .all(|b| !matches!(b, ContentBlock::Image { .. })),
+            "无视觉模型不该收到 Image 块"
+        );
+
+        // tool_result 里的图同样换成文字块
+        let ContentBlock::ToolResult { content, .. } = blocks
+            .iter()
+            .find(|b| matches!(b, ContentBlock::ToolResult { .. }))
+            .expect("应有一条 tool_result")
+        else {
+            unreachable!()
+        };
+        let ToolResultContent::Blocks(inner) = content else {
+            panic!("有文字块，应保持 Blocks 形态");
+        };
+        assert!(
+            inner
+                .iter()
+                .all(|b| !matches!(b, TOutputBlock::Image { .. })),
+            "tool_result 里也不该有图"
+        );
+        assert!(
+            inner
+                .iter()
+                .any(|b| matches!(b, TOutputBlock::Text { text } if text == "[图片]")),
+            "应替换成 [图片] 占位"
+        );
+    }
+
     /// **带图的 tool_result 往返**：落库是 asset_id，出站必须是 base64。
+    /// 同时确认有视觉的模型**不会**被误降级。
     ///
     /// 这条钉住整个设计的关键分界 —— 同一个东西两个形态，混淆了就是
     /// 「库里存 base64」（膨胀）或「请求里发 asset_id」（API 拒绝）。
@@ -279,7 +372,7 @@ mod tests {
             })],
         )];
 
-        let out = convert_messages(&msgs);
+        let out = convert_messages(&msgs, true);
         let ContentBlock::ToolResult { content, .. } = &out[0].content[0] else {
             panic!("应是 tool_result，实际 {:?}", out[0].content[0]);
         };
@@ -312,7 +405,7 @@ mod tests {
                 "content": "ok",
             })],
         )];
-        let out = convert_messages(&msgs);
+        let out = convert_messages(&msgs, true);
         let ContentBlock::ToolResult { content, .. } = &out[0].content[0] else {
             panic!("应是 tool_result");
         };
@@ -333,7 +426,7 @@ mod tests {
                 ],
             })],
         )];
-        let out = convert_messages(&msgs);
+        let out = convert_messages(&msgs, true);
         let ContentBlock::ToolResult { content, .. } = &out[0].content[0] else {
             panic!("应是 tool_result");
         };
@@ -354,7 +447,7 @@ mod tests {
             serde_json::json!({ "type": "tool_result", "tool_use_id": "t1", "content": null }),
             serde_json::json!({ "type": "tool_result", "tool_use_id": "t1", "content": {"x": 1} }),
         ] {
-            let out = convert_messages(&[msg("user", vec![bad])]);
+            let out = convert_messages(&[msg("user", vec![bad])], true);
             let ContentBlock::ToolResult { content, .. } = &out[0].content[0] else {
                 panic!("应是 tool_result");
             };
@@ -387,7 +480,7 @@ mod tests {
             ),
         ];
 
-        let out = convert_messages(&msgs);
+        let out = convert_messages(&msgs, true);
         assert_eq!(out.len(), 1, "两条 user 消息应合并成一条");
         assert!(
             matches!(&out[0].content[0], ContentBlock::ToolResult { .. }),

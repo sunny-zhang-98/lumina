@@ -137,7 +137,9 @@ pub async fn start_turn(
     // 需要「本轮强制覆盖」的场景，当前不参与决策。
 
     // 先取需要的字段，读完就放锁 —— 后面要 await，不能持锁。
-    let (api_key, base_url, api_model_name, model_vision) = {
+    // 模型吃不下图时**不拒绝**，由 `context::apply_actions` 把历史里的图片块
+    // 降级成 `[图片]` 文字占位。见那边 `vision` 参数的说明。
+    let (api_key, base_url, api_model_name) = {
         let resolver = state.model_resolver.read().await;
         let model_id = req
             .model_id
@@ -154,27 +156,8 @@ pub async fn start_turn(
             entry.api_key.clone(),
             entry.base_url.clone(),
             entry.api_model_name.clone(),
-            entry.vision,
         )
     };
-
-    // 带图 + 不支持图的模型 → 现在就说，别让用户等一整轮才看到 400。
-    //
-    // 检查放在这里而不是 `post_message`：那时还定不下用哪个模型
-    // ���`model_id` 走 `/api/chat/stream` 的 query）。这里是「参数已解析、
-    // run 还没起」最后的统一关口。
-    if !model_vision {
-        match crate::agent::context::session_has_images(&state.sea_db, session_id).await {
-            Ok(true) => {
-                return Err(format!(
-                    "当前模型 `{api_model_name}` 不支持图片输入，请切换到支持视觉的模型"
-                ));
-            }
-            // 查库失败不该挡住对话本身 —— 真发过去报 400 也还有一层兜底。
-            Ok(false) => {}
-            Err(e) => eprintln!("⚠️ 检查会话是否含图片失败：{e}"),
-        }
-    }
 
     let llm = LlmClient::new(api_key, base_url, api_model_name);
 
