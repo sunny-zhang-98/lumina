@@ -12,7 +12,7 @@ import {
 } from './contextActions';
 import './ContextCompare.css';
 
-// 上下文对照组件：左 = 你看到的记录，右 = 实际发给 API 的 messages。
+// 上下文手控组件：左边是你能看到的完整记录，右边浮着消息导航。
 //
 // 逻辑照抄前端真实实现：
 // - 只有 user / assistant 能标记，tool_result 不参与（MessageItem.vue）
@@ -389,29 +389,6 @@ const MessageRow: React.FC<{
   );
 };
 
-// ---------------------------------------------------------------- 内部：右侧一行
-
-const PayloadRow: React.FC<{
-  turn: number;
-  role: 'user' | 'assistant';
-  parts: string[];
-  progress: number;
-  color: string;
-}> = ({turn, role, parts, progress, color}) => (
-  <div
-    className="ctx-row"
-    style={{
-      opacity: progress,
-      transform: `translateY(${Math.round((1 - progress) * 10)}px)`,
-      ['--ctx-mark' as string]: color,
-    }}
-  >
-    <span className="ctx-row__turn">T{turn}</span>
-    <span className={`ctx-row__role ctx-row__role--${role}`}>{role}</span>
-    <span className="ctx-row__text">{parts.join(' · ')}</span>
-  </div>
-);
-
 // ---------------------------------------------------------------- 主组件
 
 export const ContextCompare: React.FC<ContextCompareProps> = ({
@@ -594,74 +571,6 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
       );
     }
   }
-
-  // —— 右栏：真实 messages[]（逐条 DB 消息，再按 convert_messages 合并连续同 role）
-  type PayloadLine = {
-    turn: number;
-    role: 'user' | 'assistant';
-    parts: string[];
-    color: string;
-  };
-  const lines: PayloadLine[] = [];
-
-  const pushLine = (turn: number, role: 'user' | 'assistant', part: string, color: string) => {
-    const last = lines[lines.length - 1];
-    if (last && last.role === role) {
-      // 两条相邻 assistant 文本会合并成一条 assistant
-      last.parts.push(part);
-    } else {
-      lines.push({turn, role, parts: [part], color});
-    }
-  };
-
-  for (const t of turns) {
-    const uk = userKey(t.no);
-    const anchor = resolveMessage(turns, uk, marks, windows);
-    if (anchor.kind === 'exclude') {
-      // 整轮排除，只有助手 keep 能自保；tool_result 不参与标记，不可能自保
-      t.replies.forEach((r, i) => {
-        if (r.kind === 'tool_result') return;
-        const ak = assistantKey(t.no, i);
-        const d = resolveMessage(turns, ak, marks, windows);
-        if (d.kind !== 'exclude') {
-          pushLine(t.no, 'assistant', 'self_keep', COLOR.accentGreen);
-        }
-      });
-      continue;
-    }
-    if (anchor.kind === 'brief') {
-      pushLine(t.no, 'user', anchor.text, COLOR.accentWarm);
-      continue;
-    }
-    // 原文：逐条渲染；tool_result 是独立的 user 消息（界面上却并回 assistant 气泡）
-    pushLine(t.no, 'user', t.user, COLOR.accentWarm);
-    t.replies.forEach((r, i) => {
-      const ak = assistantKey(t.no, i);
-      const d = resolveMessage(turns, ak, marks, windows);
-      if (d.kind === 'exclude') return;
-      if (r.kind === 'tool_result') {
-        pushLine(t.no, 'user', `tool_result: ${r.lines[0] ?? ''}`, COLOR.accentGreen);
-      } else if (r.kind === 'tool') {
-        pushLine(t.no, 'assistant', `tool_use: ${r.lines[0] ?? ''}`, COLOR.accent);
-      } else {
-        pushLine(t.no, 'assistant', r.lines.join(' '), COLOR.accent);
-      }
-    });
-  }
-
-  const totalMsgs = lines.length;
-
-  // 未处置时 messages[] 的条数（用户锚点 + 合并后的回复）
-  const baseMsgs = turns.reduce((n, t) => {
-    let lastRole = 'user';
-    let count = 1; // 用户锚点
-    for (const r of t.replies) {
-      const role = r.kind === 'tool_result' ? 'user' : 'assistant';
-      if (role !== lastRole) count += 1;
-      lastRole = role;
-    }
-    return n + count;
-  }, 0);
 
   return (
     <div className="ctx-root" style={{...ctxVars, position: 'relative'}}>
