@@ -2,6 +2,7 @@
 // 好处：Main 只读这一张表，章节改动不影响别处。
 
 import {FPS} from './theme';
+import {CONTEXT_DEMO_FRAMES} from './scenes/ContextDemo';
 
 export type Chapter = {
   /** Composition id，也用于单独渲染 */
@@ -21,8 +22,9 @@ export const CHAPTERS: Chapter[] = [
   {
     id: 'ContextDemo',
     title: '上下文手控组件动作一览',
-    seconds: 68.3,
-    frames: 2050,
+    // 时长以场景里的 BEATS 之和为准，这里只做占位说明
+    seconds: CONTEXT_DEMO_FRAMES / FPS,
+    frames: CONTEXT_DEMO_FRAMES,
   },
 ];
 

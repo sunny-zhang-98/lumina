@@ -4,7 +4,6 @@ import {ctxVars} from './contextVars';
 import {NavPanel} from './NavPanel';
 import type {CursorState} from './ClickCursor';
 import {
-  bornFrames,
   doneBy,
   parseTarget,
   replay,
@@ -36,36 +35,39 @@ export type ContextBlock = {
   danger?: boolean;
 };
 
+export type MsgId = string;
+export type TurnId = string;
+
+/** 一条消息：id 在 action 里定好，进 state 后就是它 */
+export type ContextMsg = {
+  id: MsgId;
+  block: ContextBlock;
+  /** 出生帧：消息通过 action 进来那一刻写入 */
+  bornFrame: number;
+};
+
 export type ContextTurn = {
-  /** 第几轮，1-based。窗口按它算 */
+  /** 轮 id：窗口、整轮标记都用它指代这一轮 */
+  id: TurnId;
+  /** 第几轮，1-based。窗口比较大小用 */
   no: number;
+  /** 用户消息 id：整轮标记落在它上面 */
+  userId: MsgId;
   user: string;
-  replies: ContextBlock[];
+  /** 轮自己的出生帧（用户消息进来那一刻） */
+  bornFrame: number;
+  replies: ContextMsg[];
 };
 
-/** 消息键：`用户消息` 用 `u{轮号}`，助手消息用 `a{轮号}-{序号}` */
-export type MsgKey = string;
-
-export const userKey = (turn: number): MsgKey => `u${turn}`;
-export const assistantKey = (turn: number, idx: number): MsgKey => `a${turn}-${idx}`;
-
-/** 消息键 → 该轮的轮号 */
-export const turnOfKey = (key: MsgKey): number => {
-  const n = parseInt(key.replace(/^[ua]/, ''), 10);
-  return Number.isFinite(n) ? n : 0;
-};
-
-/** 消息标记表：消息键 → 标记 */
-export type MsgMarks = Record<MsgKey, ContextMark>;
+/** 消息标记表：消息 id → 标记 */
+export type MsgMarks = Record<MsgId, ContextMark>;
 
 export type Windows = {from: number; summarize: number};
 
 export type ContextCompareProps = {
-  /** 完整消息内容：所有文字都在这里 */
-  msgs: ContextTurn[];
-  /** 动作流：每条带生效帧，组件按 time 取前缀重放 */
+  /** 动作流：内容、id、时刻都在里面，组件按 time 取前缀重放 */
   flow: TimedAction[];
-  /** 当前帧。画面 = f(msgs, flow, time)，同一 time 永远同一帧 */
+  /** 当前帧。画面 = f(flow, time)，同一 time 永远同一帧 */
   time: number;
 
   /** 鼠标状态：只用来点亮悬停 / 按下的按钮 */
@@ -99,13 +101,13 @@ export type Disposition =
   | {kind: 'brief'; text: string};
 
 /** 一轮的默认处置（无手动标记时），口径同前端 MessageNav / context.rs */
-export const winDisposition = (turn: number, w: Windows): 'exclude' | 'brief' | 'keep' =>
-  turn <= w.from ? 'exclude' : turn <= w.summarize ? 'brief' : 'keep';
+export const winDisposition = (no: number, w: Windows): 'exclude' | 'brief' | 'keep' =>
+  no <= w.from ? 'exclude' : no <= w.summarize ? 'brief' : 'keep';
 
 /** 一轮的处置（context.rs 的 disposition）：只看锚点标记，没标记走窗口 */
 export const turnDisposition = (
   anchorMark: ContextMark | undefined,
-  turn: number,
+  no: number,
   w: Windows,
 ): 'keep' | 'exclude' | 'brief' => {
   switch (anchorMark) {
@@ -116,12 +118,12 @@ export const turnDisposition = (
     case 'summarize':
       return 'brief';
     default:
-      return winDisposition(turn, w);
+      return winDisposition(no, w);
   }
 };
 
 /**
- * 算一条消息最终怎么进上下文。
+ * 算一条消息最终怎么进上下文。msgId 是消息进 state 时定好的 id。
  *
  * 严格照抄 context.rs：
  * - `disposition`：只看**锚点（用户）**的标记；没标记按窗口（≤from 排除 / ≤summarize 简写）
@@ -130,24 +132,21 @@ export const turnDisposition = (
  * - 整轮简写：整轮压成一条合成文本，助手不单独存在
  */
 export const resolveMessage = (
-  turns: ContextTurn[],
-  key: MsgKey,
+  turn: ContextTurn,
+  msgId: MsgId,
   marks: MsgMarks,
   w: Windows,
 ): Disposition => {
-  const turn = turnOfKey(key);
-  const t = turns.find((x) => x.no === turn);
-  if (!t) return {kind: 'exclude'};
-
-  const isUser = key === userKey(turn);
-  const own = marks[key];
-  const kind = turnDisposition(marks[userKey(turn)], turn, w);
+  const kind = turnDisposition(marks[turn.userId], turn.no, w);
+  const isUser = msgId === turn.userId;
 
   if (isUser) {
     if (kind === 'exclude') return {kind: 'exclude'};
-    if (kind === 'brief') return {kind: 'brief', text: briefOf(t)};
+    if (kind === 'brief') return {kind: 'brief', text: briefOf(turn)};
     return {kind: 'original'};
   }
+
+  const own = marks[msgId];
 
   // ── 助手消息 ──
   // 整轮排除：只有自己的 keep 能自保
@@ -160,17 +159,17 @@ export const resolveMessage = (
   }
   // 整轮保留：逐条覆盖
   if (own === 'exclude') return {kind: 'exclude'};
-  if (own === 'summarize') return {kind: 'brief', text: briefOf(t)};
+  if (own === 'summarize') return {kind: 'brief', text: briefOf(turn)};
   return {kind: 'original'};
 };
 
 /** 简写产物：纯规则，不调模型（context.rs 的 summarize_turn） */
 export const briefOf = (t: ContextTurn): string => {
   const tools = t.replies
-    .filter((r) => r.kind === 'tool')
-    .flatMap((r) => r.lines)
+    .filter((m) => m.block.kind === 'tool')
+    .flatMap((m) => m.block.lines)
     .join(' / ');
-  const reply = t.replies.find((r) => r.kind === 'text')?.lines[0] ?? '';
+  const reply = t.replies.find((m) => m.block.kind === 'text')?.block.lines[0] ?? '';
   return `用户：${t.user}${tools ? `  调用：${tools}` : ''} 助手：${reply}…`;
 };
 
@@ -185,7 +184,7 @@ export const briefBlock = (b: ContextBlock): string => {
 
 const MessageRow: React.FC<{
   turn: ContextTurn;
-  msgKey: MsgKey;
+  msgKey: MsgId;
   role: 'user' | 'assistant';
   lines: string[];
   tool?: boolean;
@@ -205,7 +204,7 @@ const MessageRow: React.FC<{
   danger?: boolean;
   alwaysShow: boolean;
   interactive: boolean;
-  onToggle?: (key: MsgKey, mark: ContextMark) => void;
+  onToggle?: (key: MsgId, mark: ContextMark) => void;
 }> = ({
   msgKey,
   role,
@@ -392,7 +391,6 @@ const MessageRow: React.FC<{
 // ---------------------------------------------------------------- 主组件
 
 export const ContextCompare: React.FC<ContextCompareProps> = ({
-  msgs,
   flow,
   time,
   cursor,
@@ -410,10 +408,7 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
     scrollTo,
     stick,
     reviews,
-  } = replay(
-    msgs,
-    doneBy(flow, time).map((e) => e.action),
-  );
+  } = replay(doneBy(flow, time));
 
   // 鼠标只影响高亮，不改状态
   const hover = parseTarget(cursor?.hoverTarget);
@@ -423,10 +418,17 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
   const interactive = false;
   const onToggle = undefined;
 
-  // 每条消息的出现进度：按出生帧算，跳帧倒放都对
-  const born = bornFrames(flow);
-  const prog = (key: MsgKey) => {
-    const at = born[key];
+  // 每条消息的出生帧在它进 state 时写好了；这里按 id 查
+  const bornAt = (id: MsgId): number | undefined => {
+    for (const t of turns) {
+      if (t.userId === id) return t.bornFrame;
+      const m = t.replies.find((r) => r.id === id);
+      if (m) return m.bornFrame;
+    }
+    return undefined;
+  };
+  const prog = (id: MsgId) => {
+    const at = bornAt(id);
     if (at === undefined) return 1;
     const p = (time - at) / fadeFrames;
     return p <= 0 ? 0 : p >= 1 ? 1 : p;
@@ -451,89 +453,67 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
   // —— 左栏：每条消息
   const leftNodes: React.ReactNode[] = [];
   for (const t of turns) {
-    const uk = userKey(t.no);
+    const uk = t.userId;
     const uMark = marks[uk];
     const uHover = hover?.key === uk ? hover.mark : undefined;
     const uPress = pressed?.key === uk ? pressed.mark : undefined;
 
-    // 渲染视图：只显示会进上下文的消息（口径同后端 context_entries）
-    if (onlyInContext) {
-      const anchorDisp = resolveMessage(turns, uk, marks, windows);
+    const disp = resolveMessage(t, uk, marks, windows);
 
-      // 整轮排除：只留自保的 assistant
-      if (anchorDisp.kind === 'exclude') {
-        t.replies.forEach((r, i) => {
-          if (r.kind === 'tool_result') return;
-          const ak = assistantKey(t.no, i);
-          if (resolveMessage(turns, ak, marks, windows).kind === 'exclude') return;
-          leftNodes.push(
-            <MessageRow
-              key={ak}
-              turn={t}
-              msgKey={ak}
-              role="assistant"
-              lines={r.lines}
-              tool={r.kind === 'tool'}
-              alwaysShow={false}
-              interactive={false}
-              progress={prog(ak)}
-            />,
-          );
-        });
-        continue;
-      }
-
-      // 简写：整轮塌成一条合成消息
-      if (anchorDisp.kind === 'brief') {
-        leftNodes.push(
-          <MessageRow
-            key={uk}
-            turn={t}
-            msgKey={uk}
-            role="user"
-            lines={[anchorDisp.text]}
-            alwaysShow={false}
-            interactive={false}
-            progress={prog(uk)}
-          />,
-        );
-        continue;
-      }
+    // 渲染视图下整轮简写：塌成一条合成消息，助手不再单独出现
+    if (onlyInContext && disp.kind === 'brief') {
+      leftNodes.push(
+        <MessageRow
+          key={uk}
+          turn={t}
+          msgKey={uk}
+          role="user"
+          lines={[disp.text]}
+          brief
+          alwaysShow={false}
+          interactive={false}
+          progress={prog(uk)}
+        />,
+      );
+      continue;
     }
 
-    leftNodes.push(
-      <MessageRow
-        key={uk}
-        turn={t}
-        msgKey={uk}
-        role="user"
-        lines={[t.user]}
-        mark={uMark}
-        hover={uHover}
-        pressed={uPress}
-        alwaysShow={onlyInContext ? false : alwaysShowActions}
-        interactive={onlyInContext ? false : interactive}
-        progress={prog(uk)}
-        onToggle={onToggle}
-      />,
-    );
+    // 渲染视图下整轮排除：用户锚点不画，只留自保的助手
+    if (!(onlyInContext && disp.kind === 'exclude')) {
+      leftNodes.push(
+        <MessageRow
+          key={uk}
+          turn={t}
+          msgKey={uk}
+          role="user"
+          lines={[t.user]}
+          mark={uMark}
+          hover={uHover}
+          pressed={uPress}
+          alwaysShow={onlyInContext ? false : alwaysShowActions}
+          interactive={onlyInContext ? false : interactive}
+          progress={prog(uk)}
+          onToggle={onToggle}
+        />,
+      );
+    }
 
     // tool_result 在界面上并回所属 tool 气泡（MessageItem.vue 的 messageShape），
     // 不单独成气泡。先归并成一项一项，再渲染。
-    const items: {block: ContextBlock; index: number; results: string[]}[] = [];
-    t.replies.forEach((r, i) => {
-      if (r.kind === 'tool_result') {
+    const items: {msg: ContextMsg; results: string[]}[] = [];
+    for (const m of t.replies) {
+      if (m.block.kind === 'tool_result') {
         const last = items[items.length - 1];
-        if (last) last.results.push(...r.lines);
-        return;
+        if (last) last.results.push(...m.block.lines);
+        continue;
       }
-      items.push({block: r, index: i, results: []});
-    });
+      items.push({msg: m, results: []});
+    }
 
-    for (const {block: r, index: i, results} of items) {
-      const ak = assistantKey(t.no, i);
+    for (const {msg: m, results} of items) {
+      const ak = m.id;
       // 渲染视图下被排除的 assistant 不显示
-      if (onlyInContext && resolveMessage(turns, ak, marks, windows).kind === 'exclude') {
+      if (onlyInContext && resolveMessage(t, ak, marks, windows).kind === 'exclude') {
         continue;
       }
       const aMark = marks[ak];
@@ -542,10 +522,10 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
       const isBrief = aMark === 'summarize';
       const isDim = aMark === 'exclude';
       const lines = isBrief
-        ? [briefBlock(r)]
+        ? [briefBlock(m.block)]
         : results.length
-          ? [...r.lines, ...results.map((x) => `↩ ${x}`)]
-          : r.lines;
+          ? [...m.block.lines, ...results.map((x) => `↩ ${x}`)]
+          : m.block.lines;
 
       leftNodes.push(
         <MessageRow
@@ -554,15 +534,15 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
           msgKey={ak}
           role="assistant"
           lines={lines}
-          tool={isBrief ? false : r.kind === 'tool'}
+          tool={isBrief ? false : m.block.kind === 'tool'}
           mark={aMark}
           hover={aHover}
           pressed={aPress}
           brief={isBrief}
           dim={isDim}
-          review={r.kind === 'tool' ? reviews[ak] : undefined}
-          approval={r.kind === 'tool' ? r.approval : undefined}
-          danger={r.kind === 'tool' ? r.danger : undefined}
+          review={m.block.kind === 'tool' ? reviews[ak] : undefined}
+          approval={m.block.kind === 'tool' ? m.block.approval : undefined}
+          danger={m.block.kind === 'tool' ? m.block.danger : undefined}
           alwaysShow={onlyInContext ? false : alwaysShowActions}
           interactive={onlyInContext ? false : interactive}
           progress={prog(ak)}

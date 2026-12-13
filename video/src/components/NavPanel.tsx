@@ -4,11 +4,10 @@ import './NavPanel.css';
 import {
   type ContextMark,
   type ContextTurn,
-  type MsgKey,
+  type TurnId,
   type MsgMarks,
   type Windows,
-  userKey,
-  resolveMessage,
+  turnDisposition,
 } from './ContextCompare';
 
 // 消息导航列表 —— 照抄 frontend/src/components/MessageNav.vue 的展开态。
@@ -35,18 +34,18 @@ export type NavPanelProps = {
   turns: ContextTurn[];
   marks: MsgMarks;
   windows: Windows;
-  /** 当前选中的轮（锚点 key） */
-  selectedKey?: MsgKey;
+  /** 当前选中的轮（轮 id） */
+  selectedKey?: TurnId;
   /** 拖动多选中的轮，一起高亮 */
-  bulkKeys?: MsgKey[];
-  hover?: {key?: MsgKey; mark?: ContextMark};
-  pressed?: {key?: MsgKey; mark?: ContextMark};
+  bulkKeys?: TurnId[];
+  hover?: {key?: TurnId; mark?: ContextMark};
+  pressed?: {key?: TurnId; mark?: ContextMark};
   interactive?: boolean;
   /** 只显示会进上下文的消息（导航底部的「渲染视图」） */
   onlyInContext?: boolean;
   /** 展开态（实际页面默认收起成窄横条，hover 展开） */
   expanded?: boolean;
-  onSelect?: (key: MsgKey) => void;
+  onSelect?: (key: TurnId) => void;
   onBulk?: (mark: ContextMark) => void;
   onToggleOnly?: () => void;
 };
@@ -54,15 +53,17 @@ export type NavPanelProps = {
 /** 一轮的状态：手动标记优先，否则按窗口判定 */
 const statusOf = (
   turns: ContextTurn[],
-  key: MsgKey,
+  key: TurnId,
   marks: MsgMarks,
   windows: Windows,
 ): string => {
-  const mark = marks[key];
+  const turn = turns.find((t) => t.id === key);
+  if (!turn) return 'original';
+  const mark = marks[turn.userId];
   if (mark === 'keep' || mark === 'exclude' || mark === 'summarize') {
     return mark;
   }
-  switch (resolveMessage(turns, key, marks, windows).kind) {
+  switch (turnDisposition(marks[turn.userId], turn.no, windows)) {
     case 'exclude':
       return 'exclude';
     case 'brief':
@@ -94,7 +95,7 @@ export const NavPanel: React.FC<NavPanelProps> = ({
     <div className={['nav-panel', expanded ? 'expanded' : ''].join(' ')} style={ctxVars}>
       <div className="nav-list">
         {turns.map((t, i) => {
-          const key = userKey(t.no);
+          const key = t.id;
           const status = statusOf(turns, key, marks, windows);
           const selected = selectedKey === key || bulkKeys?.includes(key);
           const isHover = hover?.key === key;
