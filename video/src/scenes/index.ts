@@ -1,32 +1,9 @@
-// 章节 id → 组件 的唯一映射，Root / Main 共用，避免两处重复维护
+// 章节 id → 组件 的唯一映射，Root / Main 共用，避免两处重复维护。
+// 新章节：在 scenes/ 下建文件，import 进来，往 SCENES 里加一条。
 
 import type React from 'react';
-import {Intro} from './Intro';
-import {Context} from './Context';
-import {SceneAbility} from './SceneAbility';
-import {ScenarioCompare} from './ScenarioCompare';
-import {SopFlow} from './SopFlow';
-import {ModeTool} from './ModeTool';
-import {ToolFive} from './ToolFive';
-import {ReverseMcp} from './ReverseMcp';
-import {PolicyChain} from './PolicyChain';
-import {ApprovalPersist} from './ApprovalPersist';
-import {LuaMacro} from './LuaMacro';
-import {Growth} from './Growth';
-import {Ending} from './Ending';
+import {ContextDemo} from './ContextDemo';
 
 export const SCENES: Record<string, React.FC> = {
-  Intro,
-  Context,
-  SceneAbility,
-  ScenarioCompare,
-  SopFlow,
-  ModeTool,
-  ToolFive,
-  ReverseMcp,
-  PolicyChain,
-  ApprovalPersist,
-  LuaMacro,
-  Growth,
-  Ending,
+  ContextDemo,
 };

@@ -20,6 +20,8 @@ export type ClickStep = {
   target: string;
   /** 本步点击生效的帧偏移（相对 from），默认 40 */
   pressAt?: number;
+  /** 拖动终点：给了就演「按下 target → 拖到 dragTo → 抬起」 */
+  dragTo?: string;
 };
 
 export type CursorState = {
@@ -134,6 +136,35 @@ export const useClickCursor = (
 
   const d = frame - step.from;
   const pressAt = step.pressAt ?? PRESS_A;
+
+  // ── 拖动：移到起点 → 按住 → 拖到终点 → 抬起
+  if (step.dragTo) {
+    const dest = targetCenter(step.dragTo) ?? target;
+    const pressStart = 40;
+    const releaseAt = step.duration - 18;
+
+    // 移到起点
+    if (d < pressStart) {
+      const p = gate(d, 0, pressStart, EASE.inOut);
+      return {...bezier(prevPos, target, p), opacity: 0.95, press: 0, stepIndex: idx};
+    }
+
+    // 按住，从起点拖到终点
+    if (d < releaseAt) {
+      const p = gate(d, pressStart, releaseAt, EASE.inOut);
+      return {
+        x: target.x + (dest.x - target.x) * p,
+        y: target.y + (dest.y - target.y) * p,
+        opacity: 0.95,
+        press: 1,
+        stepIndex: idx,
+      };
+    }
+
+    // 抬起
+    const p = gate(d, releaseAt, releaseAt + 12, EASE.inOut);
+    return {...dest, opacity: 0.95, press: 1 - p, stepIndex: idx};
+  }
 
   // 移动阶段
   if (d < MOVE_B) {

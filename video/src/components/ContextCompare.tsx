@@ -1,7 +1,15 @@
-import React, {useRef} from 'react';
+import React, {useLayoutEffect, useRef} from 'react';
 import {COLOR} from '../theme';
 import {ctxVars} from './contextVars';
 import {NavPanel} from './NavPanel';
+import type {CursorState} from './ClickCursor';
+import {
+  bornFrames,
+  doneBy,
+  parseTarget,
+  replay,
+  type TimedAction,
+} from './contextActions';
 import './ContextCompare.css';
 
 // 上下文对照组件：左 = 你看到的记录，右 = 实际发给 API 的 messages。
@@ -9,7 +17,7 @@ import './ContextCompare.css';
 // 逻辑照抄前端真实实现：
 // - 只有 user / assistant 能标记，tool_result 不参与（MessageItem.vue）
 // - 同一项再点一次 = 清除（toggleAction）
-// - 四个按钮顺序固定：保留 → 排除 → 压缩 → 简写（actionOptions）
+// - 三个按钮顺序固定：保留 → 排除 → 简写（actionOptions）
 // - 标记挂在**单条消息**上。用户消息是锚点，决定整轮；助手消息的标记只覆盖自己
 //   （src/agent/context.rs 的 disposition() / render_keep / is_self_keep）
 // - 窗口是默认值：轮次 ≤ win_from 排除，≤ win_summarize 简写，其余保留原文
@@ -17,9 +25,16 @@ import './ContextCompare.css';
 
 // ---------------------------------------------------------------- 类型
 
-export type ContextMark = 'keep' | 'exclude' | 'compress' | 'summarize';
+export type ContextMark = 'keep' | 'exclude' | 'summarize';
 
-export type ContextBlock = {kind: 'text' | 'tool' | 'tool_result'; lines: string[]};
+export type ContextBlock = {
+  kind: 'text' | 'tool' | 'tool_result';
+  lines: string[];
+  /** 工具卡初始审核状态。缺省 = 已确认（历史记录里的调用早就放行了） */
+  approval?: 'pending' | 'approve' | 'reject';
+  /** 危险工具：待审核时额外挂一个警告标记（照抄 MessageItem.vue 的 danger） */
+  danger?: boolean;
+};
 
 export type ContextTurn = {
   /** 第几轮，1-based。窗口按它算 */
@@ -46,49 +61,19 @@ export type MsgMarks = Record<MsgKey, ContextMark>;
 export type Windows = {from: number; summarize: number};
 
 export type ContextCompareProps = {
-  turns: ContextTurn[];
-  /** 消息级标记 */
-  marks: MsgMarks;
-  windows: Windows;
-  /** 窗口生效进度 0→1，用于淡入 */
-  windowsProgress?: number;
+  /** 完整消息内容：所有文字都在这里 */
+  msgs: ContextTurn[];
+  /** 动作流：每条带生效帧，组件按 time 取前缀重放 */
+  flow: TimedAction[];
+  /** 当前帧。画面 = f(msgs, flow, time)，同一 time 永远同一帧 */
+  time: number;
 
-  /** 左侧宽度占比，默认 0.46 */
-  splitRatio?: number;
+  /** 鼠标状态：只用来点亮悬停 / 按下的按钮 */
+  cursor?: CursorState;
   /** 视频里按钮必须常显，否则观众看不到点的是什么 */
   alwaysShowActions?: boolean;
-  /** 真的响应鼠标点击（Studio 调试用）。默认 false，点击由外层动画演 */
-  interactive?: boolean;
-
-  /** 由鼠标动画驱动：正在悬停 / 按下的消息键 + 标记 */
-  hover?: {key?: MsgKey; mark?: ContextMark};
-  pressed?: {key?: MsgKey; mark?: ContextMark};
-
-  /** 左栏导航列表里当前选中的轮 */
-  selectedKey?: MsgKey;
-  /** 只显示会进上下文的消息（导航底部的「渲染视图」） */
-  onlyInContext?: boolean;
-  /** 点导航行（选中一轮） */
-  onSelect?: (key: MsgKey) => void;
-  /** 点批量标记（作用于选中的轮） */
-  onBulk?: (mark: ContextMark) => void;
-
-  /** 各轮出现进度 */
-  rowProgress?: (turn: number) => number;
-  /** 单条消息的出现进度（左侧） */
-  msgProgress?: (turn: number) => number;
-
-  /** 标记按钮的真实坐标回调，供外层画鼠标 */
-
-  /** 点标记（interactive 或外层模拟点击时调） */
-  onToggle?: (key: MsgKey, mark: ContextMark) => void;
-
-  /** 压缩正在后台跑 */
-  compressing?: MsgKey[];
-  /** 简写产物文本（已生成才有） */
-  summarizeText?: Record<MsgKey, string>;
-  /** 压缩产物文本 */
-  compressText?: Record<MsgKey, string>;
+  /** 单条消息淡入的时长（帧），默认 14 */
+  fadeFrames?: number;
 };
 
 // ---------------------------------------------------------------- 按钮定义
@@ -97,14 +82,12 @@ export type ContextCompareProps = {
 export const ACTION_OPTIONS: {key: ContextMark; label: string; color: string}[] = [
   {key: 'keep', label: '保留', color: COLOR.accentGreen},
   {key: 'exclude', label: '排除', color: COLOR.accentRed},
-  {key: 'compress', label: '压缩', color: COLOR.accent},
   {key: 'summarize', label: '简写', color: COLOR.accentWarm},
 ];
 
 const ACTION_COLOR: Record<ContextMark, string> = {
   keep: COLOR.accentGreen,
   exclude: COLOR.accentRed,
-  compress: COLOR.accent,
   summarize: COLOR.accentWarm,
 };
 
@@ -113,8 +96,7 @@ const ACTION_COLOR: Record<ContextMark, string> = {
 export type Disposition =
   | {kind: 'original'}
   | {kind: 'exclude'}
-  | {kind: 'brief'; text: string}
-  | {kind: 'zip'; text: string};
+  | {kind: 'brief'; text: string};
 
 /** 一轮的默认处置（无手动标记时），口径同前端 MessageNav / context.rs */
 export const winDisposition = (turn: number, w: Windows): 'exclude' | 'brief' | 'keep' =>
@@ -125,14 +107,12 @@ export const turnDisposition = (
   anchorMark: ContextMark | undefined,
   turn: number,
   w: Windows,
-): 'keep' | 'exclude' | 'brief' | 'zip' => {
+): 'keep' | 'exclude' | 'brief' => {
   switch (anchorMark) {
     case 'keep':
       return 'keep';
     case 'exclude':
       return 'exclude';
-    case 'compress':
-      return 'zip';
     case 'summarize':
       return 'brief';
     default:
@@ -145,9 +125,9 @@ export const turnDisposition = (
  *
  * 严格照抄 context.rs：
  * - `disposition`：只看**锚点（用户）**的标记；没标记按窗口（≤from 排除 / ≤summarize 简写）
- * - `render_keep`：整轮保留时，助手自己的 exclude/compress/summarize 才逐条覆��自身
+ * - `render_keep`：整轮保留时，助手自己的 exclude/summarize 才逐条覆盖自身
  * - `render_exclude`：整轮排除时，助手自身的 `keep` 能自保
- * - 整轮简写/压缩：整轮压成一条合成文本，助手不单独存在
+ * - 整轮简写：整轮压成一条合成文本，助手不单独存在
  */
 export const resolveMessage = (
   turns: ContextTurn[],
@@ -166,7 +146,6 @@ export const resolveMessage = (
   if (isUser) {
     if (kind === 'exclude') return {kind: 'exclude'};
     if (kind === 'brief') return {kind: 'brief', text: briefOf(t)};
-    if (kind === 'zip') return {kind: 'zip', text: zipOf(t)};
     return {kind: 'original'};
   }
 
@@ -175,13 +154,12 @@ export const resolveMessage = (
   if (kind === 'exclude') {
     return own === 'keep' ? {kind: 'original'} : {kind: 'exclude'};
   }
-  // 整轮简写 / 压缩：合成成一条，助手不单独存在
-  if (kind === 'brief' || kind === 'zip') {
+  // 整轮简写：合成成一条，助手不单独存在
+  if (kind === 'brief') {
     return {kind: 'exclude'};
   }
   // 整轮保留：逐条覆盖
   if (own === 'exclude') return {kind: 'exclude'};
-  if (own === 'compress') return {kind: 'zip', text: zipOf(t)};
   if (own === 'summarize') return {kind: 'brief', text: briefOf(t)};
   return {kind: 'original'};
 };
@@ -196,10 +174,11 @@ export const briefOf = (t: ContextTurn): string => {
   return `用户：${t.user}${tools ? `  调用：${tools}` : ''} 助手：${reply}…`;
 };
 
-/** 压缩产物：调 LLM，异步（compress_summary） */
-export const zipOf = (t: ContextTurn): string => {
-  const reply = t.replies.find((r) => r.kind === 'text')?.lines.join('') ?? '';
-  return `〔摘要〕${reply}`;
+/** 单条消息的简写：工具调用压成一行「调用了什么」 */
+export const briefBlock = (b: ContextBlock): string => {
+  if (b.kind === 'tool') return `调用 ${b.lines[0] ?? ''}`;
+  const text = b.lines.join('');
+  return text.length > 26 ? `${text.slice(0, 26)}…` : text;
 };
 
 // ---------------------------------------------------------------- 内部：一条消息
@@ -214,6 +193,16 @@ const MessageRow: React.FC<{
   hover?: ContextMark;
   pressed?: ContextMark;
   progress: number;
+  /** 被排除：整条压暗 */
+  dim?: boolean;
+  /** 被简写：气泡换成虚线框的一行简述 */
+  brief?: boolean;
+  /** 工具调用：初始审核状态（来自数据） */
+  approval?: 'pending' | 'approve' | 'reject';
+  /** 工具调用：这一帧的审核结果（来自 action，优先级更高） */
+  review?: 'approve' | 'reject';
+  /** 危险工具：待审核时挂警告标记 */
+  danger?: boolean;
   alwaysShow: boolean;
   interactive: boolean;
   onToggle?: (key: MsgKey, mark: ContextMark) => void;
@@ -225,6 +214,11 @@ const MessageRow: React.FC<{
   mark,
   hover,
   pressed,
+  dim,
+  brief,
+  approval,
+  review,
+  danger,
   alwaysShow,
   interactive,
   progress,
@@ -232,6 +226,11 @@ const MessageRow: React.FC<{
 }) => {
   const accent = role === 'user' ? COLOR.accentWarm : COLOR.accent;
   const markColor = mark ? ACTION_COLOR[mark] : undefined;
+
+  // 工具卡的审核状态：action 优先，其次数据里的初始值，最后默认已确认
+  const verdict = review ?? approval ?? 'approve';
+  const badgeText =
+    verdict === 'approve' ? '已确认' : verdict === 'reject' ? '已拒绝' : '需要确认';
 
   // 工具卡：首行是「工具名  参数」，其余是结果
   const toolLine = tool ? lines[0] ?? '' : '';
@@ -249,7 +248,7 @@ const MessageRow: React.FC<{
       data-msg={msgKey}
       className={`ctx-msg ${role === 'user' ? 'ctx-msg--user' : 'ctx-msg--assistant'}${tool ? ' ctx-msg--wide' : ''}`}
       style={{
-        opacity: progress,
+        opacity: progress * (dim ? 0.42 : 1),
         transform: `translateY(${Math.round((1 - progress) * 10)}px)`,
       }}
     >
@@ -330,20 +329,53 @@ const MessageRow: React.FC<{
         className={[
           'ctx-msg__bubble',
           role === 'user' ? 'ctx-msg__bubble--user' : '',
+          brief ? 'ctx-msg__bubble--brief' : '',
         ].join(' ')}
       >
         {tool ? (
-          <div className="ctx-tool-card">
+          <div
+            className={[
+              'ctx-tool-card',
+              verdict === 'reject' ? 'ctx-tool-card--rejected' : '',
+              danger && verdict === 'pending' ? 'ctx-tool-card--danger' : '',
+            ].join(' ')}
+          >
             <div className="ctx-tool-head">
-              <span className="ctx-tool-badge">已确认</span>
+              <span className={`ctx-tool-badge ctx-tool-badge--${verdict}`}>
+                {badgeText}
+              </span>
+              {/* 危险工具在待审核时要显眼，已处理完就不用再吓人 */}
+              {danger && verdict === 'pending' ? (
+                <span className="ctx-tool-danger">⚠ 危险操作</span>
+              ) : null}
               <code className="ctx-tool-name">{toolName}</code>
               <span className="ctx-tool-args">{toolArgs}</span>
             </div>
-            {toolResults.map((r, i) => (
-              <div key={i} className="ctx-tool-result">
-                {r}
+            {/* 拒绝之后没有结果可看 */}
+            {verdict === 'reject'
+              ? null
+              : toolResults.map((r, i) => (
+                  <div key={i} className="ctx-tool-result">
+                    {r}
+                  </div>
+                ))}
+            {/* 待确认：卡片底部给确认 / 拒绝 */}
+            {verdict === 'pending' ? (
+              <div className="ctx-tool-actions">
+                <span
+                  className="ctx-tool-btn ctx-tool-btn--ok"
+                  data-click={`${msgKey}-approve`}
+                >
+                  确认执行
+                </span>
+                <span
+                  className="ctx-tool-btn ctx-tool-btn--no"
+                  data-click={`${msgKey}-reject`}
+                >
+                  拒绝
+                </span>
               </div>
-            ))}
+            ) : null}
           </div>
         ) : (
           lines.map((l, i) => (
@@ -383,30 +415,61 @@ const PayloadRow: React.FC<{
 // ---------------------------------------------------------------- 主组件
 
 export const ContextCompare: React.FC<ContextCompareProps> = ({
-  turns,
-  marks,
-  windows,
-  windowsProgress = 0,
-  splitRatio = 0.46,
-  alwaysShowActions = false,
-  interactive = false,
-  hover,
-  pressed,
-  selectedKey,
-  onlyInContext = false,
-  onSelect,
-  onBulk,
-  rowProgress,
-  msgProgress,
-  onToggle,
-  compressing = [],
-  summarizeText = {},
-  compressText = {},
+  msgs,
+  flow,
+  time,
+  cursor,
+  alwaysShowActions = true,
+  fadeFrames = 14,
 }) => {
+  // 前缀切片 → 重放 → 状态。没有内部 state
+  const {
+    turns,
+    marks,
+    windows,
+    selectedKey,
+    bulkKeys,
+    onlyInContext,
+    scrollTo,
+    stick,
+    reviews,
+  } = replay(
+    msgs,
+    doneBy(flow, time).map((e) => e.action),
+  );
+
+  // 鼠标只影响高亮，不改状态
+  const hover = parseTarget(cursor?.hoverTarget);
+  const pressed = parseTarget(cursor?.pressedTarget);
+
+  // Studio 里直接点：状态只能由 action 改，这里不接回调
+  const interactive = false;
+  const onToggle = undefined;
+
+  // 每条消息的出现进度：按出生帧算，跳帧倒放都对
+  const born = bornFrames(flow);
+  const prog = (key: MsgKey) => {
+    const at = born[key];
+    if (at === undefined) return 1;
+    const p = (time - at) / fadeFrames;
+    return p <= 0 ? 0 : p >= 1 ? 1 : p;
+  };
+
   const leftRef = useRef<HTMLDivElement>(null);
 
-  const prog = (t: number) => (msgProgress ? msgProgress(t) : 1);
-  const rowP = (t: number) => (rowProgress ? rowProgress(t) : 1);
+  // 吸底：每帧滚到最底（新消息进来自然跟着走）
+  // 滚到某条：把那条对齐到列表顶部
+  useLayoutEffect(() => {
+    const el = leftRef.current;
+    if (!el) return;
+    if (stick || !scrollTo) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    const msg = el.querySelector<HTMLElement>(`[data-msg="${scrollTo}"]`);
+    // offsetTop 与 el.offsetTop 同参考系（外层 positioned wrapper），相减即内容坐标
+    el.scrollTop = msg ? Math.max(0, msg.offsetTop - el.offsetTop - 12) : el.scrollHeight;
+  });
 
   // —— 左栏：每条消息
   const leftNodes: React.ReactNode[] = [];
@@ -415,7 +478,6 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
     const uMark = marks[uk];
     const uHover = hover?.key === uk ? hover.mark : undefined;
     const uPress = pressed?.key === uk ? pressed.mark : undefined;
-    const isCompressing = compressing.includes(uk);
 
     // 渲染视图：只显示会进上下文的消息（口径同后端 context_entries）
     if (onlyInContext) {
@@ -437,15 +499,15 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
               tool={r.kind === 'tool'}
               alwaysShow={false}
               interactive={false}
-              progress={prog(t.no)}
+              progress={prog(ak)}
             />,
           );
         });
         continue;
       }
 
-      // 简写 / 压缩：整轮塌成一条合成消息
-      if (anchorDisp.kind === 'brief' || anchorDisp.kind === 'zip') {
+      // 简写：整轮塌成一条合成消息
+      if (anchorDisp.kind === 'brief') {
         leftNodes.push(
           <MessageRow
             key={uk}
@@ -455,7 +517,7 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
             lines={[anchorDisp.text]}
             alwaysShow={false}
             interactive={false}
-            progress={prog(t.no)}
+            progress={prog(uk)}
           />,
         );
         continue;
@@ -474,33 +536,39 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
         pressed={uPress}
         alwaysShow={onlyInContext ? false : alwaysShowActions}
         interactive={onlyInContext ? false : interactive}
-        progress={prog(t.no)}
+        progress={prog(uk)}
         onToggle={onToggle}
       />,
     );
 
-    const pendingResults: string[] = [];
+    // tool_result 在界面上并回所属 tool 气泡（MessageItem.vue 的 messageShape），
+    // 不单独成气泡。先归并成一项一项，再渲染。
+    const items: {block: ContextBlock; index: number; results: string[]}[] = [];
     t.replies.forEach((r, i) => {
-      // tool_result 在界面上并回所属 tool 气泡（MessageItem.vue 的 messageShape），
-      // 不单独成气泡；这里把它的文本追加到上一条 tool 调用里。
       if (r.kind === 'tool_result') {
-        pendingResults.push(...r.lines);
+        const last = items[items.length - 1];
+        if (last) last.results.push(...r.lines);
         return;
       }
+      items.push({block: r, index: i, results: []});
+    });
+
+    for (const {block: r, index: i, results} of items) {
       const ak = assistantKey(t.no, i);
       // 渲染视图下被排除的 assistant 不显示
       if (onlyInContext && resolveMessage(turns, ak, marks, windows).kind === 'exclude') {
-        pendingResults.length = 0;
-        return;
+        continue;
       }
       const aMark = marks[ak];
       const aHover = hover?.key === ak ? hover.mark : undefined;
       const aPress = pressed?.key === ak ? pressed.mark : undefined;
-      const lines =
-        r.kind === 'tool' && pendingResults.length
-          ? [...r.lines, ...pendingResults.map((x) => `↩ ${x}`)]
+      const isBrief = aMark === 'summarize';
+      const isDim = aMark === 'exclude';
+      const lines = isBrief
+        ? [briefBlock(r)]
+        : results.length
+          ? [...r.lines, ...results.map((x) => `↩ ${x}`)]
           : r.lines;
-      pendingResults.length = 0;
 
       leftNodes.push(
         <MessageRow
@@ -509,17 +577,22 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
           msgKey={ak}
           role="assistant"
           lines={lines}
-          tool={r.kind === 'tool'}
+          tool={isBrief ? false : r.kind === 'tool'}
           mark={aMark}
           hover={aHover}
           pressed={aPress}
+          brief={isBrief}
+          dim={isDim}
+          review={r.kind === 'tool' ? reviews[ak] : undefined}
+          approval={r.kind === 'tool' ? r.approval : undefined}
+          danger={r.kind === 'tool' ? r.danger : undefined}
           alwaysShow={onlyInContext ? false : alwaysShowActions}
           interactive={onlyInContext ? false : interactive}
-          progress={prog(t.no)}
+          progress={prog(ak)}
           onToggle={onToggle}
         />,
       );
-    });
+    }
   }
 
   // —— 右栏：真实 messages[]（逐条 DB 消息，再按 convert_messages 合并连续同 role）
@@ -560,16 +633,6 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
       pushLine(t.no, 'user', anchor.text, COLOR.accentWarm);
       continue;
     }
-    if (anchor.kind === 'zip') {
-      const loading = compressing.includes(uk);
-      pushLine(
-        t.no,
-        'user',
-        loading ? '压缩中…' : compressText[uk] ?? anchor.text,
-        COLOR.accent,
-      );
-      continue;
-    }
     // 原文：逐条渲染；tool_result 是独立的 user 消息（界面上却并回 assistant 气泡）
     pushLine(t.no, 'user', t.user, COLOR.accentWarm);
     t.replies.forEach((r, i) => {
@@ -602,11 +665,41 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
 
   return (
     <div className="ctx-root" style={{...ctxVars, position: 'relative'}}>
-      {/* 主体：消息列表。右侧留出导航宽度（实际页面 padding-right:76 给
-          收起态横条；视频里导航展开，留白加大到 480，避免压住气泡） */}
-      <div className="ctx-col" style={{flex: 1, minWidth: 0, paddingRight: 340}}>
+      {/* 主体：消息列表。宽度写死，不随容器伸缩 —— 气泡的 85% 才稳定。
+          右侧留出导航宽度（实际页面 padding-right:76 给收起态横条，
+          视频里导航展开，留白加大到 340，避免压住气泡） */}
+      <div
+        className="ctx-col"
+        style={{width: 1404, flexShrink: 0, paddingRight: 340}}
+      >
         <div className="ctx-col__title">你看到的记录 · 每条消息可标</div>
-        <div className="ctx-panel ctx-panel--left">{leftNodes}</div>
+        <div style={{position: 'relative', flex: 1, minHeight: 0, display: 'flex'}}>
+          <div
+            className="ctx-panel ctx-panel--left"
+            ref={leftRef}
+            style={{flex: 1, minHeight: 0}}
+          >
+            <div className="ctx-panel__inner">{leftNodes}</div>
+          </div>
+
+          {/* 取消吸底后浮一个回底箭头，点了恢复吸底 */}
+          {!stick ? (
+            <div className="ctx-scroll-bottom" data-click="scroll-bottom">
+              <svg
+                width={16}
+                height={16}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 5v13M6 12l6 6 6-6" />
+              </svg>
+            </div>
+          ) : null}
+        </div>
       </div>
 
       {/* 消息导航：absolute 浮在消息区右侧（照抄 MessageNav 的定位） */}
@@ -627,6 +720,8 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
           turns={turns}
           marks={marks}
           windows={windows}
+          selectedKey={selectedKey}
+          bulkKeys={bulkKeys}
           hover={hover}
           pressed={pressed}
           interactive={interactive}

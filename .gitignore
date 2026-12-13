@@ -31,3 +31,4 @@ plugin/vscode/*.vsix
 # 讲解视频（Remotion）构建产物与依赖
 /video/node_modules/
 /video/out/
+skills

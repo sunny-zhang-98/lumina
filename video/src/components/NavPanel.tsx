@@ -16,10 +16,9 @@ import {
 // 只按「轮」列用户消息（每轮的锚点），每行：序号 / 预览 / token / 状态 / 横条。
 // 底部是窗口控制器。选中某轮后出现批量标记条。
 
-/** MessageNav 的 bulkLabel 顺序：保留 / 压缩 / 简写 / 排除 */
+/** MessageNav 的 bulkLabel 顺序：保留 / 简写 / 排除 */
 const BULK_OPTIONS: {key: ContextMark; label: string}[] = [
   {key: 'keep', label: '保留'},
-  {key: 'compress', label: '压缩'},
   {key: 'summarize', label: '简写'},
   {key: 'exclude', label: '排除'},
 ];
@@ -29,7 +28,6 @@ const STATUS_LABEL: Record<string, string> = {
   original: '原文',
   keep: '保留',
   summarize: '简写',
-  compress: '压缩',
   exclude: '排除',
 };
 
@@ -39,6 +37,8 @@ export type NavPanelProps = {
   windows: Windows;
   /** 当前选中的轮（锚点 key） */
   selectedKey?: MsgKey;
+  /** 拖动多选中的轮，一起高亮 */
+  bulkKeys?: MsgKey[];
   hover?: {key?: MsgKey; mark?: ContextMark};
   pressed?: {key?: MsgKey; mark?: ContextMark};
   interactive?: boolean;
@@ -59,7 +59,7 @@ const statusOf = (
   windows: Windows,
 ): string => {
   const mark = marks[key];
-  if (mark === 'keep' || mark === 'exclude' || mark === 'summarize' || mark === 'compress') {
+  if (mark === 'keep' || mark === 'exclude' || mark === 'summarize') {
     return mark;
   }
   switch (resolveMessage(turns, key, marks, windows).kind) {
@@ -67,8 +67,6 @@ const statusOf = (
       return 'exclude';
     case 'brief':
       return 'summarize';
-    case 'zip':
-      return 'compress';
     default:
       return 'original';
   }
@@ -82,6 +80,7 @@ export const NavPanel: React.FC<NavPanelProps> = ({
   marks,
   windows,
   selectedKey,
+  bulkKeys,
   hover,
   pressed,
   interactive = false,
@@ -97,7 +96,7 @@ export const NavPanel: React.FC<NavPanelProps> = ({
         {turns.map((t, i) => {
           const key = userKey(t.no);
           const status = statusOf(turns, key, marks, windows);
-          const selected = selectedKey === key;
+          const selected = selectedKey === key || bulkKeys?.includes(key);
           const isHover = hover?.key === key;
           const isPress = pressed?.key === key;
           return (
@@ -167,8 +166,12 @@ export const NavPanel: React.FC<NavPanelProps> = ({
           <b>{turns.length}</b> 轮
         </span>
         <div className="bulk-btns">
-          <span className="action-chip chip-exclude">排除至此</span>
-          <span className="action-chip chip-summarize">简写至此</span>
+          <span className="action-chip chip-exclude" data-click="win-from">
+            排除至此
+          </span>
+          <span className="action-chip chip-summarize" data-click="win-brief">
+            简写至此
+          </span>
         </div>
         <span
           data-click="toggle-only"

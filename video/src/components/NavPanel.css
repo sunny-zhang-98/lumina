@@ -131,10 +131,6 @@
   color: var(--ctx-accent-warm);
 }
 
-.nav-status.compress {
-  color: var(--ctx-accent);
-}
-
 .nav-status.keep {
   color: var(--ctx-green);
 }
@@ -154,10 +150,6 @@
 
 .nav-bar.summarize {
   background: var(--ctx-accent-warm);
-}
-
-.nav-bar.compress {
-  background: var(--ctx-accent);
 }
 
 .nav-bar.keep {
@@ -208,11 +200,6 @@
 .action-chip.chip-summarize {
   border-color: color-mix(in srgb, var(--ctx-accent-warm) 50%, transparent);
   color: var(--ctx-accent-warm);
-}
-
-.action-chip.chip-compress {
-  border-color: color-mix(in srgb, var(--ctx-accent) 50%, transparent);
-  color: var(--ctx-accent);
 }
 
 .action-chip.chip-keep {

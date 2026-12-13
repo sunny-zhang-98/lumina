@@ -2,7 +2,6 @@
 // 好处：Main 只读这一张表，章节改动不影响别处。
 
 import {FPS} from './theme';
-import {CONTEXT_FRAMES} from './scenes/Context';
 
 export type Chapter = {
   /** Composition id，也用于单独渲染 */
@@ -17,29 +16,21 @@ export type Chapter = {
   frames?: number;
 };
 
+/** 空骨架：章节按需追加 */
 export const CHAPTERS: Chapter[] = [
-  {id: 'Intro', title: '开场 · 手动挡', seconds: 12},
-  // Context 的总帧数由镜头内的 STEP 求和得出，改分段自动同步
-  {id: 'Context', title: '上下文手控', seconds: CONTEXT_FRAMES / FPS, frames: CONTEXT_FRAMES},
-  {id: 'SceneAbility', title: '场景 · 能力 · 引导', seconds: 11},
-  {id: 'ScenarioCompare', title: '场景对比 · 三个指令', seconds: 12},
-  {id: 'SopFlow', title: 'SOP 六节点', seconds: 14},
-  {id: 'ModeTool', title: '模式与人类导航', seconds: 13},
-  {id: 'ToolFive', title: '工具五段注册', seconds: 11},
-  {id: 'ReverseMcp', title: '反向注册与状态', seconds: 13},
-  {id: 'PolicyChain', title: '策略链', seconds: 11},
-  {id: 'ApprovalPersist', title: '审批与持久化', seconds: 13},
-  {id: 'LuaMacro', title: 'Lua 工具宏', seconds: 9},
-  {id: 'Growth', title: '个人成长', seconds: 10},
-  {id: 'Ending', title: '收尾', seconds: 7},
+  {
+    id: 'ContextDemo',
+    title: '上下文手控组件动作一览',
+    seconds: 68.3,
+    frames: 2050,
+  },
 ];
 
-export const chapterFrames = (c: Chapter) =>
-  c.frames ?? Math.round(c.seconds * FPS);
+export const chapterFrames = (c: Chapter) => c.frames ?? Math.round(c.seconds * FPS);
 
-/** 主片总帧数 */
+/** 主片总帧数。Remotion 要求 > 0，没章节时保底 1 帧 */
 export const totalFrames = () =>
-  CHAPTERS.map(chapterFrames).reduce((a, b) => a + b, 0);
+  Math.max(1, CHAPTERS.map(chapterFrames).reduce((a, b) => a + b, 0));
 
 /** 每个章节在主片中的起始帧 */
 export const starts = () =>
