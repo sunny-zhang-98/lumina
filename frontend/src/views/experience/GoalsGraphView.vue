@@ -690,7 +690,7 @@ registerCommands(
       <button class="btn btn-ghost search-btn" @click="searchOpen = true">
         <Icon name="search" :size="13" /> 搜索目标 <kbd>/</kbd>
       </button>
-      <label class="toggle"><input v-model="hideDoneGoals" type="checkbox" @change="relayout" /> 隐藏已完成目标 <kbd>d</kbd></label>
+      <label class="toggle"><el-checkbox v-model="hideDoneGoals" @change="relayout" /> 隐藏已完成目标 <kbd>d</kbd></label>
       <button class="btn btn-ghost" @click="relayout"><Icon name="magic" :size="13" /> 自动布局 <kbd>a</kbd></button>
       <button
         class="btn btn-sm"

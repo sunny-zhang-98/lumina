@@ -7,22 +7,11 @@ a:hover { text-decoration: underline; }
 h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
 h2 { font-size: 1.2rem; margin: 1.25rem 0 0.5rem; }
 h3 { font-size: 1rem; margin-bottom: 0.5rem; color: var(--ds-text); }
-/* 经验页表单控件配色。
-   注意：这段规则会命中全站原生 input —— 必须限死在 .exp-app-root 内，
-   否则会污染 Element Plus 内部结构（el-input__inner 等），出现焦点环重影。 */
-.exp-app-root input, .exp-app-root select, .exp-app-root textarea, .exp-app-root button { font: inherit; }
-.exp-app-root input, .exp-app-root select, .exp-app-root textarea {
-  background: var(--ds-surface);
-  color: var(--ds-text-strong);
-  border: 1px solid var(--ds-border-strong);
-  border-radius: var(--ds-r-md);
-}
-.exp-app-root input:focus, .exp-app-root select:focus, .exp-app-root textarea:focus {
-  outline: none;
-  border-color: var(--ds-primary);
-  box-shadow: 0 0 0 3px var(--ds-focus-ring);
-}
-.exp-app-root ::placeholder { color: var(--ds-text-dim); }
+/* 经验页表单控件已全部换成 Element Plus（el-input / el-select / el-checkbox），
+   这里不再有任何原生 input/select/textarea 的样式规则 —— 之前那条裸标签规则
+   会命中全站原生 input，污染 Element Plus 内部结构（焦点环重影），已删。
+   按钮仍只保留基础排版（字体继承）。 */
+.exp-app-root button { font: inherit; }
 
 /* ── Main ── */
 .main {
@@ -66,11 +55,6 @@ h3 { font-size: 1rem; margin-bottom: 0.5rem; color: var(--ds-text); }
 /* ── Forms ── */
 .entity-form { max-width: 540px; }
 .entity-form label { display: block; margin: 0.8rem 0 0.25rem; font-weight: 600; font-size: 0.9rem; }
-.entity-form input[type="text"], .entity-form textarea {
-  width: 100%; padding: 0.5rem 0.7rem; border: 1px solid var(--ds-border-strong); border-radius: var(--ds-r-sm);
-  font-size: 0.95rem;
-}
-.entity-form input:focus, .entity-form textarea:focus { outline: none; border-color: var(--ds-primary); box-shadow: 0 0 0 3px var(--ds-focus-ring); }
 .required { color: var(--ds-danger); }
 .form-actions { margin-top: 1.25rem; display: flex; gap: 0.5rem; }
 
@@ -82,20 +66,19 @@ h3 { font-size: 1rem; margin-bottom: 0.5rem; color: var(--ds-text); }
 .filter-bar {
   display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem; flex-wrap: wrap;
 }
-.filter-bar select { padding: 0.35rem 0.5rem; border: 1px solid var(--ds-border-strong); border-radius: var(--ds-r-sm); font-size: 0.85rem; }
-.filter-bar .search-input { padding: 0.35rem 0.6rem; border: 1px solid var(--ds-border-strong); border-radius: var(--ds-r-sm); font-size: 0.85rem; min-width: 200px; }
+/* 表单条里的 Element Plus 输入框：默认 width:100% 会把按钮挤到下一行，
+   这里让它可伸缩、可收缩，按钮不参与收缩。 */
+.filter-bar .el-input,
+.filter-bar .el-select {
+  flex: 1 1 200px;
+  min-width: 0;
+  width: auto;
+}
+.filter-bar > .btn {
+  flex: none;
+}
 
 .inline-form { display: flex; gap: 0.4rem; align-items: center; margin-top: 0.5rem; }
-.inline-form select { padding: 0.35rem 0.5rem; border: 1px solid var(--ds-border-strong); border-radius: var(--ds-r-sm); font-size: 0.85rem; flex: 1; }
-
-.guide-search {
-  display: flex; gap: 0.5rem; margin-bottom: 1.5rem;
-}
-.guide-search input {
-  flex: 1; padding: 0.6rem 0.9rem; border: 2px solid var(--ds-border-strong); border-radius: var(--ds-r-md);
-  font-size: 1rem;
-}
-.guide-search input:focus { outline: none; border-color: var(--ds-warning); }
 
 .import-form { display: flex; flex-direction: column; gap: 0.75rem; max-width: 440px; }
 .import-form label { font-size: 0.9rem; }
@@ -299,10 +282,6 @@ h3 { font-size: 1rem; margin-bottom: 0.5rem; color: var(--ds-text); }
 .suggest-search-row {
   display: flex; gap: 0.4rem;
 }
-.suggest-search-row input {
-  flex: 1; padding: 0.4rem 0.7rem; border: 1px solid var(--ds-border-strong); border-radius: var(--ds-r-sm);
-  font-size: 0.9rem;
-}
 
 /* ── Empty ── */
 .empty { color: var(--ds-text-dim); text-align: center; padding: 2rem 0; font-size: 0.95rem; }
@@ -313,5 +292,4 @@ h3 { font-size: 1rem; margin-bottom: 0.5rem; color: var(--ds-text); }
 @media (max-width: 600px) {
   .stats-grid { grid-template-columns: 1fr; }
   .nav-links a { padding: 0.35rem 0.5rem; font-size: 0.82rem; }
-  .guide-search { flex-direction: column; }
 }

@@ -151,7 +151,7 @@ defineExpose({ open })
     <div class="modal-body">
       <div v-if="error" class="alert alert-error">{{ error }}</div>
       <label>标题 <span class="required">*</span></label>
-    <input v-model="title" type="text" placeholder="例如：掌握经验系统" />
+    <el-input v-model="title" placeholder="例如：掌握经验系统" />
 
     <div v-if="editId !== null">
       <label>状态</label>
@@ -169,39 +169,42 @@ defineExpose({ open })
     </div>
 
     <label>所属父目标</label>
-    <select v-model="parentId" class="parent-select">
-      <option :value="null">（顶层）</option>
-      <option v-for="o in parentOptions" :key="o.id" :value="o.id">
-        {{ '　'.repeat(o.depth) }}{{ o.title }}
-      </option>
-    </select>
+    <el-select v-model="parentId" class="parent-select">
+      <el-option label="（顶层）" :value="null" />
+      <el-option
+        v-for="o in parentOptions"
+        :key="o.id"
+        :label="'　'.repeat(o.depth) + o.title"
+        :value="o.id"
+      />
+    </el-select>
 
     <label>描述</label>
-    <textarea v-model="description" rows="3" placeholder="这个目标是什么"></textarea>
+    <el-input v-model="description" type="textarea" :rows="3" placeholder="这个目标是什么" />
 
     <div class="cost-row">
       <div>
         <label>时间成本（小时）</label>
-        <input v-model="timeCost" type="number" min="0" step="0.5" placeholder="0" />
+        <el-input v-model="timeCost" type="number" min="0" step="0.5" placeholder="0" />
       </div>
       <div>
         <label>钱成本（元）</label>
-        <input v-model="moneyCost" type="number" min="0" step="100" placeholder="0" />
+        <el-input v-model="moneyCost" type="number" min="0" step="100" placeholder="0" />
       </div>
     </div>
 
     <div class="cost-row">
       <div>
         <label>紧急度（1-5）</label>
-        <input v-model="urgency" type="number" min="1" max="5" placeholder="空" />
+        <el-input v-model="urgency" type="number" min="1" max="5" placeholder="空" />
       </div>
       <div>
         <label>重要度（1-5）</label>
-        <input v-model="importance" type="number" min="1" max="5" placeholder="空" />
+        <el-input v-model="importance" type="number" min="1" max="5" placeholder="空" />
       </div>
       <div>
         <label>难度（1-5）</label>
-        <input v-model="difficulty" type="number" min="1" max="5" placeholder="空" />
+        <el-input v-model="difficulty" type="number" min="1" max="5" placeholder="空" />
       </div>
     </div>
 
@@ -230,11 +233,6 @@ label:first-child {
 input[type='text'],
 textarea {
   width: 100%;
-  padding: 0.5rem 0.7rem;
-  border: 1px solid var(--ds-border-strong);
-  border-radius: var(--ds-r-sm);
-  font-size: 0.9rem;
-  box-sizing: border-box;
 }
 .hint {
   color: var(--ds-text-dim);
@@ -242,12 +240,6 @@ textarea {
 }
 .parent-select {
   width: 100%;
-  padding: 0.5rem 0.7rem;
-  border: 1px solid var(--ds-border-strong);
-  border-radius: var(--ds-r-sm);
-  font-size: 0.9rem;
-  box-sizing: border-box;
-  background: var(--ds-surface);
 }
 .status-row {
   display: flex;
@@ -282,13 +274,5 @@ textarea {
 }
 .cost-row > div {
   flex: 1;
-}
-.cost-row input {
-  width: 100%;
-  padding: 0.5rem 0.7rem;
-  border: 1px solid var(--ds-border-strong);
-  border-radius: var(--ds-r-sm);
-  font-size: 0.9rem;
-  box-sizing: border-box;
 }
 </style>

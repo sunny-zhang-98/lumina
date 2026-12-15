@@ -103,8 +103,8 @@ onMounted(load)
   </div>
 
   <form class="filter-bar" @submit.prevent="save">
-    <input v-model="draftTitle" type="text" placeholder="一份资本，例如「能独立落地系统」" style="flex: 1" />
-    <input v-model="draftDesc" type="text" placeholder="说明（可选）" style="flex: 1" />
+    <el-input v-model="draftTitle" placeholder="一份资本，例如「能独立落地系统」" />
+    <el-input v-model="draftDesc" placeholder="说明（可选）" />
     <button type="submit" class="btn btn-primary" :disabled="!draftTitle.trim()">存</button>
   </form>
 
@@ -144,11 +144,11 @@ onMounted(load)
     <div class="modal-box">
       <label>
         标题
-        <input v-model="eTitle" type="text" />
+        <el-input v-model="eTitle" />
       </label>
       <label>
         说明
-        <input v-model="eDesc" type="text" />
+        <el-input v-model="eDesc" />
       </label>
     </div>
 

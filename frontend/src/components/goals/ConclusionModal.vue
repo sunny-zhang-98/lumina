@@ -132,19 +132,19 @@ defineExpose({ open })
     </div>
 
     <label>标题 <span class="required">*</span></label>
-    <input v-model="title" type="text" placeholder="例如：先备菜再开火效率更高" />
+    <el-input v-model="title" placeholder="例如：先备菜再开火效率更高" />
 
     <label>描述</label>
-    <textarea v-model="description" rows="3" placeholder="详细说明这个结论"></textarea>
+    <el-input v-model="description" type="textarea" :rows="3" placeholder="详细说明这个结论" />
 
     <label>标签（逗号分隔）</label>
-    <input v-model="tags" type="text" placeholder="烹饪, 效率" />
+    <el-input v-model="tags" placeholder="烹饪, 效率" />
 
     <label>所属方向（可空）</label>
-    <select v-model="goalId">
-      <option :value="null">不挂方向</option>
-      <option v-for="g in goalOptions" :key="g.id" :value="g.id">{{ g.title }}</option>
-    </select>
+    <el-select v-model="goalId" class="goal-select">
+      <el-option label="不挂方向" :value="null" />
+      <el-option v-for="g in goalOptions" :key="g.id" :label="g.title" :value="g.id" />
+    </el-select>
     </div>
 
     <template #footer>
@@ -184,14 +184,7 @@ label:first-child {
   color: var(--ds-surface);
   border-color: var(--ds-primary);
 }
-input,
-textarea,
-select {
+.goal-select {
   width: 100%;
-  padding: 0.5rem 0.7rem;
-  border: 1px solid var(--ds-border-strong);
-  border-radius: var(--ds-r-sm);
-  font-size: 0.9rem;
-  box-sizing: border-box;
 }
 </style>

@@ -89,11 +89,10 @@ onMounted(load)
   </div>
 
   <form class="filter-bar" @submit.prevent="save">
-    <input
+    <el-input
       v-model="draft"
-      type="text"
       placeholder="记下任何念头，回车即存……"
-      style="flex: 1"
+      @keydown.enter.prevent="save"
     />
     <button type="submit" class="btn btn-primary" :disabled="!draft.trim()">存</button>
   </form>
@@ -132,11 +131,11 @@ onMounted(load)
     <div class="modal-box">
       <label>
         标题
-        <input v-model="pTitle" type="text" />
+        <el-input v-model="pTitle" />
       </label>
       <label>
         预期价值（越大越优先，仅用于排序）
-        <input v-model.number="pValue" type="number" step="any" />
+        <el-input v-model.number="pValue" type="number" step="any" />
       </label>
     </div>
 

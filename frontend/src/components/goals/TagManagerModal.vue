@@ -77,7 +77,7 @@ defineExpose({ open })
     <div class="modal-card">
       <div class="toolbar">
         <label class="switch">
-          <input v-model="onlyUnused" type="checkbox" />
+          <el-checkbox v-model="onlyUnused" />
           只看未使用（{{ unusedCount }}）
         </label>
         <button

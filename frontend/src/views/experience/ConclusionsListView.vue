@@ -85,16 +85,16 @@ watch(filterTag, load)
   </div>
 
   <form class="filter-bar" @submit.prevent="load">
-    <input
+    <el-input
       v-model="filterKeyword"
-      type="search"
       class="search-input"
       placeholder="搜索标题/描述，回车"
+      @keydown.enter="load"
     />
-    <select v-model="filterTag">
-      <option value="">全部标签</option>
-      <option v-for="t in tags" :key="t" :value="t">{{ t }}</option>
-    </select>
+    <el-select v-model="filterTag" class="tag-select" placeholder="全部标签">
+      <el-option label="全部标签" value="" />
+      <el-option v-for="t in tags" :key="t" :label="t" :value="t" />
+    </el-select>
     <button type="button" class="btn btn-sm" @click="load">筛选</button>
     <button v-if="hasFilter" type="button" class="btn btn-sm btn-ghost" @click="clearFilter">
       清除
