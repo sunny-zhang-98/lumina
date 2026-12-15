@@ -12,7 +12,6 @@ import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {COLOR, EASE, FONT} from '../theme';
 import {LogoMark} from '../components/LogoMark';
-import {SceneCaption} from '../components/SceneCaption';
 import {StorySfx} from '../components/StorySfx';
 import {makeStory} from '../story';
 
@@ -249,7 +248,6 @@ export const OpeningTitle: React.FC = () => {
         </div>
       </div>
 
-      <SceneCaption story={OPENING_TITLE_STORY} frame={frame} fade={1 - cardOp} />
       <StorySfx story={OPENING_TITLE_STORY} />
     </AbsoluteFill>
   );

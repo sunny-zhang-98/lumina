@@ -54,7 +54,7 @@ video/
 
 - `steps` 是时刻表：`{dur, action?, target?, note?, delay?, hold?, interlude?, sfx?}`
 - 帧由 `dur` 累加得出，**不手写绝对帧**。`makeStory` 自动在每步后加停顿（`hold ?? min(HOLD_FRAMES, dur)`）
-- `story.state(frame)` 只认 action；`story.note(frame)` 字幕；`story.noteStart(frame)` 字幕换字帧；`story.cursor()` 鼠标脚本
+- `story.state(frame)` 只认 action；`story.note(frame)` 字卡文案（只对 `interlude: true` 的 step 有意义）；`story.cursor()` 鼠标脚本
 - 画面 = f(frame)，同一个 frame 永远同一帧。**不能有 useState / useEffect 计时器**——Remotion 抽帧渲染不是实时播放
 
 ### 写 step
@@ -64,7 +64,7 @@ video/
 {dur, action?, target?, dragTo?, note?, delay?, hold?, cursorHold?, interlude?, sfx?}
 ```
 
-- `dur` 必写；`action` 不给就只是推进时间 + 换字幕
+- `dur` 必写；`action` 不给就只是推进时间
 - 每步之后自动加停顿 `hold ?? min(HOLD_FRAMES, dur)`，想贴边就写 `hold: 0`
 - 带 `target` 的步骤 action 自动延后 `CLICK_SETTLE`，可用 `delay` 覆盖
 
@@ -117,19 +117,11 @@ state 是纯数据 + 时间戳。`reduce(s, action, at)` 是唯一改法。
 字卡靠 `cardOp` 淡入淡出，**不写 `interlude: true` 就永远 opacity=0** —— 画面会直接空一段。
 （`interlude: true` 还会让 `sfxTrack` 自动配 `cut` 音，脚本里想安静就显式 `sfx: null`。）
 `cardOp` 的写法照 `SopDemo.tsx` 抄：`interpolate(local, [0,12],[0,1])` + 尾部 `[dur-12,dur]` 反向。
-字幕同时传 `fade={1 - cardOp}`，别和字卡两行字叠一起。
+字卡文案写在 `step.note` 上；`note` 只在 `interlude: true` 的 step 里出现。
 
 ### 点击必须延时
 `CLICK_SETTLE = 54` 帧。带 `target` 的 step，action 延后这么多帧才生效（光标走过去按下）。
 否则按钮在鼠标到达前就没了，`targetCenter` 返回 null，光标僵住。
-
-### 字幕
-统一 `<SceneCaption story={S} frame={frame} />`，**别自己算 `capIn`**。
-必须按 `noteStart`（字幕换字那一帧）算淡入，按 step 起点算会闪（`dur:0` 的 step 让起点每帧跳）。
-按需 `inline` 占位，幕间字卡传 `fade={1 - cardOp}`。
-
-字幕带高 `CAPTION_BAND = 160`。`ContextCompare` 用 `captionReserve` 把内容盒缩到 `canvasH - 160`，
-让内容让出底部，别让字幕压在输入框上（**镜头 `camY` 也按 `boxH` 算**，不然偏半个字幕带）。
 
 ### 音效
 `<StorySfx story={S} />` 一行接全章，帧位从 step 自动推导，和 action 同源。
@@ -151,22 +143,20 @@ state 是纯数据 + 时间戳。`reduce(s, action, at)` 是唯一改法。
 全片 19880 帧（662.7 秒，约 11 分钟）。
 **除了最近新增的两章（OpeningTitle 840 / CompareDemo 1260 已按 story 累加核对），其余帧数仍是手算，从未在真实渲染中核对过。**
 
-未接入 story 的场景：`TravelDemo`、`ToolMorphDemo`、`ToolMorphReal`、`CurveLab`、`StackDemo`（手写帧，所以没有自动音效）。
 
 ---
 
 ## 7. 踩过的坑（别重复）
 
-1. **字幕闪** —— 按 step 起点算淡入 → 改成 `noteStart`
-2. **弹窗整层透明** —— `FlowModal` 依赖外层注入 `ctxVars`，挂在别处就没了 → 组件自己带
-3. **满屏白卡片边界消失** —— `COLOR.bg` 太近 `bgSoft` → 底色要明显暗于卡片
-4. **浅底遮罩压不住** —— `mask` 0.42 → 0.62
-5. **`LogoMark` 在浅底变黑球** —— 去掉 `invert + hue-rotate`；`mixBlendMode: screen` 浅底失效
-6. **`ClickCursor` 在浅底看不见** —— 改深填充 + 浅描边
-7. **写入带 U+FFFD 乱码** —— 写文件后检查
-8. **相对路径层级写错** —— `components/` 里引用上层用 `../`
-9. **幕间字卡漏写 `interlude: true`** —— `cardOp` 恒 0，开头直接空 5 秒（OpeningTitle 踩过）
-10. **`timeline.ts` 的 `frames` 与 story 实际累加值不一致** —— 章节尾巴被截断 / 多留空白。
+1. **弹窗整层透明** —— `FlowModal` 依赖外层注入 `ctxVars`，挂在别处就没了 → 组件自己带
+2. **满屏白卡片边界消失** —— `COLOR.bg` 太近 `bgSoft` → 底色要明显暗于卡片
+3. **浅底遮罩压不住** —— `mask` 0.42 → 0.62
+4. **`LogoMark` 在浅底变黑球** —— 去掉 `invert + hue-rotate`；`mixBlendMode: screen` 浅底失效
+5. **`ClickCursor` 在浅底看不见** —— 改深填充 + 浅描边
+6. **写入带 U+FFFD 乱码** —— 写文件后检查
+7. **相对路径层级写错** —— `components/` 里引用上层用 `../`
+8. **幕间字卡漏写 `interlude: true`** —— `cardOp` 恒 0，开头直接空 5 秒（OpeningTitle 踩过）
+9. **`timeline.ts` 的 `frames` 与 story 实际累加值不一致** —— 章节尾巴被截断 / 多留空白。
     改 `dur` 或加 step 后，按 `Σ dur + min(30, dur)` 重算一遍，别只改 `seconds`
 
 ---
@@ -178,7 +168,7 @@ state 是纯数据 + 时间戳。`reduce(s, action, at)` 是唯一改法。
 - [ ] 4 处幕间卡没做（`限制，是为了给自由` / `流，可以更丰富` / `一切工具，都值得再包一层`）
 - [ ] 质量分析与沉淀流程（DESIGN 41–42）
 - [ ] **配音**：`timeline.ts` 的 `audio` 字段全空，`Main.tsx` 里 `<Audio>` 分支没走过
-  - 方案：离线 TTS 合成 → 存 `public/audio/` → 按 `noteStart` 贴帧
+  - 方案：离线 TTS 合成 → 存 `public/audio/` → 按 step 起点贴帧
   - 不建议 Remotion 渲染时调 TTS（不稳定 + 慢）
 - [ ] 导航面板进场无动画（`nav: boolean` 缺 `navAt` 时间戳）
 - [ ] 小项：弹窗「当前节点」高亮、工具卡「已确认」→「已执行」、孤儿文件清理

@@ -8,7 +8,6 @@ import {parseTarget} from './contextActions';
 import {asChoice, branchChain, nextNodes, nodeOf} from './flowGraph';
 import {briefTurnLines, paramsText, renderToolCall, workCall} from './toolBrief';
 import type {ContextState} from './contextActions';
-import {CAPTION_BAND} from './SceneCaption';
 import './ContextCompare.css';
 
 // 上下文手控组件：左边是你能看到的完整记录，右边浮着消息导航。
@@ -134,12 +133,6 @@ export type ContextCompareProps = {
    * 和 ratio / focus 一样由场景按帧喂，组件不自己算时间。
    */
   inputOpen?: number;
-
-  /**
-   * 底部让出多少给字幕带，默认 CAPTION_BAND（160）。
-   * 传 0 = 不让（字幕是幕间字卡、或场景自己 inline 写了）
-   */
-  captionReserve?: number;
 };
 
 // ---------------------------------------------------------------- 按钮定义
@@ -523,7 +516,6 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
   canvasW = 1920,
   canvasH = 1080,
   inputOpen = 0,
-  captionReserve = CAPTION_BAND,
 }) => {
   const {
     turns,
@@ -576,10 +568,7 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
   const colLeft = Math.max(0, (canvasW - totalW) / 2);
   const navLeft = colLeft + colW + 30;
 
-  // 内容盒高度：底部让出字幕带，字幕不再压在输入框 / 流程行上。
-  // 全片统一走这里——以前每镜的字幕都是 absolute 浮在 bottom:0，吃掉了内容。
-  const boxH = canvasH - captionReserve;
-
+  const boxH = canvasH;
   // ── 镜头层：纯 transform，不改上面任何一个布局值。
   // 屏标 = world * s + t。想让导航中心 (ncx, ncy) 落在画面正中，t = 画布中心 - ncx*s。
   // 但 t 也要乘 focus —— 否则 focus=0、s=1 时 t 还等于「对准导航」那个偏移量，
@@ -588,7 +577,6 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
   const ncx = navLeft + navWidth / 2;
   const camX = (canvasW / 2 - ncx * s) * focus;
   // panY 是推近之后的追加下移：同样乘 focus，焦点外一点不动
-  // 内容盒高度是 boxH 不是 canvasH —— 镜头要对准盒子的中心，不然会偏掉半个字幕带
   const camY = ((boxH / 2) * (1 - s) + panY) * focus;
 
   // Studio 里直接点：状态只能由 action 改，这里不接回调
