@@ -1,16 +1,16 @@
 // 片头：Lumina —— 一个全新范式的 Agent。
 //
-//   ① 幕间字卡：Lumina 一个全新范式的 Agent
-//   ② Logo + 三句简介逐行出来
-//   ③ 落点：人控制一切
+//   ① 宝石居中浮现
+//   ② 名字块出现，和宝石并排居中
+//   ③ 名字+宝石整块往左上移动（缩小）
+//   ④ 三行简介显示
 //
-// 没有点击、无光标，state 只有一个 step。
-// 颜色全部取自 theme.ts，动画只有 opacity + 整像素 translateY；
-// 字号缩放走 zoom（LogoMark 自身那段 3D 是镜头语言，不在此列）。
+// 没有点击、无光标。
+// 颜色全部取自 theme.ts，动画只有 opacity + 整像素位移。
 
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
-import {COLOR, EASE, FONT} from '../theme';
+import {COLOR, EASE, FONT, HEIGHT, WIDTH} from '../theme';
 import {LogoMark} from '../components/LogoMark';
 import {StorySfx} from '../components/StorySfx';
 import {makeStory} from '../story';
@@ -28,62 +28,112 @@ type Action = {type: 'go'; step: number};
 const EMPTY: State = {step: 0, since: 0};
 const reduce = (_s: State, a: Action, at = 0): State => ({step: a.step, since: at});
 
-const S = {title: 0, intro: 1, claim: 2} as const;
+const S = {logo: 0, name: 1, move: 2, lines: 3} as const;
 
-// 字卡不是 interlude（有 interlude 会走 scene 音效），但元素要淡出：
-// 所以用「这一步是不是字卡」来判断，而不是读 step.interlude。
-const CARD_STEPS = new Set<number>([S.title]);
+// ---- 布局常量
+const LOGO = 300;
+/** 名字块与 Logo 之间的间距 */
+const GAP = 44;
+/** 左上角落位：Logo 缩到 200 */
+const SMALL = 200;
+const CORNER_X = 190;
+const CORNER_Y = 110;
+/** 名字块按最长一行估的宽度、以及它的高度（Lumina 108 + margin 18 + 40） */
+const NAME_W = 720;
+const NAME_H = 108 * 1.1 + 18 + 40 * 1.4;
+const GROUP_W = LOGO + GAP + NAME_W;
+/** ① 宝石单独居中时它的左上角 */
+const SOLO_X = (WIDTH - LOGO) / 2;
+/** ② 整组（宝石+间距+名字块）居中时，宝石的左上角 */
+const GROUP_X = (WIDTH - GROUP_W) / 2;
+/** 垂直都按 Logo（高）居中，名字块对着它的中心 */
+const CENTER_Y = (HEIGHT - LOGO) / 2;
+
+/** ③ 移到左上角用多少帧 */
+const MOVE = 30;
+
+// ---- 三行简介的出场节奏
+/** 相邻两行开始的间隔（帧） */
+const LINE_STEP = 12;
+/** 单行淡入时长（帧） */
+const LINE_FADE = 26;
+/** 三行全部出完之后再停多久 */
+const LINES_HOLD = 60;
+
+// ---------------------------------------------------------------- 三行简介
+
+const LINES = [
+  {k: '透明', d: '每一步都看得见 —— 场景、工具、策略，全摆在你面前'},
+  {k: '可控', d: '精细化权限控制，在限定范围内给AI最大的自由'},
+  {k: '可编排', d: '流程写进 SOP 文件，不用改代码，还能像 skills 一样分享'},
+];
+
+/** 最后一行淡入完成的那一帧 + 停留 */
+const LINES_DUR =
+  (LINES.length - 1) * LINE_STEP + LINE_FADE + LINES_HOLD;
 
 export const OPENING_TITLE_STORY = makeStory(EMPTY, reduce, [
-  {
-    dur: 120,
-    action: {type: 'go', step: S.title},
-    note: 'Lumina —— 一个全新范式的 Agent',
-    hold: 0,
-  },
-  {
-    dur: 420,
-    action: {type: 'go', step: S.intro},
-    note: '透明可控 · 人类决策 · SOP 编排 · 反 MCP 工具注册',
-  },
-  {
-    dur: 210,
-    action: {type: 'go', step: S.claim},
-    note: '人控制一切',
-  },
+  // ① 宝石居中
+  {dur: 5, action: {type: 'go', step: S.logo}, hold: 0},
+  // ② 名字块出现，和宝石并排居中
+  {dur: 60, action: {type: 'go', step: S.name}, hold: 0},
+  // ③ 整块往左上移动
+  {dur: MOVE, action: {type: 'go', step: S.move}, hold: 0},
+  // ④ 三行简介：时长 = 最后一行淡入完 + 停留（停留已在 LINES_DUR 里，末尾不再加）
+  {dur: LINES_DUR, action: {type: 'go', step: S.lines}, hold: 0},
 ]);
 
 export const OPENING_TITLE_FRAMES = OPENING_TITLE_STORY.frames;
 
-// ---------------------------------------------------------------- ② 简介
+// ---------------------------------------------------------------- 组件
 
-const LINES = [
-  {k: '透明', d: '每一步都看得见 —— 场景、工具、策略，全摆在你面前'},
-  {k: '可控', d: '下一步做什么由你定，AI 只在当前场景里干活'},
-  {k: '可编排', d: '流程写进 SOP 文件，不用改代码，还能像 skills 一样分享'},
-];
+export const OpeningTitle: React.FC = () => {
+  const frame = useCurrentFrame();
+  const state = OPENING_TITLE_STORY.state(frame);
+  const l = Math.max(0, frame - state.since);
+  const fadeIn = interpolate(frame, [0, 15], [0, 1], CLAMP);
 
-const IntroStage: React.FC<{l: number; frame: number}> = ({l, frame}) => {
-  const logoIn = ease(l, 0, 30);
-  const titleIn = ease(l, 18, 48);
+  // 整块从居中 → 左上角的进度，走完之后停在 1
+  const moved =
+    state.step > S.move ? 1 : state.step === S.move ? ease(l, 0, MOVE) : 0;
+
+  const size = LOGO + (SMALL - LOGO) * moved;
+  // ① 宝石单独居中；② 起宝石要往左让出名字块的位置（整组居中）
+  // 用 nameIn 当进度：名字块淡入的同时宝石让位，一起结束
+  const groupIn =
+    state.step === S.name ? ease(l, 10, 40) : state.step > S.name ? 1 : 0;
+  const baseX = SOLO_X + (GROUP_X - SOLO_X) * groupIn;
+  const logoX = baseX + (CORNER_X - baseX) * moved;
+  const logoY = CENTER_Y + (CORNER_Y - CENTER_Y) * moved;
+
+  // 名字块紧挨 Logo 右边，整块移动时跟着走
+  // 垂直方向：名字块的块垂直中心对齐宝石中心，不是顶边对齐
+  const nameX = logoX + size + GAP;
+  const nameY = logoY + size / 2 - NAME_H / 2;
+
+  // 名字块淡入：和「宝石让位」同一个进度
+  const nameIn = groupIn;
 
   return (
-    <>
-      <div
-        style={{
-          position: 'absolute',
-          left: 190,
-          top: 190,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 44,
-        }}
-      >
-        <div style={{opacity: logoIn}}>
-          <LogoMark size={300} t={frame} />
-        </div>
+    <AbsoluteFill
+      style={{backgroundColor: COLOR.bg, opacity: fadeIn, overflow: 'hidden'}}
+    >
+      {/* 宝石：始终在 */}
+      <div style={{position: 'absolute', left: logoX, top: logoY}}>
+        <LogoMark size={size} t={frame} />
+      </div>
 
-        <div style={{opacity: titleIn, transform: rise(titleIn, 12)}}>
+      {/* 名字块：② 起出现，之后常驻 */}
+      {state.step >= S.name ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: nameX,
+            top: nameY,
+            opacity: nameIn,
+            transform: rise(nameIn, 12),
+          }}
+        >
           <div
             style={{
               fontFamily: FONT.family,
@@ -108,145 +158,54 @@ const IntroStage: React.FC<{l: number; frame: number}> = ({l, frame}) => {
             一个全新范式的 Agent
           </div>
         </div>
-      </div>
+      ) : null}
 
-      <div
-        style={{
-          position: 'absolute',
-          left: 190,
-          top: 566,
-          width: 1540,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 16,
-        }}
-      >
-        {LINES.map((ln, i) => {
-          const a = ease(l, 70 + i * 22, 96 + i * 22);
-          return (
-            <div
-              key={ln.k}
-              style={{
-                display: 'flex',
-                alignItems: 'baseline',
-                gap: 26,
-                opacity: a,
-                transform: rise(a),
-              }}
-            >
-              <span
-                style={{
-                  width: 146,
-                  flexShrink: 0,
-                  fontSize: 30,
-                  fontWeight: 700,
-                  color: COLOR.accent,
-                }}
-              >
-                {ln.k}
-              </span>
-              <span style={{fontSize: 26, lineHeight: 1.6, color: COLOR.textDim}}>
-                {ln.d}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    </>
-  );
-};
-
-// ---------------------------------------------------------------- ③ 落点
-
-const ClaimStage: React.FC<{l: number; frame: number}> = ({l, frame}) => {
-  const a = ease(l, 0, 26);
-  return (
-    <div
-      style={{
-        position: 'absolute',
-        inset: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 40,
-      }}
-    >
-      <div style={{opacity: a}}>
-        <LogoMark size={220} t={frame} />
-      </div>
-      <div
-        style={{
-          fontFamily: FONT.family,
-          fontSize: 92,
-          fontWeight: 700,
-          letterSpacing: 10,
-          color: COLOR.text,
-          opacity: a,
-          transform: rise(a, 12),
-        }}
-      >
-        人控制一切
-      </div>
-    </div>
-  );
-};
-
-// ---------------------------------------------------------------- 组件
-
-export const OpeningTitle: React.FC = () => {
-  const frame = useCurrentFrame();
-  const state = OPENING_TITLE_STORY.state(frame);
-  const l = Math.max(0, frame - state.since);
-  const fadeIn = interpolate(frame, [0, 15], [0, 1], CLAMP);
-
-  const idx = OPENING_TITLE_STORY.index(frame);
-  const curStep = OPENING_TITLE_STORY.steps[idx];
-  const local = frame - (OPENING_TITLE_STORY.starts[idx] ?? 0);
-  const CARD_FADE = 12;
-  const act = curStep?.action as {step?: number} | undefined;
-  const cardOp = act && CARD_STEPS.has(act.step ?? -1)
-    ? Math.min(
-        interpolate(local, [0, CARD_FADE], [0, 1], CLAMP),
-        interpolate(local, [curStep.dur - CARD_FADE, curStep.dur], [1, 0], CLAMP),
-      )
-    : 0;
-
-  return (
-    <AbsoluteFill
-      style={{backgroundColor: COLOR.bg, opacity: fadeIn, overflow: 'hidden'}}
-    >
-      <div style={{position: 'absolute', inset: 0, opacity: 1 - cardOp}}>
-        {state.step === S.intro ? <IntroStage l={l} frame={frame} /> : null}
-        {state.step === S.claim ? <ClaimStage l={l} frame={frame} /> : null}
-      </div>
-
-      {/* 开头字卡 */}
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          opacity: cardOp,
-          pointerEvents: 'none',
-        }}
-      >
+      {/* 三行简介：④ 才出现 */}
+      {state.step === S.lines ? (
         <div
           style={{
-            fontFamily: FONT.family,
-            fontSize: 72,
-            lineHeight: 1.3,
-            letterSpacing: 4,
-            color: COLOR.text,
-            textAlign: 'center',
-            transform: rise(cardOp),
+            position: 'absolute',
+            left: CORNER_X + 100,
+            top: CORNER_Y + SMALL + 60,
+            width: 1540,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 16,
           }}
         >
-          {curStep?.note}
+          {LINES.map((ln, i) => {
+            // 行间间隔 / 单行淡入，两个乘数用同一个 STEP，否则区间会倒过来
+            const a = ease(l, i * LINE_STEP, LINE_FADE + i * LINE_STEP);
+            return (
+              <div
+                key={ln.k}
+                style={{
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  gap: 26,
+                  opacity: a,
+                  transform: rise(a),
+                }}
+              >
+                <span
+                  style={{
+                    width: 146,
+                    flexShrink: 0,
+                    fontSize: 30,
+                    fontWeight: 700,
+                    color: COLOR.accent,
+                  }}
+                >
+                  {ln.k}
+                </span>
+                <span style={{fontSize: 26, lineHeight: 1.6, color: COLOR.textDim}}>
+                  {ln.d}
+                </span>
+              </div>
+            );
+          })}
         </div>
-      </div>
+      ) : null}
 
       <StorySfx story={OPENING_TITLE_STORY} />
     </AbsoluteFill>

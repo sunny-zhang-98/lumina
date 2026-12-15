@@ -2,6 +2,37 @@
 // 好处：Main 只读这一张表，章节改动不影响别处。
 
 import {FPS} from './theme';
+import {OPENING_TITLE_FRAMES} from './scenes/OpeningTitle';
+import {OPENING_DEMO_FRAMES} from './scenes/OpeningDemo';
+import {MODE_FLOW_DEMO_FRAMES} from './scenes/ModeFlowDemo';
+import {TOOLSDK_DEMO_FRAMES} from './scenes/ToolSdkDemo';
+import {LUAPACK_DEMO_FRAMES} from './scenes/LuaPackDemo';
+import {VSCODE_DEMO_FRAMES} from './scenes/VSCodeDemo';
+import {SOP_DEMO_FRAMES} from './scenes/SopDemo';
+import {EXP_DEMO_FRAMES} from './scenes/ExperienceDemo';
+import {COMPARE_DEMO_FRAMES} from './scenes/CompareDemo';
+import {OUTRO_DEMO_FRAMES} from './scenes/OutroDemo';
+
+/**
+ * 每个章节的帧数，从各自场景导出的 *_FRAMES 来。
+ *
+ * ⚠️ 不能在 CHAPTERS 里直接写 `frames: OPENING_TITLE_FRAMES` ——
+ * 因为 CHAPTERS 是模块级求值，而循环依赖（timeline → scenes → ...）
+ * 可能让那边导出还没初始化，Remotion 拿到 NaN。
+ * 所以统一放进 chapterFrames() 里按 id 查，那时所有模块都已就绪。
+ */
+const SCENE_FRAMES: Record<string, number> = {
+  OpeningTitle: OPENING_TITLE_FRAMES,
+  OpeningDemo: OPENING_DEMO_FRAMES,
+  ModeFlowDemo: MODE_FLOW_DEMO_FRAMES,
+  ToolSdkDemo: TOOLSDK_DEMO_FRAMES,
+  LuaPackDemo: LUAPACK_DEMO_FRAMES,
+  VSCodeDemo: VSCODE_DEMO_FRAMES,
+  SopDemo: SOP_DEMO_FRAMES,
+  ExperienceDemo: EXP_DEMO_FRAMES,
+  CompareDemo: COMPARE_DEMO_FRAMES,
+  OutroDemo: OUTRO_DEMO_FRAMES,
+};
 
 export type Chapter = {
   /** Composition id，也用于单独渲染 */
@@ -100,7 +131,8 @@ export const CHAPTERS: Chapter[] = [
   {id: 'OutroDemo', title: '开源收尾', seconds: 20.7, frames: 620},
 ];
 
-export const chapterFrames = (c: Chapter) => c.frames ?? Math.round(c.seconds * FPS);
+export const chapterFrames = (c: Chapter) =>
+  SCENE_FRAMES[c.id] ?? c.frames ?? Math.round(c.seconds * FPS);
 
 /** 主片总帧数。Remotion 要求 > 0，没章节时保底 1 帧 */
 export const totalFrames = () =>
