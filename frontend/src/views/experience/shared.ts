@@ -24,7 +24,7 @@ export const GOAL_STATUS_LABEL: Record<string, string> = {
 /** 目标状态色：灰=未开始，蓝=进行中，绿=完成，黄=放弃。图节点与列表共用。 */
 export const GOAL_STATUS_COLOR: Record<string, string> = {
   open: 'var(--ds-text-dim)',
-  doing: 'var(--ds-primary, #4f8cff)',
+  doing: 'var(--ds-primary)',
   done: 'var(--ds-success)',
   dropped: 'var(--ds-warning)',
   planned: 'var(--ds-text-dim)',

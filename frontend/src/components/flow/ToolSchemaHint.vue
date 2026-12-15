@@ -69,7 +69,7 @@ const raw = computed(() =>
 
 <style scoped>
 .tool-schema {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--ds-border);
   border-radius: 6px;
   background: #fafafa;
   padding: 8px 10px;
@@ -85,15 +85,15 @@ const raw = computed(() =>
 }
 .schema-title {
   font-weight: 600;
-  color: #374151;
+  color: var(--ds-text);
 }
 .schema-tool {
   font-family: ui-monospace, monospace;
-  color: #0d9488;
+  color: var(--ds-primary);
 }
 .schema-hint,
 .schema-desc {
-  color: #6b7280;
+  color: var(--ds-text-soft);
   margin: 4px 0;
   white-space: pre-wrap;
 }
@@ -109,20 +109,20 @@ const raw = computed(() =>
 .f-name {
   font-family: ui-monospace, monospace;
   font-weight: 600;
-  color: #111827;
+  color: var(--ds-text-strong);
 }
 .f-type {
   margin-left: 6px;
-  color: #6b7280;
+  color: var(--ds-text-soft);
   font-family: ui-monospace, monospace;
 }
 .f-req {
   margin-left: 4px;
-  color: #ef4444;
+  color: var(--ds-danger);
   font-weight: 700;
 }
 .f-enum {
-  color: #b45309;
+  color: var(--ds-warning);
   margin-top: 2px;
 }
 .f-desc {
@@ -141,7 +141,7 @@ const raw = computed(() =>
   margin: 4px 0 0;
   max-height: 180px;
   overflow: auto;
-  background: #fff;
+  background: var(--ds-surface-2);
   border: 1px solid #e5e7eb;
   border-radius: 4px;
   padding: 6px;

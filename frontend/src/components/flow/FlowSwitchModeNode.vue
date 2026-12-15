@@ -60,6 +60,6 @@ const modeName = computed(() => {
 
 <style scoped>
 .node-mode {
-  --type-color: #8b5cf6;
+  --type-color: var(--ds-accent);
 }
 </style>

@@ -98,9 +98,9 @@
   background: var(--ds-surface-3);
   color: var(--ds-text-soft);
 }
-.ds-tag--coral   { background: rgba(255,129,104,.14); color: var(--ds-coral); }
-.ds-tag--success { background: rgba(94,214,160,.13);  color: var(--ds-success); }
-.ds-tag--warn    { background: rgba(255,200,87,.13);  color: var(--ds-warning); }
+.ds-tag--coral   { background: var(--ds-accent-bg);  color: var(--ds-coral); }
+.ds-tag--success { background: var(--ds-success-bg); color: var(--ds-success); }
+.ds-tag--warn    { background: var(--ds-warning-bg); color: var(--ds-warning); }
 .ds-tag--info    { background: var(--ds-primary-bg);  color: var(--ds-primary); }
 
 /* ══════════ 徽章 Badge ══════════ */
@@ -111,7 +111,7 @@
   border: 1px solid var(--ds-border-strong);
   color: var(--ds-text-soft);
 }
-.ds-badge--solid { background: var(--ds-coral); color: #2a0f08; border-color: transparent; }
+.ds-badge--solid { background: var(--ds-coral); color: var(--ds-primary-ink); border-color: transparent; }
 .ds-badge--dot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
 /* ══════════ 开关 Switch ══════════ */
@@ -119,7 +119,7 @@
 .ds-switch input { display: none; }
 .ds-switch__track {
   width: 38px; height: 22px; border-radius: var(--ds-r-full); position: relative;
-  background: rgba(9,22,36,.7); border: 1px solid rgba(150,200,235,.16);
+  background: var(--ds-input-bg); border: 1px solid var(--ds-border);
   transition: background .25s, border-color .25s, box-shadow .25s;
 }
 .ds-switch__track::before {

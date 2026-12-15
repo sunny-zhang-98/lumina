@@ -43,7 +43,8 @@ register({
 <style>
 @import '@/assets/tokens.css';
 @import '@/assets/ui.css';
-@import '@/assets/element-overrides.css';
+/* element-overrides.css 在 main.ts 里紧跟 element-plus 样式之后加载 ——
+   它必须排在 EL 之后才能覆盖 :root 下的 --el-color-primary。 */
 
 * {
   margin: 0;

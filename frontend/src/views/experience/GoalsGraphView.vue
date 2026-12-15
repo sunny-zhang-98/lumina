@@ -463,7 +463,7 @@ async function onConnect(params: { source: string; target: string }): Promise<vo
 
 /** 小地图节点配色：目标和行动用不同色，便于分辨。 */
 function miniColor(n: Node): string {
-  return String(n.id).charAt(0) === 'a' ? '#7c9cbf' : '#3b82f6'
+  return String(n.id).charAt(0) === 'a' ? 'var(--ds-text-soft)' : 'var(--ds-primary)'
 }
 
 /** 搜索面板：`/` 打开，选中后在图里选中并居中。 */

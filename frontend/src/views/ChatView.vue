@@ -2685,17 +2685,17 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--ds-primary, #4f8cff) 10%, var(--ds-surface));
 }
 .flow-choice.t-switch_mode {
-  border-left-color: #8b5cf6;
+  border-left-color: var(--ds-accent);
 }
 /* 场景节点：和「切模式」的紫区分开 —— 两件事现在分开了，颜色也该分开 */
 .flow-choice.t-scene {
-  border-left-color: #14b8a6;
+  border-left-color: #12897F;
 }
 .flow-choice.t-send_command {
-  border-left-color: #10b981;
+  border-left-color: var(--ds-success);
 }
 .flow-choice.t-prune {
-  border-left-color: #ef4444;
+  border-left-color: var(--ds-danger);
 }
 .flow-picker {
   padding: 4px 8px;
@@ -3129,15 +3129,15 @@ onBeforeUnmount(() => {
 
 /* 录音中：红色边框 + 一个呼吸的红点，比静止的红更「它正在录」 */
 .voice-btn.recording {
-  border-color: #e5484d;
-  color: #e5484d;
+  border-color: var(--ds-danger);
+  color: var(--ds-danger);
 }
 
 .voice-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #e5484d;
+  background: var(--ds-danger);
   animation: voice-pulse 1s ease-in-out infinite;
 }
 

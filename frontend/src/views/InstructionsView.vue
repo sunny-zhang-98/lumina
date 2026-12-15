@@ -207,10 +207,10 @@ onMounted(load)
   cursor: pointer;
 }
 .row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--ds-surface-2);
 }
 .row.selected {
-  background: rgba(139, 92, 246, 0.18);
+  background: var(--ds-accent-bg);
 }
 .row-content {
   overflow: hidden;
@@ -266,7 +266,7 @@ onMounted(load)
   font-size: 12px;
 }
 .btn.danger {
-  color: #ef4444;
+  color: var(--ds-danger);
 }
 .hint {
   color: var(--ds-text-dim);

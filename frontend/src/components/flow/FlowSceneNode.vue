@@ -44,6 +44,6 @@ const emit = defineEmits<{ edit: [] }>()
 
 <style scoped>
 .node-scene {
-  --type-color: #14b8a6;
+  --type-color: var(--ds-primary);
 }
 </style>

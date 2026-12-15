@@ -203,14 +203,14 @@ onMounted(load)
 }
 .config-path {
   font-size: 13px;
-  color: #666;
+  color: var(--ds-text-soft);
   margin-bottom: 12px;
   display: flex;
   align-items: center;
   gap: 6px;
 }
 .config-path code {
-  background: #f5f5f5;
+  background: var(--ds-surface-2);
   padding: 2px 6px;
   border-radius: 3px;
   word-break: break-all;

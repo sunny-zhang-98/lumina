@@ -1,9 +1,16 @@
 /**
  * Element Plus 主题对齐：把 EP 的变量映射到项目 --ds-* token。
  * 只映射变量，不写元素样式 —— 深浅两套主题自动跟随。
+ *
+ * 注意：EP 的 `dist/index.css` 里 `:root { --el-color-primary: #409eff }`
+ * 与这里特异性相同，靠加载顺序定胜负 —— 顺序一乱（App.vue 的 <style>
+ * 晚于 main.ts 的 import 注入）就会被 EP 的默认蓝盖掉。
+ * 所以这里同时挂 `:root` 和 `[data-theme]`，让 data-theme 那组特异性更高，必赢。
  */
 
-:root {
+/* ══════════ 映射（同 EL 的 :root，顺序输了也能被下面的 [data-theme] 兜住） ══════════ */
+:root,
+[data-theme] {
   --el-color-primary: var(--ds-primary);
   --el-color-primary-light-3: var(--ds-primary-hover);
   --el-color-primary-light-5: var(--ds-primary-glow);

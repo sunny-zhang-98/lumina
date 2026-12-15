@@ -37,6 +37,6 @@ const emit = defineEmits<{ edit: [] }>()
 
 <style scoped>
 .node-command {
-  --type-color: #10b981;
+  --type-color: var(--ds-success);
 }
 </style>

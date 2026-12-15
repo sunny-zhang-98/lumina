@@ -38,6 +38,6 @@ const emit = defineEmits<{ edit: [] }>()
 
 <style scoped>
 .node-prune {
-  --type-color: #ef4444;
+  --type-color: var(--ds-danger);
 }
 </style>

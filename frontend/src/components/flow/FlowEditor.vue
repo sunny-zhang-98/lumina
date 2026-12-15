@@ -553,7 +553,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
             流程走到这里时，消息列表里会插一条分隔线，上面写的就是标题。
             它同时是「清理」节点的分段边界 —— 一段 = 最后一条分隔线之后的全部消息。
           </p>
-          <p v-if="!form.title.trim()" class="modes-hint" style="color: #ef4444">
+          <p v-if="!form.title.trim()" class="modes-hint" style="color: var(--ds-danger)">
             标题为空会退回显示节点 id 前 8 位，建议填一个看得懂的名字。
           </p>
         </label>
