@@ -1,0 +1,257 @@
+/* 输入区：流程待选 + 输入框。
+ *
+ * 照抄 ChatView.vue 的 .flow-bar / .input-box，尺寸按消息正文 42px 那一档
+ * 换算（真实 12px 待选 ×3 = 36px），会随 msgZoom 一起缩放，所以这里不写 px 换算。
+ *
+ * 颜色走 CSS 变量（由 contextVars.ts 注入），不写字面色。
+ */
+
+.ctx-input {
+  flex-shrink: 0;
+  padding: 30px 48px 42px;
+  border-top: 3px solid var(--ctx-border);
+}
+
+/* ---------------- 流程待选 ---------------- */
+
+.ctx-flowbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 24px;
+  font-size: 36px;
+}
+
+/* 编辑流程：钉在行首的小方块图标，同 .flow-edit */
+.ctx-flowedit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 54px;
+  height: 54px;
+  border: 3px solid var(--ctx-border);
+  border-radius: 14px;
+  color: var(--ctx-text-dim);
+}
+
+.ctx-flowedit--hover {
+  color: var(--ctx-accent);
+  border-color: var(--ctx-accent);
+}
+
+.ctx-flowedit--pressed {
+  background: color-mix(in srgb, var(--ctx-accent) 18%, transparent);
+}
+
+.ctx-flowhint {
+  color: var(--ctx-text-dim);
+}
+
+.ctx-flowchoice {
+  padding: 12px 30px;
+  border: 3px solid var(--ctx-border);
+  border-left: 9px solid var(--ctx-accent);
+  border-radius: 18px;
+  background: var(--ctx-bg-soft);
+  color: var(--ctx-text);
+  font-size: 36px;
+  white-space: nowrap;
+}
+
+/* 左边框按节点类型分色，同 .flow-choice.t-* */
+.ctx-flowchoice--switch_mode { border-left-color: var(--ctx-purple); }
+.ctx-flowchoice--scene { border-left-color: var(--ctx-green); }
+.ctx-flowchoice--send_command { border-left-color: var(--ctx-green); }
+.ctx-flowchoice--prune { border-left-color: var(--ctx-red); }
+
+.ctx-flowchoice--hover {
+  background: color-mix(in srgb, var(--ctx-accent) 10%, var(--ctx-bg-soft));
+}
+
+.ctx-flowchoice--pressed {
+  background: color-mix(in srgb, var(--ctx-accent) 18%, var(--ctx-bg-soft));
+}
+
+/* 点中：整张染成主色，等流程接手 */
+.ctx-flowchoice--picked {
+  border-color: var(--ctx-accent);
+  border-left-color: var(--ctx-accent);
+  background: color-mix(in srgb, var(--ctx-accent) 16%, var(--ctx-bg-soft));
+  color: var(--ctx-accent);
+}
+
+/* ---------------- 后续链路（停在非 user_talk 节点时） ---------------- */
+
+.ctx-arrow {
+  color: var(--ctx-text-faint);
+  font-size: 33px;
+}
+
+.ctx-chainnode {
+  padding: 12px 27px;
+  border: 3px solid var(--ctx-border);
+  border-radius: 18px;
+  background: var(--ctx-bg-soft);
+  color: var(--ctx-text-faint);
+  font-size: 33px;
+  white-space: nowrap;
+}
+
+/* 已经走完的：暗下来，前面打勾 */
+.ctx-chainnode--done {
+  color: var(--ctx-text-dim);
+}
+
+/* 正在跑的这一格：整个染主色 */
+.ctx-chainnode--now {
+  color: var(--ctx-accent);
+  border-color: var(--ctx-accent);
+  background: color-mix(in srgb, var(--ctx-accent) 12%, var(--ctx-bg-soft));
+}
+
+/* ---------------- 输入框 ---------------- */
+
+.ctx-inputbox textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 30px 42px;
+  background: var(--ctx-bubble-assistant);
+  color: var(--ctx-text);
+  border: 3px solid var(--ctx-border);
+  border-radius: 39px;
+  font-size: 46px;
+  font-family: inherit;
+  line-height: 1.5;
+  resize: none;
+  overflow: hidden;
+  outline: none;
+}
+
+.ctx-inputbox textarea::placeholder {
+  color: var(--ctx-text-dim);
+}
+
+/* ---------------- 输入框下面那行工具栏 ----------------
+ * 只画四样：思考 / 模式 / 模型 / 项目路径。
+ * 默认不出现，ModeFlowDemo 才开。字号比流程行小一档。
+ */
+
+.ctx-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  margin-top: 26px;
+  font-size: 30px;
+}
+
+.ctx-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 22px;
+  border: 3px solid transparent;
+  border-radius: 14px;
+  color: var(--ctx-text-dim);
+  white-space: nowrap;
+}
+
+.ctx-tool__label {
+  color: var(--ctx-text-dim);
+}
+
+.ctx-tool__value {
+  color: var(--ctx-text);
+}
+
+/* 思考：紫色开关，默认开着 */
+.ctx-tool--think {
+  padding-left: 0;
+}
+
+.ctx-switch {
+  display: inline-flex;
+  align-items: center;
+  width: 68px;
+  height: 36px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--ctx-accent);
+  box-sizing: border-box;
+}
+
+.ctx-switch__knob {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--ctx-bg-soft);
+}
+
+/* 模式：这一行里唯一可点的那一项 */
+.ctx-tool--mode {
+  border-color: var(--ctx-border);
+  background: var(--ctx-bg-soft);
+  cursor: default;
+}
+
+.ctx-tool--hover {
+  border-color: var(--ctx-accent);
+  color: var(--ctx-accent);
+}
+
+.ctx-tool--pressed {
+  background: color-mix(in srgb, var(--ctx-accent) 18%, transparent);
+}
+
+.ctx-modewrap {
+  position: relative;
+  display: inline-flex;
+}
+
+/* 模式下拉：往上弹，不往画面外跑 */
+.ctx-modemenu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 12px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 3px solid var(--ctx-border);
+  border-radius: 16px;
+  background: var(--ctx-panel);
+  box-shadow: 0 12px 40px var(--ctx-shadow-strong);
+  z-index: 5;
+}
+
+.ctx-modeopt {
+  padding: 12px 24px;
+  border-radius: 12px;
+  color: var(--ctx-text-dim);
+  white-space: nowrap;
+}
+
+.ctx-modeopt--on {
+  color: var(--ctx-accent);
+  background: color-mix(in srgb, var(--ctx-accent) 14%, transparent);
+}
+
+.ctx-modeopt--hover {
+  background: color-mix(in srgb, var(--ctx-accent) 20%, transparent);
+  color: var(--ctx-text);
+}
+
+/* 模型 / 路径：两块胶囊 */
+.ctx-tool--model,
+.ctx-tool--path {
+  border-color: var(--ctx-border);
+  background: var(--ctx-bg-soft);
+}
+
+.ctx-tool__x {
+  color: var(--ctx-text-faint);
+}

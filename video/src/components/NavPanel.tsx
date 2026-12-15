@@ -1,9 +1,10 @@
-import React from 'react';
+import React, {useLayoutEffect, useRef} from 'react';
 import {ctxVars} from './contextVars';
 import './NavPanel.css';
 import {
   type ContextMark,
   type ContextTurn,
+  type MsgId,
   type TurnId,
   type MsgMarks,
   type Windows,
@@ -43,6 +44,10 @@ export type NavPanelProps = {
   interactive?: boolean;
   /** 只显示会进上下文的消息（导航底部的「渲染视图」） */
   onlyInContext?: boolean;
+  /** 当前帧：算「被排除的轮淡出」的进度用 */
+  time?: number;
+  /** 标记生效帧，同上 */
+  markAt?: Record<MsgId, number>;
   /** 展开态（实际页面默认收起成窄横条，hover 展开） */
   expanded?: boolean;
   onSelect?: (key: TurnId) => void;
@@ -86,20 +91,44 @@ export const NavPanel: React.FC<NavPanelProps> = ({
   pressed,
   interactive = false,
   onlyInContext = false,
+  time = 0,
+  markAt,
   expanded = true,
   onSelect,
   onBulk,
   onToggleOnly,
 }) => {
+  // 选中时把「最后选中的那一轮」滚进视野 —— 轮次多，列表装不下，
+  // 不然拖到后面几行时光标会跑出面板外。
+  // 跟着选中的数量走：拖动过程中一行行加进来，列表就一行行让位。
+  const picked = bulkKeys?.length ?? (selectedKey ? 1 : 0);
+  const lastKey = bulkKeys?.[bulkKeys.length - 1] ?? selectedKey;
+  const listRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el || !lastKey) return;
+    const row = el.querySelector<HTMLElement>(`[data-click="nav-${lastKey}"]`);
+    if (!row) return;
+    const over = row.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom;
+    if (over > 0) el.scrollTop += over + 8;
+  }, [lastKey, picked]);
+
   return (
     <div className={['nav-panel', expanded ? 'expanded' : ''].join(' ')} style={ctxVars}>
-      <div className="nav-list">
+      <div className="nav-list" ref={listRef}>
         {turns.map((t, i) => {
           const key = t.id;
           const status = statusOf(turns, key, marks, windows);
           const selected = selectedKey === key || bulkKeys?.includes(key);
           const isHover = hover?.key === key;
           const isPress = pressed?.key === key;
+          // 渲染视图下被排除的那一轮要从列表里消失 —— 按帧淡出并收起行高。
+          // 起点是标记生效帧，所以是「点了排除，它慢慢退场」而不是瞬间不见
+          const goneAt = markAt?.[t.userId];
+          const gone =
+            onlyInContext && status === 'exclude' && goneAt !== undefined
+              ? Math.min(1, Math.max(0, (time - goneAt) / 14))
+              : 0;
           return (
             <div
               key={key}
@@ -112,6 +141,15 @@ export const NavPanel: React.FC<NavPanelProps> = ({
                 isPress ? 'nav-item--pressed' : '',
                 interactive ? 'nav-item--interactive' : '',
               ].join(' ')}
+              style={
+                gone >= 1
+                  ? // 淡完直接摘掉，让下面几行补上来。不做高度收缩 ——
+                    // 那会把这一行的字裁成一条，看着像被压扁
+                    {display: 'none'}
+                  : gone > 0
+                    ? {opacity: 1 - gone, pointerEvents: 'none'}
+                    : undefined
+              }
             >
               <span className="nav-main">
                 <span
@@ -135,52 +173,64 @@ export const NavPanel: React.FC<NavPanelProps> = ({
         })}
       </div>
 
-      {selectedKey ? (
-        <div className="nav-bulk">
-          <span className="bulk-count">已选 1 轮</span>
-          <div className="bulk-btns">
-            {BULK_OPTIONS.map((opt) => (
-              <span
-                key={opt.key}
-                data-click={`bulk-${opt.key}`}
-                onClick={interactive && onBulk ? () => onBulk(opt.key) : undefined}
-                className={[
-                  'action-chip',
-                  `chip-${opt.key}`,
-                  hover?.mark === opt.key && hover?.key === selectedKey
-                    ? 'action-chip--hover'
-                    : '',
-                ].join(' ')}
-              >
-                {opt.label}
-              </span>
-            ))}
-            <span className="action-chip">清除</span>
-            <span className="action-chip">取消选择</span>
-          </div>
+      {/* 批量标记条常驻：不浮动、也不随选中出现／消失。
+          它一走一留就会把上面的列表压低又抬高，正在选的那几轮跟着跳；
+          常驻之后列表高度恒定，选中只是高亮，位置不动 */}
+      <div className="nav-bulk">
+        <div className="bulk-head">
+          <span className="bulk-count">
+            已选 <b>{picked}</b> 轮
+          </span>
+          <span className="action-chip action-chip--idle">清除</span>
+          <span className="action-chip action-chip--idle">取消选择</span>
         </div>
-      ) : null}
+        <div className="bulk-btns">
+          {BULK_OPTIONS.map((opt) => (
+            <span
+              key={opt.key}
+              data-click={`bulk-${opt.key}`}
+              onClick={interactive && onBulk ? () => onBulk(opt.key) : undefined}
+              className={[
+                'action-chip',
+                `chip-${opt.key}`,
+                picked === 0 ? 'action-chip--idle' : '',
+                hover?.mark === opt.key && hover?.key === 'bulk'
+                  ? 'action-chip--hover'
+                  : '',
+              ].join(' ')}
+            >
+              {opt.label}
+            </span>
+          ))}
+        </div>
+      </div>
 
       <div className="nav-controls">
         <span className="ctrl-total">
           <b>{windows.from}</b> 前排除 ／ 简写止 <b>{windows.summarize}</b> ／ 共{' '}
           <b>{turns.length}</b> 轮
         </span>
-        <div className="bulk-btns">
-          <span className="action-chip chip-exclude" data-click="win-from">
-            排除至此
+        {/* 渲染视图是个开关，不是按钮：开关管「看哪些」，右边两个管「窗口挪到哪」 */}
+        <div className="ctrl-row">
+          <span
+            data-click="toggle-only"
+            onClick={interactive && onToggleOnly ? onToggleOnly : undefined}
+            className={['view-switch', onlyInContext ? 'on' : ''].join(' ')}
+          >
+            视图
+            <span className="view-switch__track">
+              <span className="view-switch__knob" />
+            </span>
           </span>
-          <span className="action-chip chip-summarize" data-click="win-brief">
-            简写至此
-          </span>
+          <div className="ctrl-pair">
+            <span className="action-chip chip-exclude" data-click="win-from">
+              排除至
+            </span>
+            <span className="action-chip chip-summarize" data-click="win-brief">
+              简写至
+            </span>
+          </div>
         </div>
-        <span
-          data-click="toggle-only"
-          onClick={interactive && onToggleOnly ? onToggleOnly : undefined}
-          className={['only-toggle', onlyInContext ? 'active' : ''].join(' ')}
-        >
-          {onlyInContext ? '全部' : '渲染视图'}
-        </span>
       </div>
     </div>
   );

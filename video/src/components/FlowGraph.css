@@ -1,0 +1,71 @@
+/* 流图：节点卡片 + 连线。
+ *
+ * 形状照抄 flowNode.css（左边类型色粗边、类型徽标 + 名字 + 预览），
+ * 尺寸按 1920×1080 那一档放大 —— 弹窗里是给观众看的，不是给鼠标点的。
+ *
+ * 颜色走 CSS 变量（由 contextVars.ts 注入），不写字面色。
+ */
+
+.fg-root {
+  position: relative;
+}
+
+.fg-edges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+}
+
+.fg-edge {
+  fill: none;
+  stroke: var(--ctx-edges);
+  stroke-width: 3;
+}
+
+/* 节点卡片 */
+.fg-node {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 2px solid var(--ctx-border);
+  border-left: 8px solid var(--ctx-text-faint);
+  border-radius: 14px;
+  background: var(--ctx-panel);
+}
+
+.fg-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fg-badge {
+  flex-shrink: 0;
+  padding: 0 8px;
+  border: 1px solid;
+  border-radius: 10px;
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.fg-name {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ctx-text);
+  /* 宽度够就不折行；折行是兜底，宁可两行也不许截成「写…」 */
+  white-space: normal;
+  word-break: break-word;
+}
+
+.fg-preview {
+  margin-top: 10px;
+  font-size: 16px;
+  color: var(--ctx-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1,0 +1,57 @@
+/* 流程弹窗：遮罩 + 面板 + 标题栏 + 画布区。
+ * 颜色走 CSS 变量（由 contextVars.ts 注入），字号按 1920×1080 放大。 */
+
+.fm-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ctx-mask);
+}
+
+.fm-panel {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border: 1px solid var(--ctx-border);
+  border-radius: 18px;
+  background: var(--ctx-panel);
+  box-shadow: 0 24px 80px var(--ctx-shadow-strong);
+  overflow: hidden;
+}
+
+.fm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--ctx-border);
+}
+
+.fm-title {
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--ctx-text);
+}
+
+.fm-close {
+  font-size: 24px;
+  color: var(--ctx-text-dim);
+}
+
+.fm-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 可视窗口：图比它宽，超出部分裁掉 —— 滑动就是里面的图整块左移 */
+.fm-viewport {
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+}

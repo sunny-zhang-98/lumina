@@ -1,4 +1,9 @@
-/* 消息导航列表 · 照抄 MessageNav.vue 的展开态，颜色映射到 --ctx-* 变量 */
+/* 消息导航列表 · 照抄 MessageNav.vue 的展开态，颜色映射到 --ctx-* 变量。
+ *
+ * 所有尺寸一律 em，基准 = 容器上的 fontSize。
+ * 换尺度只改 contextVars.ts 里的 SCALES.navFont，这里一个字都不用动。
+ * 1em = 14px 时与真实页面（html 15px / rem）尺寸一致。
+ */
 
 .nav-panel {
   display: flex;
@@ -6,8 +11,8 @@
   flex: 1;
   min-height: 0;
   border-left: 1px solid var(--ctx-border);
-  border-radius: 9px 0 0 9px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  border-radius: 0.64em 0 0 0.64em;
+  box-shadow: 0 2px 8px var(--ctx-shadow);
   background: var(--ctx-panel);
   overflow: hidden;
   box-sizing: border-box;
@@ -25,23 +30,23 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 8px;
+  padding: 0.57em;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0.29em;
 }
 
 /* 行：左边内容，右边横条。横条靠 margin-left:auto 贴右 */
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 38px;
+  gap: 0.57em;
+  height: 2.71em;
   flex-shrink: 0;
-  padding: 0 0 0 10px;
-  border-radius: 5px;
+  padding: 0 0 0 0.71em;
+  border-radius: 0.36em;
   border: 1px solid transparent;
-  font-size: 14px;
+  font-size: 1em;
   color: var(--ctx-text);
   box-sizing: border-box;
 }
@@ -64,23 +69,23 @@
 .nav-main {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 260px;
+  gap: 0.57em;
+  width: 18.57em;
   flex-shrink: 0;
   overflow: hidden;
 }
 
 .nav-index {
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
+  width: 1.43em;
+  height: 1.43em;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
   background: var(--ctx-border);
   font-family: var(--ctx-mono);
-  font-size: 11px;
+  font-size: 0.79em;
   color: var(--ctx-text-dim);
   font-weight: 600;
 }
@@ -102,21 +107,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: 1em;
 }
 
 .nav-tokens {
   flex-shrink: 0;
   font-family: var(--ctx-mono);
-  font-size: 11px;
+  font-size: 0.79em;
   color: var(--ctx-text-faint);
 }
 
 .nav-status {
   flex-shrink: 0;
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 4px;
+  font-size: 0.79em;
+  padding: 0.07em 0.43em;
+  border-radius: 0.29em;
   background: var(--ctx-chip-bg);
   color: var(--ctx-text-dim);
   white-space: nowrap;
@@ -137,9 +142,9 @@
 
 /* 横条：永远在右列 */
 .nav-bar {
-  width: 24px;
-  height: 3px;
-  border-radius: 2px;
+  width: 1.71em;
+  height: 0.21em;
+  border-radius: 0.14em;
   background: var(--ctx-border);
   flex-shrink: 0;
 }
@@ -156,40 +161,72 @@
   background: var(--ctx-green);
 }
 
-/* 批量标记条：选中后出现 */
+/* 批量标记条：常驻占位，不随选中出现／消失 */
 .nav-bulk {
   flex-shrink: 0;
   border-top: 1px solid var(--ctx-border);
-  padding: 9px 12px;
+  padding: 0.57em 0.86em;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 0.36em;
+}
+
+.bulk-head {
+  display: flex;
+  align-items: center;
+  gap: 0.36em;
 }
 
 .bulk-count {
-  font-size: 14px;
+  flex: 1;
+  min-width: 0;
+  font-size: 1em;
   color: var(--ctx-text-dim);
+}
+
+.bulk-count b {
+  color: var(--ctx-text);
 }
 
 .bulk-btns {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 0.36em;
 }
 
 .action-chip {
   background: var(--ctx-chip-bg);
   border: 1px solid var(--ctx-border);
   color: var(--ctx-text-dim);
-  border-radius: 4px;
-  padding: 3px 9px;
-  font-size: 14px;
+  border-radius: 0.29em;
+  padding: 0.21em 0.64em;
+  font-size: 1em;
   white-space: nowrap;
 }
 
 .action-chip--hover {
   border-color: var(--ctx-accent);
   color: var(--ctx-accent);
+  opacity: 1;
+}
+
+/* 没选中任何轮时三个标记按钮置灰：条常驻占位，但现在还不能点。
+   复合选择器是为了盖过下面的 .chip-exclude / .chip-summarize 彩色规则 */
+.action-chip--idle,
+.action-chip--idle.chip-exclude,
+.action-chip--idle.chip-summarize,
+.action-chip--idle.chip-keep {
+  color: var(--ctx-text-faint);
+  border-color: var(--ctx-border);
+  background: transparent;
+  opacity: 0.45;
+}
+
+/* 光标飘过去还是给点亮一下，不然看不出这是按钮 */
+.action-chip--idle.action-chip--hover {
+  color: var(--ctx-accent);
+  border-color: var(--ctx-accent);
+  opacity: 1;
 }
 
 .action-chip.chip-exclude {
@@ -211,14 +248,35 @@
 .nav-controls {
   flex-shrink: 0;
   border-top: 1px solid var(--ctx-border);
-  padding: 10px 12px;
+  padding: 0.57em 0.86em;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0.36em;
+}
+
+/* 统计文字和「视图」开关同一行：左边统计，右边开关，省一行高度 */
+.ctrl-row {
+  display: flex;
+  align-items: center;
+  /* 两端对齐：开关贴左，窗口那两个按钮贴右 */
+  justify-content: space-between;
+  gap: 0.36em;
+}
+
+/* 右边两个按钮自己成组，space-between 才不会把它们拆开 */
+.ctrl-pair {
+  display: flex;
+  align-items: center;
+  gap: 0.36em;
 }
 
 .ctrl-total {
-  font-size: 14px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1em;
   color: var(--ctx-text-dim);
   font-family: var(--ctx-mono);
 }
@@ -227,20 +285,45 @@
   color: var(--ctx-text);
 }
 
-.only-toggle {
-  align-self: flex-start;
-  background: var(--ctx-chip-bg);
-  border: 1px solid var(--ctx-border);
+/* 「视图」开关：管看哪些（渲染视图），和右边「排除 / 简写」挪窗口是两回事。
+   Remotion 按帧渲染，CSS transition 不生效，状态一变就直接切 */
+.view-switch {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  font-size: 1em;
   color: var(--ctx-text-dim);
-  border-radius: 4px;
-  padding: 4px 10px;
-  font-size: 14px;
+  white-space: nowrap;
 }
 
-/* 渲染视图开启：实心强调色（照抄 MessageNav 的 .only-toggle.active） */
-.only-toggle.active {
+.view-switch__track {
+  position: relative;
+  width: 1.9em;
+  height: 1em;
+  border-radius: 0.5em;
+  background: var(--ctx-border);
+}
+
+.view-switch__knob {
+  position: absolute;
+  top: 0.14em;
+  left: 0.14em;
+  width: 0.72em;
+  height: 0.72em;
+  border-radius: 50%;
+  background: var(--ctx-text-dim);
+}
+
+.view-switch.on {
+  color: var(--ctx-accent);
+}
+
+.view-switch.on .view-switch__track {
   background: var(--ctx-accent);
-  border-color: var(--ctx-accent);
-  color: #0B0D12;
-  font-weight: 600;
+}
+
+.view-switch.on .view-switch__knob {
+  left: 1.04em;
+  background: var(--ctx-bg-soft);
 }

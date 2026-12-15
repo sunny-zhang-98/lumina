@@ -1,8 +1,8 @@
 import React from 'react';
 import {interpolate, useCurrentFrame} from 'remotion';
-import {EASE} from '../theme';
+import {COLOR, EASE} from '../theme';
 
-/** SVG 连线：按 progress 描线 */
+/** SVG 连线：按 progress 描线。颜色取自 theme.ts */
 export const FlowEdge: React.FC<{
   d: string;
   color?: string;
@@ -10,7 +10,7 @@ export const FlowEdge: React.FC<{
   delay?: number;
   duration?: number;
   arrow?: boolean;
-}> = ({d, color = '#3A4356', width = 2, delay = 0, duration = 20, arrow}) => {
+}> = ({d, color = COLOR.border, width = 2, delay = 0, duration = 20, arrow}) => {
   const frame = useCurrentFrame();
   const p = interpolate(frame - delay, [0, duration], [0, 1], {
     extrapolateLeft: 'clamp',

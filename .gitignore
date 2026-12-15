@@ -32,3 +32,4 @@ plugin/vscode/*.vsix
 /video/node_modules/
 /video/out/
 skills
+/preview

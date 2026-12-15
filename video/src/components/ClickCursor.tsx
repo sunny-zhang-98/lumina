@@ -8,6 +8,8 @@ import {COLOR, EASE} from '../theme';
 //   <button data-click="u2-exclude">排除</button>
 //
 // 点击位置在**动画开始时**从 DOM 现取，不依赖任何外部传入的坐标。
+//
+// 浅色主题下光标改成深填充 + 浅描边（原来是浅填充 + 深描边）。
 
 // ---------------------------------------------------------------- 类型
 
@@ -72,6 +74,32 @@ export const targetCenter = (selector: string): {x: number; y: number} | null =>
   if (!scale) return {x: cx, y: cy};
 
   return {x: (cx - rr.x) / scale, y: (cy - rr.y) / scale};
+};
+
+/**
+ * 取元素在画布逻辑坐标里的上下边。
+ *
+ * 拖动判断「鼠标有没有进入这一行」必须看边，不能看中心 ——
+ * 看中心的话，得等光标越过中线才算选中，手感差半行。
+ */
+export const targetBox = (
+  selector: string,
+): {top: number; bottom: number} | null => {
+  if (typeof document === 'undefined') return null;
+  const el = document.querySelector(`[data-click="${selector}"]`);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return null;
+
+  const root = canvasRoot();
+  if (!root) return {top: r.top, bottom: r.bottom};
+
+  const rr = root.getBoundingClientRect();
+  const logicalW = root.offsetWidth || rr.width;
+  const scale = logicalW > 0 ? rr.width / logicalW : 1;
+  if (!scale) return {top: r.top, bottom: r.bottom};
+
+  return {top: (r.top - rr.y) / scale, bottom: (r.bottom - rr.y) / scale};
 };
 
 // ---------------------------------------------------------------- 缓动
@@ -239,14 +267,14 @@ export const ClickCursor: React.FC<{state: CursorState}> = ({state}) => {
           opacity,
           transform: `scale(${(1 - press * 0.12).toFixed(3)})`,
           transformOrigin: '0 0',
-          filter: 'drop-shadow(0 2px 5px rgba(0,0,0,0.65))',
+          filter: `drop-shadow(0 2px 5px ${COLOR.shadowStrong})`,
           pointerEvents: 'none',
         }}
       >
         <path
           d="M4 2 L4 19.4 L8.7 14.9 L11.7 21.4 L14.8 20 L11.7 13.4 L17.9 13.4 Z"
-          fill="#F2F4F8"
-          stroke="#0B0D12"
+          fill={COLOR.text}
+          stroke={COLOR.bgSoft}
           strokeWidth={1.15}
           strokeLinejoin="round"
         />

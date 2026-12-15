@@ -19,7 +19,7 @@ export const RemotionRoot: React.FC = () => (
 
     {/* 每章节单独注册，便于在 Studio 里单独调、单独渲染 */}
     {CHAPTERS.map((c) => {
-      const Comp = SCENES[c.id];
+      const Comp = SCENES[c.id] as React.ComponentType<Record<string, unknown>>;
       if (!Comp) return null;
       return (
         <Composition
@@ -30,6 +30,7 @@ export const RemotionRoot: React.FC = () => (
           fps={FPS}
           width={WIDTH}
           height={HEIGHT}
+          defaultProps={c.props ?? {}}
         />
       );
     })}

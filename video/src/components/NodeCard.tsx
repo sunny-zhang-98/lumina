@@ -1,4 +1,5 @@
 import React from 'react';
+import {COLOR} from '../theme';
 
 export type NodeKind =
   | 'user'
@@ -17,7 +18,7 @@ export const NODE_LABEL: Record<NodeKind, string> = {
   cleanup: '清理',
 };
 
-/** SOP 节点卡片。被场景流图复用。 */
+/** SOP 节点卡片。被场景流图复用。颜色取自 theme.ts */
 export const NodeCard: React.FC<{
   kind: NodeKind;
   label?: string;
@@ -29,10 +30,10 @@ export const NodeCard: React.FC<{
     style={{
       padding: '20px 28px',
       borderRadius: 16,
-      background: '#171B26',
-      border: `2px solid ${highlighted ? color : '#262C3A'}`,
+      background: COLOR.panel,
+      border: `2px solid ${highlighted ? color : COLOR.border}`,
       boxShadow: highlighted ? `0 0 32px ${color}55` : 'none',
-      color: '#E8EAF0',
+      color: COLOR.text,
       fontSize: 28,
       minWidth: 180,
       textAlign: 'center',

@@ -1,5 +1,6 @@
 // 视觉原语：全片复用的形状与积木。
 // 原则：只画「真实的东西」—— 消息就是气泡，工具就是卡片，策略就是阀门。
+// 颜色全部取自 theme.ts。
 
 import React from 'react';
 import {interpolate, useCurrentFrame} from 'remotion';
@@ -34,8 +35,8 @@ export const Bubble: React.FC<{
       style={{
         width,
         alignSelf: isUser ? 'flex-end' : 'flex-start',
-        background: isUser ? '#1E2636' : '#141821',
-        border: `1px solid ${isUser ? '#2C3850' : '#222833'}`,
+        background: isUser ? COLOR.bubbleUser : COLOR.bubbleAI,
+        border: `1px solid ${isUser ? COLOR.bubbleUserBorder : COLOR.bubbleAIBorder}`,
         borderRadius: 14,
         padding: '16px 20px',
         fontFamily: FONT.family,
@@ -109,8 +110,8 @@ export const Switch: React.FC<{on: number; color?: string}> = ({
       width: 46,
       height: 24,
       borderRadius: 12,
-      background: on > 0.5 ? `${color}55` : '#2A3040',
-      border: `1px solid ${on > 0.5 ? color : '#333B4C'}`,
+      background: on > 0.5 ? `${color}55` : COLOR.switchOff,
+      border: `1px solid ${on > 0.5 ? color : COLOR.switchOffBorder}`,
       position: 'relative',
     }}
   >
@@ -122,7 +123,7 @@ export const Switch: React.FC<{on: number; color?: string}> = ({
         width: 18,
         height: 18,
         borderRadius: 9,
-        background: on > 0.5 ? color : '#5A6376',
+        background: on > 0.5 ? color : COLOR.textFaint,
       }}
     />
   </div>

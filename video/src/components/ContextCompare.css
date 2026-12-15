@@ -32,8 +32,8 @@
 .ctx-msg__bubble {
   max-width: 100%;
   box-sizing: border-box;
-  border-radius: 9px;
-  padding: 6px 11px;
+  border-radius: 27px;
+  padding: 18px 33px;
   background: var(--ctx-bubble-assistant);
   transition: border-color 0.15s;
 }
@@ -48,17 +48,21 @@
   border-color: var(--ctx-mark);
 }
 
-/* 被简写：虚线框 + 灰字，一眼看出「这条只剩一句话了」 */
+/* 被简写：虚线框 + 灰字，一眼看出「这条只剩几句话了」。
+   简写块按整行铺开 —— 里面是一行一个工具调用，窄了会折成一堆短行 */
 .ctx-msg__bubble--brief {
   border: 1px dashed var(--ctx-accent-warm);
   background: transparent;
   opacity: 0.85;
+  width: 100%;
+  max-width: 100%;
+  align-self: stretch;
 }
 
 .ctx-msg__bubble--brief .ctx-msg__line {
   color: var(--ctx-text-dim);
   font-family: var(--ctx-mono);
-  font-size: 13px;
+  font-size: 39px;
 }
 
 /* ---------------- 顶部信息行 ---------------- */
@@ -67,9 +71,9 @@
   display: flex;
   align-items: center;
   align-self: stretch;
-  gap: 7px;
-  margin-bottom: 2px;
-  min-height: 16px;
+  gap: 21px;
+  margin-bottom: 6px;
+  min-height: 48px;
 }
 
 .ctx-msg--user .ctx-msg__head {
@@ -82,8 +86,8 @@
 
 .ctx-msg__icon {
   flex-shrink: 0;
-  width: 16px;
-  height: 16px;
+  width: 48px;
+  height: 48px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -92,13 +96,13 @@
 
 .ctx-msg__role {
   font-family: var(--ctx-mono);
-  font-size: 11px;
+  font-size: 33px;
   opacity: 0.85;
 }
 
 .ctx-msg__time {
   font-family: var(--ctx-mono);
-  font-size: 10px;
+  font-size: 30px;
   color: var(--ctx-text-faint);
 }
 
@@ -106,9 +110,9 @@
 
 .ctx-tag {
   font-family: var(--ctx-mono);
-  font-size: 10px;
-  padding: 0 5px;
-  border-radius: 3px;
+  font-size: 30px;
+  padding: 0 15px;
+  border-radius: 9px;
   border: 1px solid;
   white-space: nowrap;
 }
@@ -116,7 +120,7 @@
 /* ---------------- 正文 ---------------- */
 
 .ctx-msg__line {
-  font-size: 14px;
+  font-size: 42px;
   line-height: 1.45;
   color: var(--ctx-text);
   white-space: pre-wrap;
@@ -132,25 +136,25 @@
 .ctx-tool-card {
   background: var(--ctx-surface-2);
   border: 1px solid var(--ctx-border);
-  border-radius: 9px;
-  padding: 8px 10px;
+  border-radius: 27px;
+  padding: 24px 30px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 18px;
 }
 
 .ctx-tool-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 24px;
 }
 
 .ctx-tool-badge {
   flex-shrink: 0;
   font-family: var(--ctx-mono);
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 3px;
+  font-size: 30px;
+  padding: 3px 18px;
+  border-radius: 9px;
   white-space: nowrap;
   --ctx-badge: var(--ctx-green);
   color: var(--ctx-badge);
@@ -163,7 +167,7 @@
 .ctx-tool-badge--approve { --ctx-badge: var(--ctx-green); }
 .ctx-tool-badge--reject { --ctx-badge: var(--ctx-red); }
 
-/* 拒绝过的卡压暗，结果不显示 */
+/* 拒绝过的卡压暗 —— 但回执那一行还在，自动拒绝的理由就在那儿 */
 .ctx-tool-card--rejected {
   opacity: 0.55;
 }
@@ -171,15 +175,15 @@
 /* 待确认时卡片底部的两个按钮 */
 .ctx-tool-actions {
   display: flex;
-  gap: 6px;
-  margin-top: 2px;
+  gap: 18px;
+  margin-top: 6px;
 }
 
 .ctx-tool-btn {
-  font-size: 11px;
+  font-size: 33px;
   line-height: 1;
-  padding: 4px 9px;
-  border-radius: 4px;
+  padding: 12px 27px;
+  border-radius: 12px;
   border: 1px solid var(--ctx-border);
   background: var(--ctx-chip-bg);
   color: var(--ctx-text-dim);
@@ -200,13 +204,13 @@
 
 .ctx-tool-name {
   font-family: var(--ctx-mono);
-  font-size: 12px;
+  font-size: 36px;
   color: var(--ctx-accent);
 }
 
 .ctx-tool-args {
   font-family: var(--ctx-mono);
-  font-size: 12px;
+  font-size: 36px;
   color: var(--ctx-text-faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -215,10 +219,10 @@
 
 .ctx-tool-result {
   font-family: var(--ctx-mono);
-  font-size: 12px;
+  font-size: 36px;
   color: var(--ctx-text-dim);
-  padding-left: 10px;
-  border-left: 2px solid var(--ctx-border);
+  padding-left: 30px;
+  border-left: 6px solid var(--ctx-border);
 }
 
 /* ---------------- 动作按钮 ---------------- */
@@ -226,7 +230,7 @@
 .ctx-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 12px;
   transition: opacity 0.15s;
 }
 
@@ -241,10 +245,10 @@
 }
 
 .ctx-chip {
-  font-size: 11px;
+  font-size: 33px;
   line-height: 1;
-  padding: 3px 6px;
-  border-radius: 4px;
+  padding: 9px 18px;
+  border-radius: 12px;
   white-space: nowrap;
   border: 1px solid var(--ctx-border);
   background: var(--ctx-chip-bg);
@@ -280,21 +284,21 @@
 
 .ctx-chip__note {
   font-family: var(--ctx-mono);
-  font-size: 10px;
-  margin-left: 2px;
+  font-size: 30px;
+  margin-left: 6px;
   white-space: nowrap;
 }
 
 /* 分叉按钮（只有用户消息有） */
 .ctx-chip--fork {
-  margin-left: 2px;
+  margin-left: 6px;
 }
 
 /* ---------------- 两栏骨架 ---------------- */
 
 .ctx-root {
   display: flex;
-  gap: 36px;
+  gap: 108px;
   align-items: stretch;
   height: 100%;
 }
@@ -307,25 +311,27 @@
 
 .ctx-col__title {
   font-family: var(--ctx-mono);
-  font-size: var(--ctx-size-tiny);
-  letter-spacing: 2px;
+  font-size: 30px;
+  letter-spacing: 6px;
   color: var(--ctx-text-dim);
-  margin-bottom: 8px;
+  margin-bottom: 24px;
 }
 
 .ctx-panel {
   flex: 1;
   border: 1px solid var(--ctx-border);
-  border-radius: 14px;
-  padding: 10px 12px;
+  border-radius: 42px;
+  padding: 30px 36px;
   overflow: hidden;
   min-height: 0;
   background: var(--ctx-panel);
 }
 
-/* 照抄 .messages：无边框无背景，12px padding + 10px gap，可滚动 */
+/* 照抄 .messages：无边框无背景，12px padding + 10px gap，可滚动。
+   上下留白不放在这里 —— padding 会跟着内容滚走，滚到底时顶部照样贴边；
+   留白改由外层给 margin（见 tsx 里的 ctx-scroll-box）。 */
 .ctx-panel--left {
-  padding: 12px 16px;
+  padding: 16px 16px;
   border: none;
   border-radius: 0;
   background: transparent;
@@ -342,7 +348,7 @@
 .ctx-panel__inner {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 30px;
 }
 
 /* ---------------- 回底箭头 ---------------- */
@@ -350,10 +356,10 @@
 /* 取消吸底后浮在消息区右下角，点了恢复吸底 */
 .ctx-scroll-bottom {
   position: absolute;
-  right: 22px;
-  bottom: 18px;
-  width: 34px;
-  height: 34px;
+  right: 66px;
+  bottom: 54px;
+  width: 102px;
+  height: 102px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -362,7 +368,7 @@
   background: var(--ctx-panel);
   border: 1px solid var(--ctx-border);
   color: var(--ctx-text-dim);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 42px var(--ctx-shadow-strong);
 }
 
 /* ---------------- 危险工具 ---------------- */
@@ -376,11 +382,32 @@
 .ctx-tool-danger {
   flex-shrink: 0;
   font-family: var(--ctx-mono);
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 3px;
+  font-size: 30px;
+  padding: 3px 18px;
+  border-radius: 9px;
   white-space: nowrap;
   color: var(--ctx-red);
   background: color-mix(in srgb, var(--ctx-red) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--ctx-red) 45%, transparent);
+}
+
+/* ---------------- 拉远：只留形状 ---------------- */
+
+/* 镜头拉远时正文整体不画：被 scale 缩小的文字一定发虚，
+   与其糊着，不如只留下气泡 / 工具卡的轮廓和角色色条。 */
+.ctx-root--shapes .ctx-msg__line,
+.ctx-root--shapes .ctx-tool-name,
+.ctx-root--shapes .ctx-tool-args,
+.ctx-root--shapes .ctx-tool-result,
+.ctx-root--shapes .ctx-tool-badge,
+.ctx-root--shapes .ctx-msg__role,
+.ctx-root--shapes .ctx-msg__time,
+.ctx-root--shapes .ctx-tag {
+  color: transparent !important;
+}
+
+/* 轮廓留一点底色，缩到 0.62 时还能看出「这里有一块」 */
+.ctx-root--shapes .ctx-msg__bubble,
+.ctx-root--shapes .ctx-tool-card {
+  border-color: var(--ctx-border) !important;
 }

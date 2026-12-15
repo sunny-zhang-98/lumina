@@ -1,14 +1,14 @@
 import React, {useLayoutEffect, useRef} from 'react';
 import {COLOR} from '../theme';
-import {ctxVars} from './contextVars';
+import {ctxVars, lerpScale} from './contextVars';
 import {NavPanel} from './NavPanel';
+import {ChatInput} from './ChatInput';
 import type {CursorState} from './ClickCursor';
-import {
-  doneBy,
-  parseTarget,
-  replay,
-  type TimedAction,
-} from './contextActions';
+import {parseTarget} from './contextActions';
+import {asChoice, branchChain, nextNodes, nodeOf} from './flowGraph';
+import {briefTurnLines, paramsText, renderToolCall, workCall} from './toolBrief';
+import type {ContextState} from './contextActions';
+import {CAPTION_BAND} from './SceneCaption';
 import './ContextCompare.css';
 
 // 上下文手控组件：左边是你能看到的完整记录，右边浮着消息导航。
@@ -29,6 +29,10 @@ export type ContextMark = 'keep' | 'exclude' | 'summarize';
 export type ContextBlock = {
   kind: 'text' | 'tool' | 'tool_result';
   lines: string[];
+  /** 工具调用的 api 名（如 fs_read_file）。简写时按工具自己的模板渲染 */
+  api?: string;
+  /** 工具调用的参数。简写时喂给模板，不直接显示 */
+  input?: Record<string, unknown>;
   /** 工具卡初始审核状态。缺省 = 已确认（历史记录里的调用早就放行了） */
   approval?: 'pending' | 'approve' | 'reject';
   /** 危险工具：待审核时额外挂一个警告标记（照抄 MessageItem.vue 的 danger） */
@@ -57,6 +61,11 @@ export type ContextTurn = {
   /** 轮自己的出生帧（用户消息进来那一刻） */
   bornFrame: number;
   replies: ContextMsg[];
+  /**
+   * 助手连续干活的区间：这中间不画具体消息，只画一条快速上滚的带子。
+   * 真实场景里这段可能几百次工具调用，全画出来既不可能也没意义。
+   */
+  bulk?: {count: number; from: number; to: number};
 };
 
 /** 消息标记表：消息 id → 标记 */
@@ -65,17 +74,72 @@ export type MsgMarks = Record<MsgId, ContextMark>;
 export type Windows = {from: number; summarize: number};
 
 export type ContextCompareProps = {
-  /** 动作流：内容、id、时刻都在里面，组件按 time 取前缀重放 */
-  flow: TimedAction[];
-  /** 当前帧。画面 = f(flow, time)，同一 time 永远同一帧 */
+  /** 状态：由场景的时间轴算好，组件不自己 replay */
+  state: ContextState;
+  /** 当前帧。画面 = f(state, time)，同一 state+time 永远同一帧 */
   time: number;
 
   /** 鼠标状态：只用来点亮悬停 / 按下的按钮 */
   cursor?: CursorState;
-  /** 视频里按钮必须常显，否则观众看不到点的是什么 */
-  alwaysShowActions?: boolean;
   /** 单条消息淡入的时长（帧），默认 14 */
   fadeFrames?: number;
+  /**
+   * 消息列宽度（px）。不给就按有没有导航取默认：
+   * 无导航 840（聚拢，适合单人镜头），有导航 1404（右侧要留 340 给浮层）。
+   */
+  width?: number;
+
+  /**
+   * 只画形状、不画正文。镜头拉远时用：
+   * 整块被 scale 缩小时文字必然重采样发虚，与其糊着不如只留轮廓。
+   */
+  hideBody?: boolean;
+
+  /**
+   * 两套尺度之间的插值：0 = solo（导航关，消息独占），1 = withNav
+   * （消息缩到 28px、导航放大到 24px）。数字全在 contextVars.ts 的 SCALES 里。
+   */
+  ratio?: number;
+
+  /**
+   * 镜头推近导航：0 = 原位，1 = 推到画面正中并放大 focusZoom 倍。
+   *
+   * 这一层**只动 transform，不动任何布局值** —— 镜头和布局是两层：
+   * 组件多大、字号多少由 ratio/SCALES 决定，镜头只管从哪儿看、看多近。
+   */
+  focus?: number;
+
+  /**
+   * 镜头的放大倍率。别按宽度铺满算 —— 十轮导航放到 1920 宽，
+   * 字号会到 85px、行高 230px，一屏只装得下四行，选不中最后几轮。
+   * 1.5 → 字号 36px、行高约 97px，十行正好铺满高度。
+   */
+  focusZoom?: number;
+
+  /**
+   * 推近之后再往下挪一点（世界单位，正数朝下）。
+   *
+   * 推近是把导航中心对到画面正中，但导航的控件在最底下，放大后容易被裁出画面 ——
+   * 要点的按钮看不见，光标也就取不到坐标。这个量由场景按帧喂，用于临时下移。
+   * 和别的镜头量一样乘 focus：不推近时不产生任何位移。
+   */
+  panY?: number;
+
+  /** 画布逻辑宽高，算镜头对准哪儿用 */
+  canvasW?: number;
+  canvasH?: number;
+
+  /**
+   * 输入区展开进度：0 = 完全收起，1 = 全部露出。
+   * 和 ratio / focus 一样由场景按帧喂，组件不自己算时间。
+   */
+  inputOpen?: number;
+
+  /**
+   * 底部让出多少给字幕带，默认 CAPTION_BAND（160）。
+   * 传 0 = 不让（字幕是幕间字卡、或场景自己 inline 写了）
+   */
+  captionReserve?: number;
 };
 
 // ---------------------------------------------------------------- 按钮定义
@@ -93,12 +157,16 @@ const ACTION_COLOR: Record<ContextMark, string> = {
   summarize: COLOR.accentWarm,
 };
 
+/** 滚动滑过去的时长（帧）。太快像瞬移，太慢观众以为卡了 */
+const SCROLL_FRAMES = 36;
+
 // ---------------------------------------------------------------- 最终的处置判定
 
 export type Disposition =
   | {kind: 'original'}
   | {kind: 'exclude'}
-  | {kind: 'brief'; text: string};
+  /** 简写产物是多行：用户意图 / 调用清单 / 助手回复 */
+  | {kind: 'brief'; lines: string[]};
 
 /** 一轮的默认处置（无手动标记时），口径同前端 MessageNav / context.rs */
 export const winDisposition = (no: number, w: Windows): 'exclude' | 'brief' | 'keep' =>
@@ -142,7 +210,7 @@ export const resolveMessage = (
 
   if (isUser) {
     if (kind === 'exclude') return {kind: 'exclude'};
-    if (kind === 'brief') return {kind: 'brief', text: briefOf(turn)};
+    if (kind === 'brief') return {kind: 'brief', lines: briefTurnLines(turn)};
     return {kind: 'original'};
   }
 
@@ -159,23 +227,16 @@ export const resolveMessage = (
   }
   // 整轮保留：逐条覆盖
   if (own === 'exclude') return {kind: 'exclude'};
-  if (own === 'summarize') return {kind: 'brief', text: briefOf(turn)};
+  if (own === 'summarize') {
+    const ownBlock = turn.replies.find((m) => m.id === msgId)?.block;
+    return {kind: 'brief', lines: ownBlock ? [briefBlock(ownBlock)] : []};
+  }
   return {kind: 'original'};
 };
 
-/** 简写产物：纯规则，不调模型（context.rs 的 summarize_turn） */
-export const briefOf = (t: ContextTurn): string => {
-  const tools = t.replies
-    .filter((m) => m.block.kind === 'tool')
-    .flatMap((m) => m.block.lines)
-    .join(' / ');
-  const reply = t.replies.find((m) => m.block.kind === 'text')?.block.lines[0] ?? '';
-  return `用户：${t.user}${tools ? `  调用：${tools}` : ''} 助手：${reply}…`;
-};
-
-/** 单条消息的简写：工具调用压成一行「调用了什么」 */
+/** 单条消息的简写：工具调用按工具模板压成一行 */
 export const briefBlock = (b: ContextBlock): string => {
-  if (b.kind === 'tool') return `调用 ${b.lines[0] ?? ''}`;
+  if (b.kind === 'tool') return renderToolCall(b.api ?? '', b.input) || b.lines[0] || '';
   const text = b.lines.join('');
   return text.length > 26 ? `${text.slice(0, 26)}…` : text;
 };
@@ -202,7 +263,6 @@ const MessageRow: React.FC<{
   review?: 'approve' | 'reject';
   /** 危险工具：待审核时挂警告标记 */
   danger?: boolean;
-  alwaysShow: boolean;
   interactive: boolean;
   onToggle?: (key: MsgId, mark: ContextMark) => void;
 }> = ({
@@ -218,7 +278,6 @@ const MessageRow: React.FC<{
   approval,
   review,
   danger,
-  alwaysShow,
   interactive,
   progress,
   onToggle,
@@ -238,14 +297,14 @@ const MessageRow: React.FC<{
   const toolArgs = sep > 0 ? toolLine.slice(sep).trim() : '';
   const toolResults = tool ? lines.slice(1).map((l) => l.replace(/^↩\s*/, '')) : [];
 
-  // 动作按钮：默认隐藏，hover 或已有标记时显示（照抄 MessageItem.vue）
-  const showActions =
-    alwaysShow || mark !== undefined || hover !== undefined || pressed !== undefined;
+  // 动作按钮：默认隐藏，只有 hover 才显示（照抄 MessageItem.vue）。
+  // 不按「有没有标记」常驻——打过标记的消息一直挂着按钮，画面就成了工具栏。
+  const showActions = hover !== undefined || pressed !== undefined;
 
   return (
     <div
       data-msg={msgKey}
-      className={`ctx-msg ${role === 'user' ? 'ctx-msg--user' : 'ctx-msg--assistant'}${tool ? ' ctx-msg--wide' : ''}`}
+      className={`ctx-msg ${role === 'user' ? 'ctx-msg--user' : 'ctx-msg--assistant'}${tool || brief ? ' ctx-msg--wide' : ''}`}
       style={{
         opacity: progress * (dim ? 0.42 : 1),
         transform: `translateY(${Math.round((1 - progress) * 10)}px)`,
@@ -350,14 +409,13 @@ const MessageRow: React.FC<{
               <code className="ctx-tool-name">{toolName}</code>
               <span className="ctx-tool-args">{toolArgs}</span>
             </div>
-            {/* 拒绝之后没有结果可看 */}
-            {verdict === 'reject'
-              ? null
-              : toolResults.map((r, i) => (
-                  <div key={i} className="ctx-tool-result">
-                    {r}
-                  </div>
-                ))}
+            {/* 回执：工具的结果 / 被拒的理由。
+                拒绝也得有 —— 自动拒绝时那一行就是错误信息 */}
+            {toolResults.map((r, i) => (
+              <div key={i} className="ctx-tool-result">
+                {r}
+              </div>
+            ))}
             {/* 待确认：卡片底部给确认 / 拒绝 */}
             {verdict === 'pending' ? (
               <div className="ctx-tool-actions">
@@ -388,31 +446,150 @@ const MessageRow: React.FC<{
   );
 };
 
+// ---------------------------------------------------------------- 连续干活带子
+
+/**
+ * work 动作的画法：不画具体消息，画一条一直往上滚的工具卡带子，
+ * 右上角计数从 1 涨到 count。跑完收成一行「已执行 N 次调用」。
+ * 目的是让人感到「它自己干了很多」，而不是逐条看清每一个调用。
+ */
+/** 一次 work 往消息流里塞多少张模拟工具卡。几百次不可能全画，这些够把屏幕顶满 */
+const WORK_ROWS = 24;
+
+/**
+ * work 的画法：不画带框的滚动条，而是往消息流里**真的塞一串工具卡**，
+ * 一张张冒出来、把上面的顶出视野 —— 就像真实对话里连跑几百次调用那样。
+ * 生成条数固定（WORK_ROWS），只在 span 这段时间里逐条出现，不会撑起几百个 DOM。
+ */
+const WorkStream: React.FC<{bulk: {count: number; from: number; to: number}; time: number}> = ({
+  bulk,
+  time,
+}) => {
+  const span = Math.max(1, bulk.to - bulk.from);
+  const nodes: React.ReactNode[] = [];
+
+  for (let i = 0; i < WORK_ROWS; i++) {
+    const born = bulk.from + (span * i) / WORK_ROWS;
+    if (time < born) break;
+    const p = Math.min(1, (time - born) / 8);
+    const call = workCall(i);
+    nodes.push(
+      <div
+        key={`work-${i}`}
+        className="ctx-msg ctx-msg--assistant ctx-msg--wide"
+        style={{opacity: p, transform: `translateY(${Math.round((1 - p) * 10)}px)`}}
+      >
+        <div className="ctx-tool-card">
+          <div className="ctx-tool-head">
+            <span className="ctx-tool-badge ctx-tool-badge--approve">已执行</span>
+            <code className="ctx-tool-name">{call.api}</code>
+            <span className="ctx-tool-args">{paramsText(call.api, call.input)}</span>
+          </div>
+        </div>
+      </div>,
+    );
+  }
+
+  // 全部跑完，末尾补一行汇总，别让人以为还在跑
+  if (time >= bulk.to) {
+    nodes.push(
+      <div key="work-done" className="ctx-msg ctx-msg--assistant" style={{opacity: 1}}>
+        <div
+          className="ctx-msg__bubble"
+          style={{fontFamily: 'var(--ctx-mono)', fontSize: 39, color: 'var(--ctx-text)'}}
+        >
+          ✓ 已执行 {bulk.count} 次工具调用
+        </div>
+      </div>,
+    );
+  }
+
+  return <>{nodes}</>;
+};
+
 // ---------------------------------------------------------------- 主组件
 
 export const ContextCompare: React.FC<ContextCompareProps> = ({
-  flow,
+  state,
   time,
   cursor,
-  alwaysShowActions = true,
   fadeFrames = 14,
+  width,
+  hideBody = false,
+  ratio = 0,
+  focus = 0,
+  focusZoom = 1.5,
+  panY = 0,
+  canvasW = 1920,
+  canvasH = 1080,
+  inputOpen = 0,
+  captionReserve = CAPTION_BAND,
 }) => {
-  // 前缀切片 → 重放 → 状态。没有内部 state
   const {
     turns,
     marks,
+    markAt,
     windows,
     selectedKey,
     bulkKeys,
     onlyInContext,
     scrollTo,
+    scrollAt,
     stick,
     reviews,
-  } = replay(doneBy(flow, time));
+    nav,
+    inputBar,
+    toolbar,
+    mode,
+    current,
+    nodeAt,
+  } = state;
+
+  // ── 流程这一块：状态里只有「当前停在哪个节点」，显示什么由节点类型决定。
+  // 图是唯一数据源（flowGraph）—— 待选卡片就是出边，链路就是这条分支还没走的节点，
+  // 这里不另存一份，不会和图上对不上
+  const curNode = nodeOf(current);
+  const isTalk = curNode?.type === 'user_talk';
+  const flowChoices = isTalk ? nextNodes(current).map(asChoice) : [];
+  const flowChain = isTalk ? [] : branchChain(current).map(asChoice);
+  const chainCur = Math.max(
+    0,
+    flowChain.findIndex((n) => n.id === current),
+  );
+  const chainAt = flowChain.map((n) => nodeAt[n.id]);
+  const choicesAt = nodeAt[current];
 
   // 鼠标只影响高亮，不改状态
   const hover = parseTarget(cursor?.hoverTarget);
   const pressed = parseTarget(cursor?.pressedTarget);
+
+  // ── 布局层：三段尺度之间插值。尺寸数字只住在 SCALES 里，这里不出现 px
+  // ratio = 走到 withNav；inputOpen = 再走到 withInput（输入区占位，整屏收一档）
+  const sc = lerpScale(ratio, inputOpen);
+  const navFont = sc.navFont;
+  const navWidth = sc.navWidth;
+  // 消息列 + 导航当一整块居中。三段的 colW / navWidth 都是连续变的，
+  // 居中量跟着连续变，不会横跳（正文不切换对齐方式那条规矩仍然守着）。
+  // 导航贴在消息列右边，不贴画布右边 —— 贴画布的话缩小后中间会空一条。
+  const colW = (width ?? sc.msgWidth) * sc.msgZoom;
+  const totalW = colW + (nav ? 30 + navWidth : 0);
+  const colLeft = Math.max(0, (canvasW - totalW) / 2);
+  const navLeft = colLeft + colW + 30;
+
+  // 内容盒高度：底部让出字幕带，字幕不再压在输入框 / 流程行上。
+  // 全片统一走这里——以前每镜的字幕都是 absolute 浮在 bottom:0，吃掉了内容。
+  const boxH = canvasH - captionReserve;
+
+  // ── 镜头层：纯 transform，不改上面任何一个布局值。
+  // 屏标 = world * s + t。想让导航中心 (ncx, ncy) 落在画面正中，t = 画布中心 - ncx*s。
+  // 但 t 也要乘 focus —— 否则 focus=0、s=1 时 t 还等于「对准导航」那个偏移量，
+  // 画面会被整体推走半个屏幕。乘上 focus，焦点外就退回恒等变换。
+  const s = 1 + (focusZoom - 1) * focus;
+  const ncx = navLeft + navWidth / 2;
+  const camX = (canvasW / 2 - ncx * s) * focus;
+  // panY 是推近之后的追加下移：同样乘 focus，焦点外一点不动
+  // 内容盒高度是 boxH 不是 canvasH —— 镜头要对准盒子的中心，不然会偏掉半个字幕带
+  const camY = ((boxH / 2) * (1 - s) + panY) * focus;
 
   // Studio 里直接点：状态只能由 action 改，这里不接回调
   const interactive = false;
@@ -436,18 +613,36 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
 
   const leftRef = useRef<HTMLDivElement>(null);
 
-  // 吸底：每帧滚到最底（新消息进来自然跟着走）
-  // 滚到某条：把那条对齐到列表顶部
+  // 滚动动画：目标变了就从当前位置滑过去，不瞬间跳。
+  // scrollTo 是 state 给的，起始帧记在 scrollAt 上。
+  const animRef = useRef<{key: string; startTop: number; at: number} | null>(null);
+
   useLayoutEffect(() => {
     const el = leftRef.current;
     if (!el) return;
-    if (stick || !scrollTo) {
+    if (!stick && !scrollTo) {
+      animRef.current = null;
       el.scrollTop = el.scrollHeight;
       return;
     }
-    const msg = el.querySelector<HTMLElement>(`[data-msg="${scrollTo}"]`);
-    // offsetTop 与 el.offsetTop 同参考系（外层 positioned wrapper），相减即内容坐标
-    el.scrollTop = msg ? Math.max(0, msg.offsetTop - el.offsetTop - 12) : el.scrollHeight;
+    // 目标：吸底 = 最底；否则 = 那条消息的顶部（减去上边 padding）
+    let targetTop: number;
+    if (stick) {
+      targetTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    } else {
+      const msg = el.querySelector<HTMLElement>(`[data-msg="${scrollTo}"]`);
+      // offsetTop 与 el.offsetTop 同参考系（外层 positioned wrapper），相减即内容坐标
+      targetTop = msg ? Math.max(0, msg.offsetTop - el.offsetTop - 36) : el.scrollHeight;
+    }
+
+    const key = stick ? 'stick' : `${scrollTo}@${scrollAt ?? -1}`;
+    if (!animRef.current || animRef.current.key !== key) {
+      animRef.current = {key, startTop: el.scrollTop, at: time};
+    }
+    const a = animRef.current;
+    const p = Math.min(1, Math.max(0, (time - a.at) / SCROLL_FRAMES));
+    const e = p < 0.5 ? 2 * p * p : 1 - ((-2 * p + 2) * (-2 * p + 2)) / 2;
+    el.scrollTop = a.startTop + (targetTop - a.startTop) * e;
   });
 
   // —— 左栏：每条消息
@@ -460,7 +655,7 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
 
     const disp = resolveMessage(t, uk, marks, windows);
 
-    // 渲染视图下整轮简写：塌成一条合成消息，助手不再单独出现
+    // 渲染视图下整轮简写：塌成一条多行简写块，助手不再单独出现
     if (onlyInContext && disp.kind === 'brief') {
       leftNodes.push(
         <MessageRow
@@ -468,9 +663,8 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
           turn={t}
           msgKey={uk}
           role="user"
-          lines={[disp.text]}
+          lines={disp.lines}
           brief
-          alwaysShow={false}
           interactive={false}
           progress={prog(uk)}
         />,
@@ -490,12 +684,17 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
           mark={uMark}
           hover={uHover}
           pressed={uPress}
-          alwaysShow={onlyInContext ? false : alwaysShowActions}
           interactive={onlyInContext ? false : interactive}
           progress={prog(uk)}
           onToggle={onToggle}
         />,
       );
+    }
+
+    // 助手连续干活的区间：不画消息，画一条快速上滚的带子
+    // 助手连续干活的区间：往流里塞一串工具卡，一张张冒出来
+    if (t.bulk && time >= t.bulk.from) {
+      leftNodes.push(<WorkStream key={`${t.id}-work`} bulk={t.bulk} time={time} />);
     }
 
     // tool_result 在界面上并回所属 tool 气泡（MessageItem.vue 的 messageShape），
@@ -543,7 +742,6 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
           review={m.block.kind === 'tool' ? reviews[ak] : undefined}
           approval={m.block.kind === 'tool' ? m.block.approval : undefined}
           danger={m.block.kind === 'tool' ? m.block.danger : undefined}
-          alwaysShow={onlyInContext ? false : alwaysShowActions}
           interactive={onlyInContext ? false : interactive}
           progress={prog(ak)}
           onToggle={onToggle}
@@ -553,16 +751,49 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
   }
 
   return (
-    <div className="ctx-root" style={{...ctxVars, position: 'relative'}}>
-      {/* 主体：消息列表。宽度写死，不随容器伸缩 —— 气泡的 85% 才稳定。
-          右侧留出导航宽度（实际页面 padding-right:76 给收起态横条，
-          视频里导航展开，留白加大到 340，避免压住气泡） */}
+    // 画布：镜头这一层只负责「从哪儿看」。外面再套一层 overflow:hidden，
+    // 推近时超出画面的部分自然裁掉，不影响里面的布局
+    <div style={{position: 'absolute', inset: 0, overflow: 'hidden'}}>
+      <div
+        className={`ctx-root${hideBody ? ' ctx-root--shapes' : ''}`}
+        style={{
+          ...ctxVars,
+          position: 'relative',
+          width: canvasW,
+          height: boxH,
+          // 一律靠左：导航开没开都别再切换对齐方式，
+          // 否则导航一出现消息列会横向跳一下
+          justifyContent: 'flex-start',
+          // 镜头：平移 + 等比放大，不动任何布局值。
+          // 缩放必然重采样，但这是镜头语言（看近一点），不是排版手段
+          transform: `translate(${camX}px, ${camY}px) scale(${s})`,
+          transformOrigin: '0 0',
+        }}
+      >
+      {/* 主体：消息列表。宽度由 SCALES 给，缩放由 SCALES.msgZoom 给 ——
+          换尺度只改那一处数字，这里不出现 px。导航浮层是 absolute，
+          位置自己算，不再靠 padding-right 给它腾地方 */}
       <div
         className="ctx-col"
-        style={{width: 1404, flexShrink: 0, paddingRight: 340}}
+        style={{
+          width: width ?? sc.msgWidth,
+          flexShrink: 0,
+          // 居中量是世界单位 —— ctx-col 自己带 zoom，外边距会被一起缩
+          marginLeft: colLeft / sc.msgZoom,
+          // 消息列整体缩放：字号、间距、气泡一起走，不用逐个改 CSS
+          zoom: sc.msgZoom,
+        }}
       >
-        <div className="ctx-col__title">你看到的记录 · 每条消息可标</div>
-        <div style={{position: 'relative', flex: 1, minHeight: 0, display: 'flex'}}>
+        {/* 滚动区盒子：上下留白在盒子外，内容怎么滚都贴不到边 */}
+        <div
+          style={{
+            position: 'relative',
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            margin: '40px 0',
+          }}
+        >
           <div
             className="ctx-panel ctx-panel--left"
             ref={leftRef}
@@ -589,33 +820,77 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
             </div>
           ) : null}
         </div>
+
+        {/* 输入区：默认不出现。展开用 grid-template-rows 0fr → 1fr ——
+            内容多高就长多高，不写死像素；上面滚动盒子 flex:1 自动让位，
+            吸底逻辑一个字不用改。进度由场景喂，和导航那套 ratio 一个路子 */}
+        {inputBar ? (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateRows: `${inputOpen}fr`,
+              flexShrink: 0,
+            }}
+          >
+            <div style={{overflow: 'hidden', minHeight: 0}}>
+              <div style={{opacity: inputOpen}}>
+                <ChatInput
+                  choices={flowChoices}
+                  choicesAt={choicesAt}
+                  chain={flowChain}
+                  chainAt={chainAt}
+                  cur={chainCur}
+                  time={time}
+                  hoverTarget={cursor?.hoverTarget}
+                  pressedTarget={cursor?.pressedTarget}
+                  toolbar={toolbar}
+                  mode={mode}
+                />
+              </div>
+            </div>
+          </div>
+        ) : null}
       </div>
 
-      {/* 消息导航：absolute 浮在消息区右侧（照抄 MessageNav 的定位） */}
-      <div
-        style={{
-          position: 'absolute',
-          top: 0,
-          bottom: 0,
-          right: 10,
-          width: 320,
-          display: 'flex',
-          flexDirection: 'column',
-          minHeight: 0,
-        }}
-      >
-        <div className="ctx-col__title">消息导航</div>
-        <NavPanel
-          turns={turns}
-          marks={marks}
-          windows={windows}
-          selectedKey={selectedKey}
-          bulkKeys={bulkKeys}
-          hover={hover}
-          pressed={pressed}
-          interactive={interactive}
-          onlyInContext={onlyInContext}
-        />
+      {/* 消息导航：absolute 浮在消息区右侧（照抄 MessageNav 的定位）。
+          默认不显示，讲导航时才用 nav(true) 打开。
+          位置和宽度由 ratio / focus 算出来 —— 推近时它自己挪到中间并铺满 */}
+      {nav ? (
+        <div
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: navLeft,
+            width: navWidth,
+            // 字号基准：NavPanel.css 里所有 em 都相对它
+            fontSize: navFont,
+            display: 'flex',
+            flexDirection: 'column',
+            minHeight: 0,
+          }}
+        >
+          <div
+            className="ctx-col__title"
+            style={{fontSize: navFont * 0.86, marginBottom: navFont * 0.5}}
+          >
+            消息导航
+          </div>
+          <NavPanel
+            turns={turns}
+            marks={marks}
+            windows={windows}
+            selectedKey={selectedKey}
+            bulkKeys={bulkKeys}
+            hover={hover}
+            pressed={pressed}
+            interactive={interactive}
+            onlyInContext={onlyInContext}
+            time={time}
+            markAt={markAt}
+          />
+        </div>
+      ) : null}
       </div>
     </div>
   );
