@@ -38,7 +38,7 @@ export type StackBlock = {
 
 export type StackState = {blocks: StackBlock[]};
 
-/** 没给 tokens 的块用老高度（TravelDemo 那种窄版面） */
+/** 没给 tokens 的块用老高度 */
 const BLOCK_H = 78;
 
 /**

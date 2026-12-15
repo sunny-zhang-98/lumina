@@ -15,7 +15,7 @@ export {CLICK_SETTLE};
 // 上下文手控 —— 状态机。
 //
 // 组件的展示只认 state。state 只有一条路能变：执行 action。
-// 动画 = 按时间轴把 action 一条条喂进去（见 scenes/ContextDemo.tsx）。
+// 动画 = 按时间轴把 action 一条条喂进去（见 scenes/OpeningDemo.tsx）。
 //
 // 每个 action 对应真实 UI 里的一个操作，命名照抄前端的消息导航 / 标记按钮。
 // 消息内容、id 都写在 action 里，进 state 前就定好。
