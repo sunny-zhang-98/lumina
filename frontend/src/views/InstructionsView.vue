@@ -101,21 +101,26 @@ onMounted(load)
     <div class="toolbar">
       <input
         v-model="keyword"
-        class="search"
+        class="ds-input search"
         placeholder="搜索指令正文…"
         @input="load"
       />
-      <select v-model="sort" @change="load">
-        <option value="count">按使用次数</option>
-        <option value="last_used">按上次使用</option>
-        <option value="created">按创建时间</option>
-      </select>
-      <button class="btn" @click="toggleOrder">{{ order === 'desc' ? '↓ 降序' : '↑ 升序' }}</button>
+      <el-select v-model="sort" class="sort" @change="load">
+        <el-option value="count" label="按使用次数" />
+        <el-option value="last_used" label="按上次使用" />
+        <el-option value="created" label="按创建时间" />
+      </el-select>
+      <button class="ds-btn" @click="toggleOrder">{{ order === 'desc' ? '↓ 降序' : '↑ 升序' }}</button>
     </div>
 
     <div class="add-row">
-      <input v-model="newContent" placeholder="新增指令正文，回车保存" @keydown.enter="add" />
-      <button class="btn btn-primary" @click="add">新增</button>
+      <input
+        v-model="newContent"
+        class="ds-input"
+        placeholder="新增指令正文，回车保存"
+        @keydown.enter="add"
+      />
+      <button class="ds-btn ds-btn--primary" @click="add">新增</button>
     </div>
 
     <div v-if="loading" class="hint">加载中…</div>
@@ -143,20 +148,20 @@ onMounted(load)
         <template v-if="editingId !== null">
           <div class="field">
             <label>正文</label>
-            <textarea v-model="editContent" rows="6" class="grow" />
+            <textarea v-model="editContent" rows="6" class="ds-input grow" />
           </div>
           <div class="field">
             <label>备注</label>
-            <input v-model="editNote" placeholder="选填" />
+            <input v-model="editNote" class="ds-input" placeholder="选填" />
           </div>
           <div class="field dim">
             <span>使用 {{ selectedRow?.use_count ?? 0 }} 次</span>
             <span>创建于 {{ selectedRow?.created_at ? new Date(selectedRow.created_at).toLocaleString() : '—' }}</span>
           </div>
           <div class="actions">
-            <button class="btn danger" @click="remove(selectedRow!)">删除</button>
-            <button class="btn" @click="cancelEdit">取消</button>
-            <button class="btn btn-primary" @click="commitEdit">保存</button>
+            <button class="ds-btn ds-btn--danger" @click="remove(selectedRow!)">删除</button>
+            <button class="ds-btn" @click="cancelEdit">取消</button>
+            <button class="ds-btn ds-btn--primary" @click="commitEdit">保存</button>
           </div>
         </template>
         <div v-else class="hint">从左侧选择一条指令编辑</div>
@@ -175,11 +180,18 @@ onMounted(load)
 .add-row {
   display: flex;
   gap: 8px;
+  align-items: center;
   margin-bottom: 12px;
 }
 .search,
 .add-row input {
   flex: 1;
+  min-width: 0;
+}
+/* 下拉框宽度按内容，别被撑开 */
+.sort {
+  width: 150px;
+  flex: none;
 }
 .split {
   display: flex;
@@ -243,13 +255,6 @@ onMounted(load)
 }
 .field textarea,
 .field input {
-  width: 100%;
-  padding: 8px;
-  border: 1px solid var(--ds-border);
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
   resize: vertical;
 }
 .field.dim {
@@ -264,9 +269,6 @@ onMounted(load)
 .dim {
   color: var(--ds-text-dim);
   font-size: 12px;
-}
-.btn.danger {
-  color: var(--ds-danger);
 }
 .hint {
   color: var(--ds-text-dim);

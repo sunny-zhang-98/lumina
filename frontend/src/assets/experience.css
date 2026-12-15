@@ -7,20 +7,22 @@ a:hover { text-decoration: underline; }
 h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
 h2 { font-size: 1.2rem; margin: 1.25rem 0 0.5rem; }
 h3 { font-size: 1rem; margin-bottom: 0.5rem; color: var(--ds-text); }
-input, select, textarea, button { font: inherit; }
-/* 表单控件统一深海配色，避免浏览器默认白底 */
-input, select, textarea {
+/* 经验页表单控件配色。
+   注意：这段规则会命中全站原生 input —— 必须限死在 .exp-app-root 内，
+   否则会污染 Element Plus 内部结构（el-input__inner 等），出现焦点环重影。 */
+.exp-app-root input, .exp-app-root select, .exp-app-root textarea, .exp-app-root button { font: inherit; }
+.exp-app-root input, .exp-app-root select, .exp-app-root textarea {
   background: var(--ds-surface);
   color: var(--ds-text-strong);
   border: 1px solid var(--ds-border-strong);
   border-radius: var(--ds-r-md);
 }
-input:focus, select:focus, textarea:focus {
+.exp-app-root input:focus, .exp-app-root select:focus, .exp-app-root textarea:focus {
   outline: none;
   border-color: var(--ds-primary);
   box-shadow: 0 0 0 3px var(--ds-focus-ring);
 }
-::placeholder { color: var(--ds-text-dim); }
+.exp-app-root ::placeholder { color: var(--ds-text-dim); }
 
 /* ── Main ── */
 .main {
