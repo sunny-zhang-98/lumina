@@ -9,6 +9,7 @@
 
 import React from 'react';
 import {AbsoluteFill, useCurrentFrame} from 'remotion';
+import {TOOLSPEC_FRAMES, ToolSpec} from '../components/ToolSpec';
 import {ToolSdk} from '../components/ToolSdk';
 import {StorySfx} from '../components/StorySfx';
 import {COLOR, FONT} from '../theme';
@@ -16,7 +17,7 @@ import {makeStory, pause} from '../timeline/timeline';
 
 export const TOOLSDK_STORY = makeStory(null, (s) => s, {}, [
   pause(150, {id: 'npm'}),
-  pause(420, {id: 'define'}),
+  pause(TOOLSPEC_FRAMES, {id: 'define'}),
   pause(110, {id: 'world'}),
   pause(180, {id: 'connect'}),
   pause(200, {id: 'tabs'}),
@@ -37,7 +38,7 @@ export const ToolSdkDemo: React.FC = () => {
 
   return (
     <AbsoluteFill style={{backgroundColor: COLOR.bg, color: COLOR.text, fontFamily: FONT.family}}>
-      <ToolSdk seg={id} t={seg.d} />
+      {id === 'define' ? <ToolSpec t={seg.d} /> : <ToolSdk seg={id} t={seg.d} />}
       <StorySfx story={TOOLSDK_STORY} defs={{}} />
     </AbsoluteFill>
   );

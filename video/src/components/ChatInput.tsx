@@ -26,6 +26,15 @@ const CARD_FADE = 8;
 
 /** 链路上一个节点亮起来走几帧 */
 const CHAIN_FADE = 8;
+/**
+ * 推进分两步：
+ *   ① 新节点变亮 + 旧节点恢复常色并打 ✓，同时进行，走 CHAIN_FADE 帧
+ *   ② 等 CHAIN_EXIT_DELAY 帧后，最左边那格连箭头一起退场（重新对齐）
+ */
+const CHAIN_PROMOTE_DELAY = 0;
+const CHAIN_EXIT_DELAY = CHAIN_FADE;
+/** 退场淡出走几帧 */
+const CHAIN_EXIT_FADE = 10;
 /** 链路只露当前前后这么几格：整条流太长，一屏摆不下 */
 const CHAIN_WINDOW = 3;
 
@@ -76,7 +85,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   modeAge,
 }) => {
   // 整条流太长：只露当前这一格前后几格，两头用省略号
-  const from = Math.max(0, cur - 1);
+  // 多留左边一格：推进后刚走完的那格还要淡出（见下面的三步动画）
+  const from = Math.max(0, cur - 2);
   const shown = chain.slice(from, cur + CHAIN_WINDOW);
   // 整条链进场用分支头那一格的帧：后面几格还没走到，但要先淡淡地摆出来
   const born = Math.min(1, Math.max(0, (time - (chainAt[0] ?? 0)) / CHAIN_FADE));
@@ -99,7 +109,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const inputValue = typingText !== undefined ? `${typingValue}${caret}` : '';
 
   // 模式 = 工具集。当前那个的名字就显示在工具栏上（没走到 switch_mode 节点时是空的）
-  const modeName = MODES.find((m) => m.id === mode)?.name ?? '—';
+  // modeAge < 0 = 刚走到 switch_mode 节点、翻牌还没开始 —— 这时仍显示旧名字
+  const pending = modeAge !== undefined && modeAge < 0;
+  const modeName =
+    MODES.find((m) => m.id === (pending ? modePrev : mode))?.name ?? '—';
 
   // 切模式：记分牌翻牌。
   // 旧名字从中间往上弹一步，停在顶部 20 帧，再淡出消失；
@@ -156,16 +169,44 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             {shown.map((n, i) => {
               const idx = from + i;
               const at = chainAt[idx];
-              const p = at === undefined ? 0 : Math.min(1, Math.max(0, (time - at) / CHAIN_FADE));
-              const st = idx < cur ? 'done' : idx === cur ? 'now' : 'todo';
+              // 推进三步：新节点先亮 → 旧节点恢复常色 → 最左那格才退场
+              const nextAt = idx < cur ? (chainAt[idx + 1] ?? at ?? 0) : (at ?? 0);
+              const sinceNext = time - nextAt;
+              // ① 变亮：走到这一格的时刻起 CHAIN_FADE 帧
+              const lit =
+                at === undefined ? 0 : Math.min(1, Math.max(0, (time - at) / CHAIN_FADE));
+              // ② 刚离开的那一格：新节点亮完之后才开始「恢复常色」+ 打勾
+              const back = Math.min(1, Math.max(0, (sinceNext - CHAIN_PROMOTE_DELAY) / CHAIN_FADE));
+              // ③ 再等一拍，最左边那一格连同它右边那个箭头一起退场
+              const leaving = idx < cur && idx === from;
+              const exit = leaving
+                ? Math.min(1, Math.max(0, (sinceNext - CHAIN_EXIT_DELAY) / CHAIN_EXIT_FADE))
+                : 0;
+
+              const st = idx < cur ? (back >= 1 ? 'done' : 'now') : idx === cur ? 'now' : 'todo';
+              const op = idx <= cur ? lit : 0.45 * born;
+              // 退场两步：先淡出一半，等彻底走完（exit>=1）就直接从布局里摘掉，
+              // 让后面的节点和箭头自然顶上来 —— 不用 max-width 收缩，那会留空洞。
+              const gone = exit >= 1;
+              if (gone) {
+                // 箭头渲染在节点左边，节点没了箭头也不能留；
+                // 直接 return null，前后节点自然靠拢。
+                return null;
+              }
+              const dim = 1 - exit;
+
               return (
                 <React.Fragment key={n.id}>
-                  {idx > from ? <span className="ctx-arrow">→</span> : null}
+                  {idx > from ? (
+                    <span className="ctx-arrow" style={{opacity: dim}}>
+                      →
+                    </span>
+                  ) : null}
                   <span
                     className={`ctx-chainnode ctx-chainnode--${st}`}
-                    style={{opacity: idx <= cur ? p : 0.45 * born}}
+                    style={{opacity: op * dim}}
                   >
-                    {idx < cur ? '✓ ' : ''}
+                    {idx < cur && back >= 1 ? '✓ ' : ''}
                     {n.label}
                   </span>
                 </React.Fragment>

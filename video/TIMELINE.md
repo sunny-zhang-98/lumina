@@ -42,7 +42,7 @@ export const STORY = makeStory<ContextState, Action>(EMPTY, reduce, DEFS, [
   markTurn('t1', 'summarize'),
   pause(80, {id: 'gap'}),
   camera('push', 36, {id: 'push1'}),
-  card('限制，是为了给自由', 120),
+  card('限制，是为了给自由', 60),
 ]);
 ```
 

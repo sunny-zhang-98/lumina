@@ -11,7 +11,6 @@ import {COLOR, EASE, FONT, HEIGHT, WIDTH} from '../theme';
 import {CasePage} from './CasePages';
 import {McpDiagram} from './McpDiagram';
 import {SuggestionCards} from './SuggestionCards';
-import {ToolSpec} from './ToolSpec';
 import {
   CASES,
   FIELDS,
@@ -576,10 +575,11 @@ const TabWorld: React.FC<{t: number}> = ({t}) => {
           position: 'absolute',
           left: 0,
           right: 0,
-          top: 110,
+          top: 140,
           textAlign: 'center',
-          fontSize: 32,
-          color: COLOR.textDim,
+          fontSize: 34,
+          fontWeight: 700,
+          color: COLOR.text,
         }}
       >
         每个浏览器标签页，注册一份自己的实例
@@ -722,6 +722,38 @@ const ConnectLine: React.FC<{p: number}> = ({p}) => {
 
 // ── 世界 ────────────────────────────────────────────────────────────────
 
+// 双面板上方那行「这一步在干什么」的标题。
+// 面板顶在 y=220，空白区是 0~220，标题压在 140 这一行。
+const STEP_TITLE: Record<number, string> = {
+  [STEP.world]: '页面主动连到 Lumina，注册自己的工具',
+  [STEP.connect]: '页面主动连到 Lumina，注册自己的工具',
+  [STEP.mode]: '在模式里勾选这个页面能用的工具',
+  [STEP.run]: '在 Lumina 里用刚才注册的工具',
+  [STEP.peek]: '读完当前表单，给三条建议',
+};
+
+const WorldTitle: React.FC<{step: number; t: number}> = ({step, t}) => {
+  const text = STEP_TITLE[step];
+  if (!text) return null;
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        top: 140,
+        textAlign: 'center',
+        fontSize: 34,
+        fontWeight: 700,
+        color: COLOR.text,
+        opacity: ease(t / 20),
+      }}
+    >
+      {text}
+    </div>
+  );
+};
+
 const World: React.FC<{step: number; t: number}> = ({step, t}) => {
   if (step === STEP.tabs) return <TabWorld t={t} />;
 
@@ -742,6 +774,7 @@ const World: React.FC<{step: number; t: number}> = ({step, t}) => {
 
   return (
     <>
+      <WorldTitle step={step} t={t} />
       <div
         style={{
           position: 'absolute',
@@ -942,7 +975,6 @@ export const ToolSdk: React.FC<{seg: string; t: number}> = ({seg, t}) => {
   return (
     <div style={{position: 'absolute', inset: 0, fontFamily: FONT.family, color: COLOR.text}}>
       {step === STEP.npm ? <NpmTerminal t={t} /> : null}
-      {step === STEP.define ? <ToolSpec t={t} /> : null}
       {step === STEP.mcp ? <McpDiagram t={t} /> : null}
       {step === STEP.cases ? <CaseFlip t={t} /> : null}
       {step === STEP.outro ? <Outro t={t} /> : null}

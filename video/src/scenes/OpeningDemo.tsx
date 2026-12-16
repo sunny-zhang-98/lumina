@@ -118,7 +118,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   // ═══════════════════════════ ① 提需求 → 定方案
 
   beat(
-    50,
+    20,
     {
       type: 'send',
       id: 't1',
@@ -128,12 +128,9 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
     },
   ),
   // 真实场景几百次调用，这里只演「它在自己干活」，不逐条画
+  beat(70, {type: 'work', turnId: 't1', count: 137, span: 45}),
   beat(
-    120,
-    {type: 'work', turnId: 't1', count: 137, span: 100},
-  ),
-  beat(
-    40,
+    20,
     {
       type: 'reply',
       turnId: 't1',
@@ -147,7 +144,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
     },
   ),
   beat(
-    35,
+    20,
     {
       type: 'send',
       id: 't2',
@@ -157,15 +154,15 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
     },
   ),
   beat(
-    35,
+    20,
     {type: 'reply', turnId: 't2', id: 'a2-0', block: {kind: 'text', lines: ['那后端得加一个字段，这次一起改？']}},
   ),
   beat(
-    30,
+    20,
     {type: 'send', id: 't3', no: 3, userId: 'u3', user: '先只做前端，后端下个版本再说。'},
   ),
   beat(
-    50,
+    20,
     {
       type: 'reply',
       turnId: 't3',
@@ -182,6 +179,8 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
       },
     },
   ),
+
+  card('方案定了，调查的过程该从上下文里清出去', 60, {id: 'card-1'}),
 
   // ═══════════════════════════ ② 上下文清一遍
 
@@ -242,7 +241,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
 
   // 这五轮只是「确认做得对不对」，信息已经拿到 —— 它们不必留在上下文里。
   // 字卡点题，下一段立刻演示怎么整批删掉。
-  card('问过的，不必留在上下文里', 120, {id: 'card-qa'}),
+  card('和后续工作无关的对话，不必留在上下文里', 60, {id: 'card-qa'}),
 
   hold(60),
 

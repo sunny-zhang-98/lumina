@@ -402,13 +402,15 @@ const MessageRow: React.FC<{
             ].join(' ')}
           >
             <div className="ctx-tool-head">
-              <span className={`ctx-tool-badge ctx-tool-badge--${verdict}`}>
-                {badgeText}
-              </span>
-              {/* 危险工具在待审核时要显眼，已处理完就不用再吓人 */}
+              {/* 危险工具在待审核时，徽标位置只挂「⚠ 危险操作」——
+                  两个都挂，加上确认/拒绝按钮就是四个标记，太挤 */}
               {danger && verdict === 'pending' ? (
                 <span className="ctx-tool-danger">⚠ 危险操作</span>
-              ) : null}
+              ) : (
+                <span className={`ctx-tool-badge ctx-tool-badge--${verdict}`}>
+                  {badgeText}
+                </span>
+              )}
               <code className="ctx-tool-name">{toolName}</code>
               <span className="ctx-tool-args">{toolArgs}</span>
             </div>
@@ -458,6 +460,9 @@ const MessageRow: React.FC<{
  */
 /** 一次 work 往消息流里塞多少张模拟工具卡。几百次不可能全画，这些够把屏幕顶满 */
 const WORK_ROWS = 24;
+
+/** 走到 switch_mode 节点后，延迟这么多帧才开始切模式的翻牌动画 */
+const MODE_SWITCH_DELAY = 24;
 
 /**
  * work 的画法：不画带框的滚动条，而是往消息流里**真的塞一串工具卡**，
@@ -566,9 +571,10 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
 
   // 模式刚被切了多久（帧）：停在 switch_mode 节点时才有值。
   // 切模式是流程走到的，不是人点的 —— 输入框下面那个「模式」要因此亮一下
+  // 走到 switch_mode 节点后先停一下再翻牌：MODE_SWITCH_DELAY 帧里名字还是旧的
   const modeAge =
     curNode?.type === 'switch_mode' && nodeAt[current] !== undefined
-      ? time - nodeAt[current]
+      ? time - nodeAt[current] - MODE_SWITCH_DELAY
       : undefined;
 
   // ── 布局层：三段尺度之间插值。尺寸数字只住在 SCALES 里，这里不出现 px
