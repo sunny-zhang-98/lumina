@@ -1,9 +1,8 @@
-// lua 包装。
+// lua 包装（量化平台 · 浏览器自动化）。
 //
-//   ① 一条长管道，写规则拦它 —— 正则写不出来
-//   ② 包成 lua，只露一个参数
-//   ③ 几个总是一起跑的命令，合成一个
-//   ④ 包装好的安全调用，在模式里直接放行
+//   ① 一串浏览器命令，写规则拦它 —— 正则写不出来
+//   ② 五步写进一个 lua，注册成工具，只露 keyword / limit
+//   ③ 包装好的安全调用，在模式里直接放行
 
 import React from 'react';
 import {AbsoluteFill, useCurrentFrame} from 'remotion';
@@ -23,11 +22,10 @@ export const LUAPACK_STORY = makeStory<LuaPackState, PackAction>(
   reduce,
   LUAPACK_DEFS,
   [
-    {id: 'rule', frames: 300, type: 'go', step: STEP.rule},
-    {id: 'pack', frames: 300, type: 'go', step: STEP.pack},
-    {id: 'combine', frames: 280, type: 'go', step: STEP.combine},
-    {id: 'pass', frames: 270, type: 'go', step: STEP.pass},
-    {id: 'outro', frames: 180, type: 'go', step: STEP.outro},
+    {id: 'rule', frames: 3 * 30, type: 'go', step: STEP.rule},
+    {id: 'pack', frames: 3 * 30, type: 'go', step: STEP.pack},
+    {id: 'pass', frames: 3 * 30, type: 'go', step: STEP.pass},
+    {id: 'outro', frames: 3 * 30, type: 'go', step: STEP.outro},
   ],
 );
 

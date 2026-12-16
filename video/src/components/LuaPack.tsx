@@ -1,8 +1,8 @@
 // lua 包装：四步走。
 //
-//   ① 一条长管道 → 想拿规则拦住它 → 正则越写越长，写不出来
-//   ② 包成 lua：命令行藏进脚本，只露一个参数
-//   ③ 几个总是一起跑的命令，合成一个
+//   ① 一串浏览器命令 → 想拿规则拦住它 → 正则越写越长，写不出来
+//   ② 包成 lua：浏览器步骤藏进脚本，只露两个参数
+//   ③ 几步总是一起跑的浏览器动作，合成一个
 //   ④ 包装好的安全调用，在模式里直接放行
 //
 // 组件只认 (state, time)：五段画面按 step 切，步内进度全按 time - since 算。
@@ -14,8 +14,7 @@ import {interpolate} from 'remotion';
 import {COLOR, EASE, FONT} from '../theme';
 import {tokenize} from './codeColor';
 import {
-  BROWSER_STEPS,
-  BROWSER_TOOL,
+  CAPTIONS,
   CMD_LINES,
   OUTRO_LINES,
   PACK_SCRIPT,
@@ -188,7 +187,7 @@ const RuleStage: React.FC<{l: number}> = ({l}) => {
 
   return (
     <>
-      <Win file="zsh · ~/project/agent" style={{left: 90, top: 190, width: 880, height: 360}}>
+      <Win file="browser · 现场操作" style={{left: 90, top: 190, width: 880, height: 360}}>
         <div
           style={{
             padding: '28px 30px',
@@ -205,7 +204,7 @@ const RuleStage: React.FC<{l: number}> = ({l}) => {
       </Win>
 
       <Win
-        file="block-build.lua"
+        file="block-browser.lua"
         sub="黑名单策略"
         style={{left: 1010, top: 150, width: 810, height: 560}}
       >
@@ -233,21 +232,6 @@ const RuleStage: React.FC<{l: number}> = ({l}) => {
             }
             return <CodeRow key={i} line={line} />;
           })}
-
-          <div
-            style={{
-              marginTop: 16,
-              padding: '14px 18px',
-              borderRadius: 10,
-              border: `1px solid ${COLOR.accentRed}`,
-              background: rgba(COLOR.accentRed, 0.12),
-              fontSize: 21,
-              color: COLOR.text,
-              opacity: over ? 1 : 0,
-            }}
-          >
-            换个参数就得重写一遍正则 —— 根本写不出来
-          </div>
         </div>
       </Win>
     </>
@@ -258,7 +242,7 @@ const RuleStage: React.FC<{l: number}> = ({l}) => {
 
 const PackStage: React.FC<{l: number}> = ({l}) => (
   <>
-    <Win file="cargo_check.lua" style={{left: 100, top: 120, width: 980, height: 720}}>
+    <Win file="quant_rank.lua" style={{left: 100, top: 120, width: 980, height: 720}}>
       <div style={{padding: '18px 24px'}}>
         {PACK_SCRIPT.map((line, i) => (
           <CodeRow key={i} line={line} opacity={ease(l, 8 + i * 2, 22 + i * 2)} />
@@ -273,95 +257,9 @@ const PackStage: React.FC<{l: number}> = ({l}) => (
         params={PACK_TOOL.params}
         style={{position: 'absolute', left: 1190, top: 300}}
       />
-      <div
-        style={{
-          position: 'absolute',
-          left: 1190,
-          top: 490,
-          width: 680,
-          fontSize: 22,
-          lineHeight: 1.6,
-          color: COLOR.textDim,
-        }}
-      >
-        那条长管道藏在脚本里，露出来的只有一个参数
-      </div>
     </div>
   </>
 );
-
-// ---------------------------------------------------------------- ③ 多条命令合成一个
-
-const CombineStage: React.FC<{l: number}> = ({l}) => {
-  const gap = interpolate(l, [8, 38], [150, 0], clamp);
-  const blocksOut = 1 - ease(l, 46, 60);
-  const mergedIn = ease(l, 56, 72);
-
-  return (
-    <>
-      <div style={{position: 'absolute', left: 0, right: 0, top: 300}}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'center',
-            gap,
-            opacity: blocksOut,
-          }}
-        >
-          {BROWSER_STEPS.map((b) => (
-            <div
-              key={b.api}
-              style={{
-                width: 340,
-                height: 118,
-                borderRadius: 12,
-                border: `1px solid ${COLOR.border}`,
-                background: COLOR.panel,
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <span style={{fontFamily: FONT.mono, fontSize: 19, color: COLOR.accent}}>
-                {b.api}
-              </span>
-              <span style={{fontSize: 22, color: COLOR.text}}>{b.zh}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div
-        style={{
-          position: 'absolute',
-          left: '50%',
-          top: 300,
-          transform: 'translateX(-50%)',
-          opacity: mergedIn,
-        }}
-      >
-        <ToolCard
-          api={BROWSER_TOOL.api}
-          zh={BROWSER_TOOL.zh}
-          params={BROWSER_TOOL.params}
-          width={720}
-        />
-        <div
-          style={{
-            marginTop: 22,
-            textAlign: 'center',
-            fontSize: 22,
-            color: COLOR.textDim,
-          }}
-        >
-          四步写进同一个脚本，调用时只给一个 url
-        </div>
-      </div>
-    </>
-  );
-};
 
 // ---------------------------------------------------------------- ④ 模式里直接放行
 
@@ -399,10 +297,10 @@ const PassStage: React.FC<{l: number}> = ({l}) => (
           color: COLOR.text,
         }}
       >
-        自动开发
+        量化研究
       </span>
       <span style={{marginLeft: 'auto', fontFamily: FONT.mono, fontSize: 17, color: COLOR.textFaint}}>
-        lua_cargo_check · 已放行
+        lua_quant_rank · 已放行
       </span>
     </div>
 
@@ -421,7 +319,7 @@ const PassStage: React.FC<{l: number}> = ({l}) => (
           opacity: ease(l, 10, 30),
         }}
       >
-        跑一下编译检查
+        查一下白酒板块前 20
       </div>
 
       <div style={{marginTop: 22, opacity: ease(l, 30, 50)}}>
@@ -433,17 +331,6 @@ const PassStage: React.FC<{l: number}> = ({l}) => (
           reply={PASS_TOOL.reply}
           width={760}
         />
-      </div>
-
-      <div
-        style={{
-          marginTop: 22,
-          fontSize: 22,
-          color: COLOR.textDim,
-          opacity: ease(l, 70, 90),
-        }}
-      >
-        包装好的安全调用，在模式里直接放行
       </div>
     </div>
   </div>
@@ -479,13 +366,36 @@ const OutroStage: React.FC<{l: number}> = ({l}) => (
   </div>
 );
 
+// ---------------------------------------------------------------- 底部字幕
+
+/** 一句字幕贴在画面下方，三幕共用同一个位置和字号 */
+const Caption: React.FC<{text?: string; opacity: number}> = ({text, opacity}) =>
+  text ? (
+    <div
+      style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 56,
+        textAlign: 'center',
+        whiteSpace: 'pre-line',
+        lineHeight: 1.5,
+        fontSize: 38,
+        color: COLOR.textDim,
+        letterSpacing: 1,
+        opacity,
+      }}
+    >
+      {text}
+    </div>
+  ) : null;
+
 export const LuaPack: React.FC<{state: LuaPackState; time: number}> = ({state, time}) => {
   const {step, since} = state;
   const l = Math.max(0, time - since);
 
   const a0 = alpha(STEP.rule, step, l);
   const a1 = alpha(STEP.pack, step, l);
-  const a2 = alpha(STEP.combine, step, l);
   const a3 = alpha(STEP.pass, step, l);
   const a4 = alpha(STEP.outro, step, l);
 
@@ -501,11 +411,6 @@ export const LuaPack: React.FC<{state: LuaPackState; time: number}> = ({state, t
           <PackStage l={l} />
         </div>
       ) : null}
-      {a2 > 0 ? (
-        <div style={{position: 'absolute', inset: 0, opacity: a2}}>
-          <CombineStage l={l} />
-        </div>
-      ) : null}
       {a3 > 0 ? (
         <div style={{position: 'absolute', inset: 0, opacity: a3}}>
           <PassStage l={l} />
@@ -516,6 +421,7 @@ export const LuaPack: React.FC<{state: LuaPackState; time: number}> = ({state, t
           <OutroStage l={l} />
         </div>
       ) : null}
+      <Caption text={CAPTIONS[step]} opacity={Math.max(a0, a1, a3)} />
     </div>
   );
 };

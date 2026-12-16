@@ -1,9 +1,7 @@
-// SOP：skills 去哪了，我定义了一个新的旧词 —— SOP。
+// SOP：第三样东西 —— 一个文件说清流程、模式、策略。
 //
-//   ① 两句话幕间
-//   ② flows / modes / policies 三样东西，合成一个文件
-//   ③ 一个 sop.yaml 里，三件事都在一起
-//   ④ 它在你自己的目录下，可以像分享 skills 一样分享
+//   ① 顶部一句标题 + sop.yaml 里三件事都在，每段高亮一张卡（20 帧）
+//   ② 可以像分享 skills 一样分享
 //
 // 颜色全部取自 theme.ts。
 
@@ -11,7 +9,7 @@ import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {COLOR, EASE, FONT} from '../theme';
 import {StorySfx} from '../components/StorySfx';
-import {card, makeStory, type ActionDef} from '../timeline/timeline';
+import {makeStory, type ActionDef} from '../timeline/timeline';
 
 const CLAMP = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 const ease = (t: number, a: number, b: number) =>
@@ -28,29 +26,27 @@ type Action = {type: 'go'; step: number};
 const EMPTY: State = {step: 0, since: 0};
 const reduce = (_s: State, a: Action, at = 0): State => ({step: a.step, since: at});
 
-const S = {card1: 0, card2: 1, merge: 2, yaml: 3, share: 4} as const;
+const S = {yaml: 0, share: 1} as const;
+
+/** 画布尺寸（1920×1080），SVG 铺满用 */
+const W = 1920;
+const H = 1080;
+
+/** 每张卡点亮 20 帧 */
+const CARD_FRAMES = 20;
 
 export const SOP_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {
   go: {frames: 0, sfx: null},
 };
 
 export const SOP_STORY = makeStory<State, Action>(EMPTY, reduce, SOP_DEFS, [
-  card('skills 去哪了？', 96, {id: 'card1'}),
-  card('我定义了一个新的旧词 —— SOP', 96, {id: 'card2', big: true}),
-  {id: 'merge', frames: 240, type: 'go', step: S.merge},
-  {id: 'yaml', frames: 300, type: 'go', step: S.yaml},
-  {id: 'share', frames: 240, type: 'go', step: S.share},
+  {id: 'yaml', frames: CARD_FRAMES * 3 + 60, type: 'go', step: S.yaml},
+  {id: 'share', frames: 160, type: 'go', step: S.share},
 ]);
 
 export const SOP_DEMO_FRAMES = SOP_STORY.frames;
 
 // ---------------------------------------------------------------- 数据
-
-const ROWS = [
-  {dir: 'flows/', zh: '流程', c: COLOR.accentGreen},
-  {dir: 'modes/', zh: '模式定义', c: COLOR.accentPurple},
-  {dir: 'policies/', zh: '策略定义', c: COLOR.accentWarm},
-];
 
 /** band：这一行属于哪一段（0 流程 / 1 模式 / 2 策略 / -1 无） */
 const YAML: {t: string; band: number}[] = [
@@ -91,155 +87,50 @@ const yamlRow = (t: string) => {
   );
 };
 
-// ---------------------------------------------------------------- ② 三样合一个
-
-const MergeStage: React.FC<{l: number}> = ({l}) => {
-  const out = ease(l, 150, 190);
-  const resIn = ease(l, 190, 220);
-
-  return (
-    <>
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          top: 108,
-          textAlign: 'center',
-          fontFamily: FONT.mono,
-          fontSize: 28,
-          color: COLOR.textFaint,
-          opacity: 1 - out,
-        }}
-      >
-        ~/.lumina/
-      </div>
-
-      <div
-        style={{
-          position: 'absolute',
-          left: 380,
-          top: 196,
-          width: 1160,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 22,
-          opacity: 1 - out,
-          transform: `scale(${1 - 0.04 * out})`,
-        }}
-      >
-        {ROWS.map((r, i) => {
-          const a = ease(l, 6 + i * 8, 26 + i * 8);
-          return (
-            <div
-              key={r.dir}
-              style={{
-                height: 100,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 20,
-                padding: '0 30px',
-                borderRadius: 12,
-                border: `1px solid ${COLOR.border}`,
-                background: COLOR.panel,
-                opacity: a,
-                transform: `translateX(${Math.round((1 - a) * -16)}px)`,
-              }}
-            >
-              <span style={{width: 14, height: 14, borderRadius: 3, background: r.c}} />
-              <span
-                style={{
-                  width: 220,
-                  fontFamily: FONT.mono,
-                  fontSize: 26,
-                  color: COLOR.text,
-                }}
-              >
-                {r.dir}
-              </span>
-              <span style={{fontSize: 26, color: COLOR.textDim}}>{r.zh}</span>
-            </div>
-          );
-        })}
-      </div>
-
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          top: 520,
-          textAlign: 'center',
-          fontSize: 40,
-          color: COLOR.textFaint,
-          opacity: ease(l, 120, 150) * (1 - out),
-        }}
-      >
-        ↓
-      </div>
-
-      <div
-        style={{
-          position: 'absolute',
-          left: 380,
-          top: 616,
-          width: 1160,
-          height: 156,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 28,
-          padding: '0 34px',
-          borderRadius: 14,
-          border: `1px solid ${COLOR.accent}`,
-          background: COLOR.panel,
-          opacity: resIn,
-          transform: `translateY(${Math.round((1 - resIn) * 12)}px)`,
-        }}
-      >
-        <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
-          <span style={{fontFamily: FONT.mono, fontSize: 21, color: COLOR.textFaint}}>
-            ~/.lumina/sop/
-          </span>
-          <span style={{fontFamily: FONT.mono, fontSize: 34, color: COLOR.text}}>
-            rust-check.sop.yaml
-          </span>
-        </div>
-        <div style={{marginLeft: 'auto', display: 'flex', gap: 12}}>
-          {ROWS.map((r) => (
-            <span
-              key={r.dir}
-              style={{
-                padding: '8px 16px',
-                borderRadius: 8,
-                border: `1px solid ${r.c}`,
-                fontSize: 20,
-                color: COLOR.text,
-              }}
-            >
-              {r.zh}
-            </span>
-          ))}
-        </div>
-      </div>
-    </>
-  );
-};
-
-// ---------------------------------------------------------------- ③ 一个文件三样东西
+// ---------------------------------------------------------------- ① 一个文件三样东西
 
 const YamlStage: React.FC<{l: number}> = ({l}) => {
-  const band = l < 80 ? 0 : l < 170 ? 1 : 2;
+  const span = CARD_FRAMES;
+  const start = 40;
+  const band = l < start ? -1 : Math.min(2, Math.floor((l - start) / span));
   const inP = ease(l, 0, 16);
+  const headIn = ease(l, 6, 26);
 
   return (
     <>
+      {/* 顶部标题：这是 SOP，以及它在哪 */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          top: 40,
+          textAlign: 'center',
+          opacity: headIn,
+        }}
+      >
+        <div style={{fontFamily: FONT.family, fontSize: 34, color: COLOR.text, letterSpacing: 2}}>
+          SOP —— 流程、模式、策略，全在一个文件里
+        </div>
+        <div
+          style={{
+            marginTop: 10,
+            fontFamily: FONT.mono,
+            fontSize: 19,
+            color: COLOR.textFaint,
+          }}
+        >
+          ~/.lumina/sop/rust-check.sop.yaml
+        </div>
+      </div>
+
       <div
         style={{
           position: 'absolute',
           left: 90,
-          top: 110,
+          top: 150,
           width: 1060,
-          height: 790,
+          height: 760,
           borderRadius: 14,
           border: `1px solid ${COLOR.border}`,
           background: COLOR.bgSoft,
@@ -266,7 +157,7 @@ const YamlStage: React.FC<{l: number}> = ({l}) => {
           </span>
         </div>
 
-        <div style={{padding: '12px 0'}}>
+        <div style={{padding: '10px 0'}}>
           {YAML.map((row, i) => {
             const on = row.band === band;
             return (
@@ -275,7 +166,7 @@ const YamlStage: React.FC<{l: number}> = ({l}) => {
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  height: 37,
+                  height: 36,
                   background: on ? rgba(COLOR.accent, 0.12) : 'transparent',
                 }}
               >
@@ -312,7 +203,7 @@ const YamlStage: React.FC<{l: number}> = ({l}) => {
         style={{
           position: 'absolute',
           left: 1210,
-          top: 190,
+          top: 230,
           width: 620,
           display: 'flex',
           flexDirection: 'column',
@@ -345,7 +236,57 @@ const YamlStage: React.FC<{l: number}> = ({l}) => {
   );
 };
 
-// ---------------------------------------------------------------- ④ 分享
+// 分享：左边卡片 (110,400) 660×180 → 右边卡片 (1150,400) 660×180
+// 连线从左边卡片的右边缘中点，到右边卡片的左边缘中点
+const CARD_W = 660;
+const CARD_Y = 400;
+const CARD_H = 180;
+const SH_LEFT_X = 110;
+const SH_RIGHT_X = 1150;
+const SH_X1 = SH_LEFT_X + CARD_W; // 770
+const SH_X2 = SH_RIGHT_X; // 1150
+const SH_Y = CARD_Y + CARD_H / 2; // 490
+/** 贝塞尔：两个控制点各在两端 dx 处，出/入都水平 */
+const SH_DX = 190;
+const SHARE_D =
+  `M ${SH_X1} ${SH_Y} ` +
+  `C ${SH_X1 + SH_DX} ${SH_Y}, ${SH_X2 - SH_DX} ${SH_Y}, ${SH_X2} ${SH_Y}`;
+
+/** 三次贝塞尔在 t 处的点 —— 跟着「飞过去的文件」走 */
+const bezXY = (t: number) => {
+  const p1x = SH_X1 + SH_DX;
+  const p2x = SH_X2 - SH_DX;
+  const mt = 1 - t;
+  const a = mt * mt * mt;
+  const b = 3 * mt * mt * t;
+  const c = 3 * mt * t * t;
+  const d = t * t * t;
+  return {
+    x: a * SH_X1 + b * p1x + c * p2x + d * SH_X2,
+    y: SH_Y,
+  };
+};
+
+const ShareArrow: React.FC<{color: string; id: string; size?: number}> = ({
+  color,
+  id,
+  size = 12,
+}) => (
+  <marker
+    id={id}
+    viewBox="0 0 12 12"
+    refX={10}
+    refY={6}
+    markerWidth={size}
+    markerHeight={size}
+    orient="auto"
+    markerUnits="userSpaceOnUse"
+  >
+    <path d="M 1 1 L 11 6 L 1 11" fill="none" stroke={color} strokeWidth={2} />
+  </marker>
+);
+
+// ---------------------------------------------------------------- ② 分享
 
 const ShareStage: React.FC<{l: number}> = ({l}) => {
   const aIn = ease(l, 4, 26);
@@ -392,45 +333,43 @@ const ShareStage: React.FC<{l: number}> = ({l}) => {
         像分享 skills 一样
       </div>
 
-      <div style={{position: 'absolute', left: 110, top: 400}}>
+      <div style={{position: 'absolute', left: SH_LEFT_X, top: CARD_Y}}>
         {card('我的电脑', aIn)}
       </div>
 
-      <div style={{position: 'absolute', left: 1150, top: 400}}>
+      <div style={{position: 'absolute', left: SH_RIGHT_X, top: CARD_Y}}>
         {card('同事的电脑', bIn)}
       </div>
 
-      {/* 中间那道箭头 */}
-      <div
-        style={{
-          position: 'absolute',
-          left: 800,
-          top: 490,
-          width: 320 * p,
-          height: 2,
-          background: COLOR.accent,
-          opacity: aIn,
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          left: 782 + 320 * p,
-          top: 478,
-          fontSize: 28,
-          color: COLOR.accent,
-          opacity: ease(l, 84, 100) * aIn,
-        }}
+      {/* 中间那道箭头：一条贝塞尔，走 pathLength 生长，箭头跟着线尖 */}
+      <svg
+        width={W}
+        height={H}
+        style={{position: 'absolute', inset: 0, pointerEvents: 'none'}}
       >
-        ▶
-      </div>
+        <defs>
+          <ShareArrow color={COLOR.accent} id="sop-share-arrow" />
+        </defs>
+        <path
+          d={SHARE_D}
+          fill="none"
+          stroke={COLOR.accent}
+          strokeWidth={2.5}
+          pathLength={1}
+          strokeDasharray={1}
+          strokeDashoffset={1 - p}
+          strokeLinecap="round"
+          markerEnd={p > 0.02 ? 'url(#sop-share-arrow)' : undefined}
+          opacity={aIn}
+        />
+      </svg>
 
-      {/* 飞过去的那个文件 */}
+      {/* 飞过去的那个文件：沿同一条贝塞尔的 t=p 处定位 */}
       <div
         style={{
           position: 'absolute',
-          left: 800 + 300 * p,
-          top: 462,
+          left: bezXY(p).x,
+          top: bezXY(p).y - 18,
           padding: '6px 12px',
           borderRadius: 7,
           border: `1px solid ${COLOR.accent}`,
@@ -453,60 +392,16 @@ const ShareStage: React.FC<{l: number}> = ({l}) => {
 export const SopDemo: React.FC = () => {
   const frame = useCurrentFrame();
   const now = SOP_STORY.now(frame);
-  const step = now.step as {type?: string; id?: string; text?: string; big?: boolean};
-  const cur = step.id;
+  const cur = now.step.id;
   // 这一步的相对帧（0 = 这一步起点）
   const l = now.d;
-
-  // 幕间字卡：卡步骤进来淡入、出去淡出
-  const CARD_FADE = 12;
-  const isCard = step.type === 'card';
-  const cardOp = isCard
-    ? Math.min(
-        interpolate(l, [0, CARD_FADE], [0, 1], CLAMP),
-        interpolate(l, [now.dur - CARD_FADE, now.dur], [1, 0], CLAMP),
-      )
-    : 0;
 
   const fadeIn = interpolate(frame, [0, 15], [0, 1], CLAMP);
 
   return (
-    <AbsoluteFill
-      style={{backgroundColor: COLOR.bg, opacity: fadeIn, overflow: 'hidden'}}
-    >
-      <div style={{position: 'absolute', inset: 0, opacity: 1 - cardOp}}>
-        {cur === 'merge' ? <MergeStage l={l} /> : null}
-        {cur === 'yaml' ? <YamlStage l={l} /> : null}
-        {cur === 'share' ? <ShareStage l={l} /> : null}
-      </div>
-
-      {/* 幕间字卡 */}
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          opacity: cardOp,
-          pointerEvents: 'none',
-        }}
-      >
-        <div
-          style={{
-            fontFamily: FONT.family,
-            fontSize: step.big ? 72 : 64,
-            lineHeight: 1.3,
-            letterSpacing: 4,
-            color: COLOR.text,
-            textAlign: 'center',
-            transform: `translateY(${Math.round((1 - cardOp) * 10)}px)`,
-          }}
-        >
-          {step.text}
-        </div>
-      </div>
-
+    <AbsoluteFill style={{backgroundColor: COLOR.bg, opacity: fadeIn, overflow: 'hidden'}}>
+      {cur === 'yaml' ? <YamlStage l={l} /> : null}
+      {cur === 'share' ? <ShareStage l={l} /> : null}
       <StorySfx story={SOP_STORY} defs={SOP_DEFS} />
     </AbsoluteFill>
   );

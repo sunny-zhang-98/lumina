@@ -99,6 +99,183 @@ export const ToolChip: React.FC<{
   </div>
 );
 
+// ── 浏览器外壳：红黄绿三点 + 标签页 + 地址栏 ──────────────────────────────
+//
+// 只画壳，不画内容。里面装什么由 children 给。
+// 位置/宽度由调用方定（要么绝对定位，要么给个宽高）。
+
+export const BrowserFrame: React.FC<{
+  /** 标签页上的标题 */
+  tabTitle: string;
+  /** 标签页上的副标题（应用名） */
+  tabApp?: string;
+  /** 地址栏里的 URL */
+  url: string;
+  /** 顶栏的主色点（默认绿） */
+  dotColor?: string;
+  children: React.ReactNode;
+  style?: React.CSSProperties;
+}> = ({tabTitle, tabApp, url, dotColor = COLOR.accentGreen, children, style}) => (
+  <div
+    style={{
+      display: 'flex',
+      flexDirection: 'column',
+      borderRadius: 12,
+      border: `1.5px solid ${COLOR.border}`,
+      background: COLOR.bgSoft,
+      overflow: 'hidden',
+      ...style,
+    }}
+  >
+    {/* 外壳：三圆点 + 标签页 */}
+    <div
+      style={{
+        flexShrink: 0,
+        background: COLOR.surface2,
+        borderBottom: `1px solid ${COLOR.border}`,
+      }}
+    >
+      <div
+        style={{
+          height: 30,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 7,
+          padding: '0 16px',
+        }}
+      >
+        <span style={{width: 10, height: 10, borderRadius: 999, background: COLOR.accentRed}} />
+        <span style={{width: 10, height: 10, borderRadius: 999, background: COLOR.accentWarm}} />
+        <span style={{width: 10, height: 10, borderRadius: 999, background: COLOR.accentGreen}} />
+      </div>
+
+      <div style={{display: 'flex', alignItems: 'flex-end', gap: 4, padding: '0 12px'}}>
+        <span
+          style={{
+            width: 16,
+            height: 16,
+            borderRadius: 5,
+            border: `1px solid ${COLOR.border}`,
+            color: COLOR.textFaint,
+            fontSize: 13,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            margin: '0 2px 10px 0',
+          }}
+        >
+          +
+        </span>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            height: 34,
+            padding: '0 14px',
+            borderRadius: '8px 8px 0 0',
+            background: COLOR.bgSoft,
+            border: `1px solid ${COLOR.border}`,
+            borderBottom: 'none',
+            fontSize: 16,
+            color: COLOR.text,
+          }}
+        >
+          <span style={{width: 8, height: 8, borderRadius: 999, background: dotColor}} />
+          <span style={{fontWeight: 600}}>{tabTitle}</span>
+          {tabApp ? (
+            <span style={{color: COLOR.textFaint, fontSize: 15}}>{tabApp}</span>
+          ) : null}
+        </div>
+      </div>
+    </div>
+
+    {/* 地址栏 */}
+    <div
+      style={{
+        flexShrink: 0,
+        height: 44,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+        padding: '0 16px',
+        borderBottom: `1px solid ${COLOR.border}`,
+        background: COLOR.bgSoft,
+      }}
+    >
+      <span style={{fontSize: 16, color: COLOR.textFaint}}>←</span>
+      <span style={{fontSize: 16, color: COLOR.textFaint}}>→</span>
+      <span style={{fontSize: 16, color: COLOR.textFaint}}>↻</span>
+      <div
+        style={{
+          flex: 1,
+          height: 28,
+          display: 'flex',
+          alignItems: 'center',
+          borderRadius: 8,
+          background: COLOR.panel,
+          border: `1px solid ${COLOR.border}`,
+          padding: '0 12px',
+          fontFamily: FONT.mono,
+          fontSize: 15,
+          color: COLOR.textDim,
+        }}
+      >
+        {url}
+      </div>
+    </div>
+
+    {/* 内容 */}
+    <div style={{flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column'}}>
+      {children}
+    </div>
+  </div>
+);
+
+// ── Lumina 面板外壳：紫点 + 「Lumina 上下文」顶栏 + 内容区 ────────────────
+//
+// 只画壳。内容由 children 给（聊天气泡、工具卡、模式列表……）。
+// 尺寸/定位由调用方定。
+
+export const LuminaFrame: React.FC<{
+  children: React.ReactNode;
+  style?: React.CSSProperties;
+  /** 内容区的 padding，默认 '20px 22px' */
+  padding?: string;
+}> = ({children, style, padding = '20px 22px'}) => (
+  <div
+    style={{
+      display: 'flex',
+      flexDirection: 'column',
+      borderRadius: 14,
+      border: `1.5px solid ${COLOR.border}`,
+      background: COLOR.bgSoft,
+      overflow: 'hidden',
+      ...style,
+    }}
+  >
+    <div
+      style={{
+        height: 52,
+        flexShrink: 0,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+        padding: '0 22px',
+        borderBottom: `1px solid ${COLOR.border}`,
+        background: COLOR.surface2,
+      }}
+    >
+      <span
+        style={{width: 8, height: 8, borderRadius: 999, background: COLOR.accentPurple}}
+      />
+      <span style={{fontSize: 19, fontWeight: 600}}>Lumina</span>
+      <span style={{fontSize: 15, color: COLOR.textFaint}}>上下文</span>
+    </div>
+    <div style={{flex: 1, minHeight: 0, padding, overflow: 'hidden'}}>{children}</div>
+  </div>
+);
+
 // ── 开关：放行策略的最小可见单位 ─────────────────────────────────────────
 
 export const Switch: React.FC<{on: number; color?: string}> = ({

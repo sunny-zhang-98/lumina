@@ -19,13 +19,14 @@ import {ContextCompare} from '../components/ContextCompare';
 import {ContextUsage, makeUsage} from '../components/ContextUsage';
 import {contextUsage} from '../components/contextActions';
 import {FlowModal, PAN_MAX} from '../components/FlowModal';
+import {GRAPH_W} from '../components/flowGraph';
 import {StorySfx} from '../components/StorySfx';
 import {CANVAS_ID, ClickCursor, targetBox, useClickCursor} from '../components/ClickCursor';
 import {DragCursor, useDragCursor} from '../components/DragCursor';
 import {EMPTY_STATE, reduce} from '../components/contextActions';
 import type {Action, ContextState} from '../components/contextActions';
 import {COLOR, EASE, FONT, HEIGHT, SIZE, WIDTH} from '../theme';
-import {card, click, drag, makeStory, pause as hold, type ActionDef, type Step} from '../timeline/timeline';
+import {card, camera, click, drag, makeStory, pause as hold, type ActionDef, type Step} from '../timeline/timeline';
 import {clickSpans} from '../timeline/click';
 
 // 拖动多选：过程由渲染层逐行点亮，抬手由 dragSelect 一次性落定。
@@ -79,18 +80,15 @@ const qa = (
   userId: string,
   user: string,
   lines: string[],
-  extra: {q?: number; a?: number; type?: boolean} = {},
+  extra: {type?: boolean} = {},
 ): Step<Action>[] => {
   const msgId = `a${no}-0`;
   const userSteps = extra.type
     ? [typeStep(user), sendStep(turnId, no, userId, user)]
-    : [beat((extra.q ?? 45) + 12, {type: 'send', id: turnId, no, userId, user})];
+    : [beat(20, {type: 'send', id: turnId, no, userId, user})];
   return [
     ...userSteps,
-    beat(
-      (extra.a ?? 55) + 12,
-      {type: 'reply', turnId, id: msgId, block: {kind: 'text', lines}},
-    ),
+    beat(20, {type: 'reply', turnId, id: msgId, block: {kind: 'text', lines}}),
   ];
 };
 
@@ -107,6 +105,33 @@ const flowTool = (turnId: string, id: string, line: string): Step<Action> =>
 
 /** 这一格跑完，沿链路往前推一格 */
 const flowNext = (): Step<Action> => beat(30, {type: 'advance'});
+
+/**
+ * 字幕：「流程走完了 —— 但还没有完…」。
+ * 它是一步独立的步骤（type: 'caption'），自己占满本步的 frames ——
+ * 走完才轮到拉镜头，字不会被镜头那一下盖掉。
+ */
+const CAPTION_FADE = 24;
+const CAPTION_TEXT = '流程走完了后回到用户对话节点，你可以自由对话或者选择继续某个自动分支流';
+/** 字幕这一整步多长（含淡入淡出） */
+const CAPTION_FRAMES = 80;
+
+/**
+ * 流程弹窗里的横向滑动：**一格一格跳，不匀速滑**。
+ * 匀速滑时中段掠得最快，节点全糊在一起看不清；跳着走每格都停得住。
+ *   每格 = 停 STEP_HOLD 帧 → 蹦 STEP_JUMP 帧（ease-out，不是线性）
+ * 一格 = 一列 = COL_X 像素。格数由 GRAPH_W / COL_X 算出来，不写死。
+ *
+ * 这几个数写在 story 之前：modalPan 那一步的 frames 要从它算，
+ * 不能再手写一个数 —— 两处对不上时间线就会截断。
+ */
+const COL_X = 720;      // 列距（flowGraph.ts 里 colX 的步长）
+const STEP_HOLD = 20;   // 每格停多少帧（看字）
+const STEP_JUMP = 6;    // 蹦过去走多少帧
+const STEP_FRAMES = STEP_HOLD + STEP_JUMP;
+const STEP_COLS = Math.ceil(GRAPH_W / COL_X);      // 一共几格
+/** 弹窗横向滑完一共要多少帧 */
+const SCROLL_FRAMES = STEP_COLS * STEP_FRAMES;
 
 export const OPENING_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {};
 
@@ -183,25 +208,25 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   card('方案定了，调查的过程该从上下文里清出去', 60, {id: 'card-1'}),
 
   // ═══════════════════════════ ② 上下文清一遍
-
-  hold(30),
   // 进渲染视图：只显示会进上下文的消息。窗口两端都是 0，此刻画面还不该变
   now({type: 'render', on: true}),
   now({type: 'scroll', to: 'u1'}),
+  hold(10),
   click('u1-summarize', {
     id: 'click-u1',
     hoverClass: 'ctx-chip--hover',
     pressClass: 'ctx-chip--pressed',
   }),
-  beat(120, {type: 'markTurn', turnId: 't1', mark: 'summarize'}),
+  beat(30, {type: 'markTurn', turnId: 't1', mark: 'summarize'}),
   now({type: 'scroll', to: 'u2'}),
+  hold(10),
   click('u2-exclude', {
     id: 'click-u2',
     hoverClass: 'ctx-chip--hover',
     pressClass: 'ctx-chip--pressed',
   }),
-  beat(160, {type: 'markTurn', turnId: 't2', mark: 'exclude'}),
-  beat(40, {type: 'send', id: 't4', no: 4, userId: 'u4', user: '按这个方案开始开发吧。'}, {
+  beat(10, {type: 'markTurn', turnId: 't2', mark: 'exclude'}),
+  beat(20, {type: 'send', id: 't4', no: 4, userId: 'u4', user: '按这个方案开始开发吧。'}, {
     // 不在这里停：下面几段消息会一直往上长，先恢复吸底跟上去
     hold: 0,
   }),
@@ -222,7 +247,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
     '对。需求是「跟系统走，也能手动覆盖」',
     'useTheme 先读 localStorage，没有再读 prefers-color-scheme',
     '两条路径都在，原来的行为一点没动',
-  ], {q: 50}),
+  ]),
 
   ...qa('t6', 6, 'u6', '有没有冗余代码？', [
     '没有。三处硬编码换成变量后，旧的颜色定义删干净了',
@@ -237,13 +262,11 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   ...qa('t8', 8, 'u8', '改动面多大？会影响别的页面吗？', [
     '3 个文件，186 行。Setting.vue 只多了一个开关',
     'variables.css 的新变量都带 --lumina- 前缀，撞不到别的组件',
-  ], {q: 50}),
+  ]),
 
   // 这五轮只是「确认做得对不对」，信息已经拿到 —— 它们不必留在上下文里。
   // 字卡点题，下一段立刻演示怎么整批删掉。
   card('和后续工作无关的对话，不必留在上下文里', 60, {id: 'card-qa'}),
-
-  hold(60),
 
   // ═══════════════════════════ ④ 这五轮不用留在上下文里
 
@@ -255,7 +278,6 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   click('bulk-exclude', {id: 'click-bulk', hoverClass: 'action-chip--hover'}),
   beat(50, {type: 'bulk', mark: 'exclude'}),
   now({type: 'stick'}),
-  hold(30),
 
   // ═══════════════════════════ ⑤ 手动的魅力：连续指令摘要
   //
@@ -263,7 +285,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   // 这一段留给后面讲「流」时用：连续五个指令节点就是这个形状。
 
   beat(
-    70,
+    40,
     {
       type: 'send',
       id: 't10',
@@ -273,7 +295,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
     },
   ),
   beat(
-    50,
+    40,
     {
       type: 'reply',
       turnId: 't10',
@@ -288,43 +310,41 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
         ],
       },
     },
-    {hold: 20},
   ),
-  hold(80),
 
   // ── 同一件事，分开问
   ...qa('t11', 11, 'u11', '先说第一个：改了哪些文件？', [
     '① useTheme.ts —— 新建，读系统偏好 + localStorage',
     '② Setting.vue —— 加开关，接 useTheme',
     '③ variables.css —— 三处硬编码颜色换成变量',
-  ], {q: 40, a: 40}),
+  ]),
 
   ...qa('t12', 12, 'u12', '第二个：过程中遇到什么问题？', [
     '① 开关切换后刷新退回系统配色 —— useTheme 在 onMounted 才读 localStorage，提到模块顶层解决',
     '② variables.css 变量名和旧代码冲突 —— 加 --lumina- 前缀',
-  ], {q: 40, a: 40}),
+  ]),
 
   ...qa('t13', 13, 'u13', '第三个：关键决策点有哪些？', [
     '① 用 CSS 变量不用 class —— 三处硬编码散在组件里，主题切换不该触发重渲染',
     '② 后端同步留 TODO —— 字段没定，先不动接口',
-  ], {q: 40, a: 40}),
+  ]),
 
   ...qa('t14', 14, 'u14', '第四个：总共写了多少代码？', [
     '新增 186 行，删除 42 行，3 个文件',
     'useTheme.ts 96 行 / Setting.vue 58 行 / variables.css +32 −42',
-  ], {q: 40, a: 40}),
+  ]),
 
   ...qa('t15', 15, 'u15', '最后一个：还有什么没做完？', [
     '① 后端同步没接 —— users.settings 字段下版本加',
     '② 深色下 icon.png 还是深色描边，要出浅色版',
-  ], {q: 40, a: 40}),
+  ]),
 
   // ═══════════════════════════ ⑥ 超长上下文：排除至此 / 简写至此 / 保留
   //
   // DESIGN 第 15–17 行。轮到十几轮、一屏装不下的时候，逐个点太慢 ——
   // 直接在导航里指一个位置，窗口一刀切过去，外面的全部失效。
 
-  hold(70),
+  hold(20),
 
   // ── ① 排除至此：指一个位置，它前面的全不进上下文
   now({type: 'select', key: 't12'}),
@@ -334,7 +354,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   now({type: 'select', key: null}),
   // 视野交给消息列表：看窗口外的消息一条条消失
   now({type: 'scroll', to: 'u13'}),
-  hold(70),
+  hold(10),
   now({type: 'stick'}),
 
   // ── ② 简写至此：再指一个位置，中间那段压成一行
@@ -343,7 +363,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   beat(45, {type: 'windowSummarize', turnId: 't14'}),
   now({type: 'select', key: null}),
   now({type: 'scroll', to: 'u14'}),
-  hold(70),
+  hold(10),
   now({type: 'stick'}),
 
   // ── ③ 退出渲染模式：全部消息带着标记回来，这两条要一条条点「保留」
@@ -351,7 +371,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   beat(50, {type: 'render', on: false}),
   // 刚被窗口排除的那两条：翻到它们，一条条捞回来
   now({type: 'scroll', to: 'u11'}),
-  hold(50),
+  hold(10),
   click('u11-keep', {id: 'click-u11', hoverClass: 'ctx-chip--hover', pressClass: 'ctx-chip--pressed'}),
   beat(50, {type: 'markTurn', turnId: 't11', mark: 'keep'}),
   click('u12-keep', {id: 'click-u12', hoverClass: 'ctx-chip--hover', pressClass: 'ctx-chip--pressed'}),
@@ -359,12 +379,10 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
 
   // ── ④ 切回渲染模式：验一下这两条是不是真的留在了上下文里
   click('toggle-only', {id: 'click-toggle-on'}),
-  beat(50, {type: 'render', on: true}),
-  hold(90),
+  beat(20, {type: 'render', on: true}),
 
   // ── 幕间：这一段到此收住，下一段点题。画面整个清空，只留一句话。
   // 不开 action —— 它不属于故事内容，节奏全靠 dur 撑着，别再缩短。
-  hold(90),
 
   // ═══════════════════════════ ⑦ 输入区：把流程接住
   //
@@ -373,13 +391,10 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   // 点一条 → 流程往下走，流程行换成这条分支的链路，一格一格推
 
   // 底下本来什么都没有，输入区长出来的那一刻，画面才回到「对话」本身
-  {...beat(40, {type: 'inputBar', on: true}, {hold: 20}), id: 'input-bar'},
+  {...beat(40, {type: 'inputBar', on: true}), id: 'input-bar'},
 
   // 底下是输入框了，先把消息吸回最新一条，再动流程
-  beat(50, {type: 'stick'}, {hold: 20}),
-
-  // 开始节点是 user_talk：它等你。四条去路直接摆出来
-  hold(70),
+  beat(50, {type: 'stick'}),
 
   // 点一条 —— 流程从这儿往下走，待选收起，换成这条分支的链路
   click('choice-s1', {id: 'click-s1', hoverClass: 'ctx-flowchoice--hover', pressClass: 'ctx-flowchoice--pressed'}),
@@ -392,31 +407,31 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
     '① src/composables/useTheme.ts —— 新建：读系统偏好 + localStorage',
     '② src/views/Setting.vue —— 加开关，接上 useTheme',
     '③ src/styles/variables.css —— 三处硬编码颜色换成变量',
-  ], {q: 30, a: 32}),
+  ]),
   flowNext(),
 
   ...qa('t17', 17, 'u17', '过程中遇到什么问题？', [
     '① 开关切完一刷新就退回系统配色 —— useTheme 的 onMounted 才读 localStorage，挪到模块顶层解决',
     '② variables.css 的新变量名和旧代码撞了 —— 统一加 --lumina- 前缀',
-  ], {q: 30, a: 32}),
+  ]),
   flowNext(),
 
   ...qa('t18', 18, 'u18', '关键决策点有哪些？', [
     '① 用 CSS 变量不用 class —— 三处硬编码散在组件里，主题切换不该触发重渲染',
     '② 后端同步先留 TODO —— 字段没定，接口先不动',
-  ], {q: 30, a: 32}),
+  ]),
   flowNext(),
 
   ...qa('t19', 19, 'u19', '总共写了多少代码？', [
     '新增 186 行，删除 42 行，3 个文件',
     'useTheme.ts 96 行 / Setting.vue 58 行 / variables.css +32 −42',
-  ], {q: 30, a: 32}),
+  ]),
   flowNext(),
 
   ...qa('t20', 20, 'u20', '还有什么没做完？', [
     '① 后端同步没接 —— users.settings 字段下个版本加',
     '② 深色下 icon.png 还是深色描边，要出浅色版',
-  ], {q: 30, a: 32}),
+  ]),
   flowNext(),
 
   // ── 三个工具节点：它不问你，自己跑
@@ -430,17 +445,29 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   ...qa('t21', 21, 'u21', '把这次改动收个尾', [
     '改动集中在深色模式这一条线，方案里那几件事都落地了',
     '遗留两条：后端同步、浅色描边 —— 已经记进待办',
-  ], {q: 30, a: 32}),
+  ]),
 
-  hold(40),
+  // ── 流程走完了 —— 但还没完
+  //
+  // 最后这一步（最终总结）走完，末端节点没有出边，流程**自动回到开始节点**。
+  // 回去那一刻待选卡片重新摆出来 —— 这就是「人控制下一步」的入口。
+  // 先推镜头（让观众盯住底部那一行），再让它发生，字幕点题，然后拉回来。
+  camera('push', 36, {id: 'cam-loop'}),
+  hold(20),
+  {...beat(30, {type: 'advance'}), id: 'adv-loop'},
+  // 先让画面变完：待选卡片摆出来，停一下给观众看清
+  // 字幕是一步独立的步骤 —— 它自己占满 frames，走完才轮到拉镜头
+  // （否则字会被拉镜头那一下盖过去）
+  {...beat(CAPTION_FRAMES, {type: 'caption', text: CAPTION_TEXT}), id: 'caption-loop'},
+  camera('pull', 36, {id: 'cam-loop'}),
+  hold(10),
 
   // ── 最后：点流程行开头的编辑按钮，把整张流图打开
   click('flow-edit', {id: 'click-flow-edit'}),
-  beat(46, {type: 'flowModal', on: true}),
-  // 先在最左边停一下，再往右滑：图比弹窗宽，一条线从头到尾
-  hold(60),
-  beat(180, {type: 'modalPan'}, {hold: 24}),
-  hold(90),
+  beat(26, {type: 'flowModal', on: true}),
+  // 先在最左边停一下，再往右跳：图比弹窗宽，一格一格跳着看完
+  beat(SCROLL_FRAMES, {type: 'modalPan'}),
+  hold(10),
 ]);
 
 /** 片长由 story 自己决定；timeline 里写死一个不小于它的值 */
@@ -477,6 +504,12 @@ const MODAL_FRAMES = 14;
 
 /** 推镜头过去 / 收回来，各走多久 */
 const PUSH_FRAMES = 36;
+
+/**
+ * 字幕那一步的起止（上面的 OPENING_STORY 建好之后才查得到）
+ */
+const T_CAPTION = OPENING_STORY.at('caption-loop').from;
+const CAPTION_END = OPENING_STORY.at('caption-loop').to;
 
 /**
  * 点「排除」之前，把视野往面板底部挪一点。
@@ -585,19 +618,23 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
     CLAMP,
   );
 
-  // ── 弹窗里的横向滑动：起滑帧记在 state 里（modalPan 那个 action），
-  // 滑多久在这里定。滑到最右正好是最后一条分支。
-  // 别叫 PAN_FRAMES —— 那是上面视野下移用的，同名会把那个盖掉
-  const SCROLL_FRAMES = 180;
-  const scroll =
-    base.modalPanAt === undefined
-      ? 0
-      : interpolate(
-          frame,
-          [base.modalPanAt, base.modalPanAt + SCROLL_FRAMES],
-          [0, PAN_MAX],
-          {...CLAMP, easing: EASE.inOut},
-        );
+  // ── 弹窗里的横向滑动：起滑帧记在 state 里（modalPan 那个 action）。
+  // 格数 / 停多久 / 蹦多久都在文件头那组常量里，modalPan 那一步的 frames
+  // 也从它们算 —— 这里只是按帧把它们摆出来。
+  const scroll = (() => {
+    if (base.modalPanAt === undefined) return 0;
+    const d = frame - base.modalPanAt;
+    if (d <= 0) return 0;
+    if (d >= SCROLL_FRAMES) return PAN_MAX;
+    const i = Math.floor(d / STEP_FRAMES);
+    const local = d - i * STEP_FRAMES;
+    // 停在原地，直到本格的后 STEP_JUMP 帧才开始蹦
+    const p = Math.min(1, Math.max(0, (local - STEP_HOLD) / STEP_JUMP));
+    const e = 1 - (1 - p) * (1 - p); // EASE.out：起步快、收尾慢
+    const to = Math.min(PAN_MAX, (i + 1) * COL_X);
+    const from = Math.min(PAN_MAX, i * COL_X);
+    return from + (to - from) * e;
+  })();
 
   // ── 镜头：要动导航之前先推过去，操作完再退回来
   const pushIn = interpolate(
@@ -613,6 +650,37 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
     {...CLAMP, easing: EASE.inOut},
   );
   const focus = Math.min(pushIn, pushOut);
+
+  // ── 镜头 ②：流程走完回开始节点那一段，推近流程行（同 ModeFlowDemo 的写法）
+  // camera 是内置步骤、不进 state，所以按步表自己的起止帧算。
+  // push 段 0→1，pull 段 1→0，取小 = 这一对的净镜头量。
+  const loopFocus = (() => {
+    let up = 1;
+    let down = 1;
+    OPENING_STORY.steps.forEach((s, i) => {
+      const c = s as unknown as {type?: string; move?: string; id?: string};
+      if (c.type !== 'camera' || c.id !== 'cam-loop') return;
+      const from = OPENING_STORY.starts[i];
+      const to = from + OPENING_STORY.durs[i];
+      if (c.move === 'push') {
+        up = interpolate(frame, [from, to], [0, 1], {...CLAMP, easing: EASE.inOut});
+      } else {
+        down = interpolate(frame, [from, to], [1, 0], {...CLAMP, easing: EASE.inOut});
+      }
+    });
+    return Math.max(0, Math.min(1, Math.min(up, down)));
+  })();
+  const CAM_ZOOM = 1 + 0.4 * loopFocus;
+  const CAM_LIFT = -260 * loopFocus;
+
+  // ── 字幕：一步独立的 caption 步骤，本步起止就是它的起止。
+  // 先看画面变完（待选卡片摆出来），字才上；走完才轮到最后一步拉镜头
+  const captionOp = interpolate(
+    frame,
+    [T_CAPTION, T_CAPTION + CAPTION_FADE, CAPTION_END - CAPTION_FADE, CAPTION_END],
+    [0, 1, 1, 0],
+    CLAMP,
+  );
 
   // ── 视野下移（内容上移）：只在点「排除」前后各挪一点，别整段都在挪。
   // 提前 70 帧到位（要跟着光标落下一起看见），按下后 8 帧开始退，
@@ -646,6 +714,10 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
             zoom: ZOOM,
             // 幕间时整块内容淡出。opacity 不建立包含块，不会动到 layout
             opacity: 1 - cardOp,
+            // 镜头 ②：推近流程行。锚定在���部（流程行就在底下），
+            // 放大时从它往四周散开。和上面那个 zoom 是两层，互不干涉
+            transform: `translateY(${Math.round(CAM_LIFT)}px) scale(${CAM_ZOOM.toFixed(3)})`,
+            transformOrigin: '50% 88%',
           } as React.CSSProperties
         }
       >
@@ -693,6 +765,31 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
       </div>
 
       <StorySfx story={OPENING_STORY} defs={OPENING_DEFS} />
+
+      {/* 字幕：一句，贴在画面下方。和幕间字卡不一样 —— 它不清屏，
+          画面照常演，字只是说一句。位置 / 字号跟 LuaPack 那套一致 */}
+      {captionOp > 0 ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 56,
+            textAlign: 'center',
+            whiteSpace: 'pre-line',
+            lineHeight: 1.5,
+            fontFamily: FONT.family,
+            fontSize: 38,
+            letterSpacing: 1,
+            color: COLOR.textDim,
+            opacity: captionOp,
+            transform: `translateY(${Math.round((1 - captionOp) * 10)}px)`,
+            pointerEvents: 'none',
+          }}
+        >
+          {CAPTION_TEXT}
+        </div>
+      ) : null}
 
       {/* 上下文用量条：常驻消息区右上角。数字变了就跳一下 ——
           变化时刻表 USAGE 和画面同源（都是 story.state），不会对不上。

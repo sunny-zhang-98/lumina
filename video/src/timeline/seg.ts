@@ -15,6 +15,8 @@ export type Span = {
   from: number;
   /** 相对这一串开头的结束帧 */
   to: number;
+  /** 这一段多长 = to - from（和 frames 同值，留个别名给「进度 = (t-from)/dur」用） */
+  dur: number;
 };
 
 /** 按名字覆盖段长，没给的名字保持原值。给 undefined 就是不改 */
@@ -31,7 +33,7 @@ export const accumulate = (segs: Seg[]) => {
   const spans: Span[] = segs.map((s) => {
     const from = t;
     t += s.frames;
-    return {name: s.name, frames: s.frames, from, to: t};
+    return {name: s.name, frames: s.frames, from, to: t, dur: s.frames};
   });
   return {
     spans,

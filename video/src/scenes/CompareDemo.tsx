@@ -1,9 +1,8 @@
 // 对比其他 Agent：Claude SDK / DSH / Lumina。
 //
-//   ① 三张卡并排，两句话把差别说清
-//   ② 聚焦 Claude SDK：黑盒 —— 能控制的点太少（三个「改不了」逐条亮）
-//   ③ 聚焦 DSH：改 UI / 改循环都要写代码；插件能把宿主搞崩（裂开）
-//   ④ 回到 Lumina：改流程，不写代码；插件崩溃不了宿主
+//   ① 聚焦 Claude SDK：黑盒 —— 能控制的点太少（三个「改不了」逐条亮）
+//   ② 聚焦 DSH：改 UI / 改循环都要写代码；插件能把宿主搞崩（裂开）
+//   ③ 回到 Lumina：改流程，不写代码；插件崩溃不了宿主
 //
 // 不点击、无光标、state 只有一个 step。
 // 颜色全部取自 theme.ts，动画只有 opacity + 整像素 translateY。
@@ -32,17 +31,16 @@ type Action = {type: 'go'; step: number};
 const EMPTY: State = {step: 0, since: 0};
 const reduce = (_s: State, a: Action, at = 0): State => ({step: a.step, since: at});
 
-const S = {board: 0, blackbox: 1, dsh: 2, lumina: 3} as const;
+const S = {blackbox: 1, dsh: 2, lumina: 3} as const;
 
 export const COMPARE_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {
   go: {frames: 0, sfx: null},
 };
 
 export const COMPARE_STORY = makeStory<State, Action>(EMPTY, reduce, COMPARE_DEFS, [
-  {id: 'board', frames: 300, type: 'go', step: S.board},
   {id: 'blackbox', frames: 300, type: 'go', step: S.blackbox},
   {id: 'dsh', frames: 360, type: 'go', step: S.dsh},
-  {id: 'lumina', frames: 300, type: 'go', step: S.lumina},
+  {id: 'lumina', frames: 360, type: 'go', step: S.lumina},
 ]);
 
 export const COMPARE_DEMO_FRAMES = COMPARE_STORY.frames;
@@ -54,110 +52,6 @@ const NAMES = {
   dsh: 'DSH',
   lumina: 'Lumina',
 } as const;
-
-// ---------------------------------------------------------------- ① 三张卡
-
-const BOARD: {who: keyof typeof NAMES; d: string; c: string}[] = [
-  {
-    who: 'claude',
-    c: COLOR.textDim,
-    d: '整个过程看不见，能控制的点太少 —— 只能看着它跑。',
-  },
-  {
-    who: 'dsh',
-    c: COLOR.accentWarm,
-    d: '能改 UI、能改循环 —— 但要自己写代码；插件一多，宿主容易被搞崩。',
-  },
-  {
-    who: 'lumina',
-    c: COLOR.accent,
-    d: '全流程可见可改 —— 改的是流程不是代码；插件跑在独立进程里。',
-  },
-];
-
-const BoardStage: React.FC<{l: number}> = ({l}) => (
-  <>
-    <div
-      style={{
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        top: 110,
-        textAlign: 'center',
-        fontFamily: FONT.mono,
-        fontSize: 26,
-        color: COLOR.textFaint,
-        opacity: ease(l, 0, 18),
-      }}
-    >
-      同类 Agent 对照
-    </div>
-
-    <div
-      style={{
-        position: 'absolute',
-        left: 90,
-        right: 90,
-        top: 250,
-        display: 'flex',
-        gap: 26,
-      }}
-    >
-      {BOARD.map((b, i) => {
-        const a = ease(l, 8 + i * 14, 30 + i * 14);
-        const hi = b.who === 'lumina';
-        return (
-          <div
-            key={b.who}
-            style={{
-              flex: 1,
-              height: 520,
-              padding: '34px 32px',
-              borderRadius: 16,
-              border: `2px solid ${hi ? COLOR.accent : COLOR.border}`,
-              background: hi ? rgba(COLOR.accent, 0.08) : COLOR.panel,
-              opacity: a,
-              transform: rise(a, 14),
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-              }}
-            >
-              <span
-                style={{width: 14, height: 14, borderRadius: 4, background: b.c}}
-              />
-              <span
-                style={{
-                  fontFamily: FONT.mono,
-                  fontSize: 30,
-                  color: COLOR.text,
-                  letterSpacing: 1,
-                }}
-              >
-                {NAMES[b.who]}
-              </span>
-            </div>
-
-            <div
-              style={{
-                marginTop: 28,
-                fontSize: 26,
-                lineHeight: 1.7,
-                color: COLOR.textDim,
-              }}
-            >
-              {b.d}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  </>
-);
 
 // ---------------------------------------------------------------- ② 黑盒
 
@@ -447,9 +341,14 @@ const DshStage: React.FC<{l: number}> = ({l}) => {
 // ---------------------------------------------------------------- ④ Lumina
 
 const LUMINA_ROWS = [
-  {k: '改流程', v: '改 SOP 就行，不用写代码'},
-  {k: '加插件', v: '插件独立进程，崩了不带走宿主'},
-  {k: '看全程', v: '每个节点的输入输出都摆在你面前'},
+  {k: '尝试各种Agent设计', v: '改 SOP 就行，不用碰一行代码'},
+  {k: '重复操作流程化', v: '相比skills，SOP流可以将固定流程模板化，思维引导链模板化'},
+  {k: '用现成的界面', v: '不重做 UI插件 —— 直接把你现有的页面注册成Lumina的工具'},
+  {k: '接自己的工具', v: '能改业务系统前端代码，就引入lumina注册工具的npm包, 注册工具；不会就 Lua 包一层浏览器自动化'},
+  {k: '工具定义能力更强', v: '参数可视化html模板、参数单行文字模板、预执行、结果的 HTML 渲染模板，你可以清楚的看到每个工具的输入输出'},
+  {k: '上下文自己管', v: '哪条留、哪条删、哪条压缩，压缩和简写窗口在哪里，都可以由你定'},
+  {k: '策略你说了算', v: '放不放行、危险怎么拦，一条条写死；模式随时切换'},
+  {k: '跑不崩', v: '工具是注册进来的，不是塞进宿主 —— 没有插件崩溃这回事'},
 ];
 
 const LuminaStage: React.FC<{l: number}> = ({l}) => (
@@ -472,39 +371,35 @@ const LuminaStage: React.FC<{l: number}> = ({l}) => (
       style={{
         position: 'absolute',
         left: 96,
-        top: 260,
+        top: 210,
         width: 1720,
         display: 'flex',
         flexDirection: 'column',
-        gap: 20,
+        gap: 14,
       }}
     >
       {LUMINA_ROWS.map((r, i) => {
-        const a = ease(l, 8 + i * 26, 32 + i * 26);
+        const a = ease(l, 8 + i * 16, 30 + i * 16);
         return (
           <div
             key={r.k}
             style={{
-              height: 108,
+              height: 104,
               display: 'flex',
               alignItems: 'center',
               gap: 28,
               padding: '0 34px',
-              borderRadius: 12,
-              border: `1px solid ${COLOR.accent}`,
-              background: rgba(COLOR.accent, 0.08),
               opacity: a,
               transform: rise(a),
             }}
           >
-            <span style={{fontSize: 30, color: COLOR.text, width: 180}}>{r.k}</span>
-            <span style={{fontSize: 26, color: COLOR.textDim}}>{r.v}</span>
+            <span style={{fontSize: 28, color: COLOR.accent, width: 300}}>{r.k}</span>
+            <span style={{fontSize: 25, color: COLOR.textDim}}>{r.v}</span>
           </div>
         );
       })}
     </div>
-  </>
-);
+  </>);
 
 // ---------------------------------------------------------------- 组件
 
@@ -517,7 +412,6 @@ export const CompareDemo: React.FC = () => {
   const l = st.d;
 
   const stage =
-    cur === 'board' ? <BoardStage l={l} /> :
     cur === 'blackbox' ? <BlackboxStage l={l} /> :
     cur === 'dsh' ? <DshStage l={l} /> :
     cur === 'lumina' ? <LuminaStage l={l} /> : null;

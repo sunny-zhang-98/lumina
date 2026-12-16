@@ -329,11 +329,8 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(
 
   card('工具的风险识别，自动放行和拒绝\n都可以通过自定义规则实现', 120, {id: 'card-qa'}),
   // ── 这条限制长什么样：打开 fs_edit_file 的策略窗
-  beat(40, {type: 'policy', on: 'editor'}, {
-    hold: 20,
-  }),
-  hold(150),
-  beat(40, {type: 'policy', on: null}, {hold: 20}),
+  beat(40, {type: 'policy', on: 'editor'}),
+  beat(10, {type: 'policy', on: null}),
 
   // ═══════════════════════════ 12 改 DESIGN.md → 自动拒绝（一次只能改一行）
   toolCard('t6', 'a6-4', 'fs_edit_file  DESIGN.md', [], {
@@ -344,7 +341,7 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(
 
   // ═══════════════════════════ 13 开发完成
   beat(
-    50,
+    30,
     {
       type: 'reply',
       turnId: 't6',
@@ -356,9 +353,7 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(
         ],
       },
     },
-    {hold: 20},
   ),
-  hold(90),
   ],
 );
 

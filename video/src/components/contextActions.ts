@@ -199,7 +199,13 @@ export type Action =
   /** 流程弹窗开 / 关（点流程行上那个编辑按钮） */
   | {type: 'flowModal'; on: boolean}
   /** 弹窗里的图开始横向滑动。只记起始帧，滑到哪由场景按帧算 */
-  | {type: 'modalPan'};
+  | {type: 'modalPan'}
+  /**
+   * 字幕：画面下方的一句话。**不进 state**（不改任何东西），
+   * 但它是时间线上的一步 —— 自己占满 frames，走完才轮到下一步。
+   * 这样它就不会被后面的镜头动作盖掉。
+   */
+  | {type: 'caption'; text: string};
 
 /** 模式 = 工具集。同一时刻只有一个在跑，随时可切，且不导致上下文缓存失效 */
 export type ModeId = 'req' | 'auto';
@@ -463,11 +469,14 @@ export const reduce = (s: ContextState, a: Action, at = 0): ContextState => {
       return goTo(s, a.id, at);
 
     case 'advance': {
-      // 沿这条分支往前走一格；走到头就不动
+      // 沿这条分支往前走一格；走到头（末端节点没有出边）
+      // 就**自动回到开始节点** —— 这是引擎行为，图上不画回边
       const chain = branchChain(s.current);
       const i = chain.findIndex((n) => n.id === s.current);
       const nx = chain[i + 1];
-      return nx ? goTo(s, nx.id, at) : s;
+      if (nx) return goTo(s, nx.id, at);
+      // 回到开始节点：nodeAt 覆盖成新帧，待选卡片跟着重新错开进场
+      return goTo(s, START_NODE, at);
     }
 
     case 'flowModal':
@@ -475,6 +484,10 @@ export const reduce = (s: ContextState, a: Action, at = 0): ContextState => {
 
     case 'modalPan':
       return {...s, modalPanAt: at};
+
+    // 字幕不改 state：它只是时间线上的一段，画面由场景按帧画
+    case 'caption':
+      return s;
   }
 };
 

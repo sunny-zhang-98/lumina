@@ -313,7 +313,7 @@ const demo = (i: number): React.ReactNode => {
   if (i === 0)
     return (
       <div style={card}>
-        <Kicker en="paramsText" zh="简写模板" />
+        <Kicker en="paramsText" zh="参数简单可视化" />
         <div style={{fontFamily: FONT.mono, fontSize: 19, color: COLOR.text}}>
           请年假 <Em>3</Em> 天，从 <Em>6/3</Em> 起
         </div>
@@ -368,7 +368,7 @@ const demo = (i: number): React.ReactNode => {
     );
   return (
     <div style={card}>
-      <Kicker en="viewHtml" zh="视图渲染" />
+      <Kicker en="viewHtml" zh="结果渲染" />
       <Bar color={COLOR.accentGreen}>
         <span style={{fontSize: 20, fontWeight: 700, color: COLOR.text}}>已创建</span>
         <Em color={COLOR.accentGreen}>OA-20240603-1024</Em>

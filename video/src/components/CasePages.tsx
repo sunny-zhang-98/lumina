@@ -6,6 +6,7 @@
 import React from 'react';
 import {interpolate} from 'remotion';
 import {COLOR, EASE, FONT} from '../theme';
+import {BrowserFrame} from './kit';
 import type {Case} from './toolSdkActions';
 
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
@@ -18,37 +19,19 @@ const rgba = (hex: string, a: number) => {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 };
 
-const Win: React.FC<{title: string; children: React.ReactNode}> = ({title, children}) => (
-  <div
-    style={{
-      width: '100%',
-      height: '100%',
-      display: 'flex',
-      flexDirection: 'column',
-      borderRadius: 14,
-      border: `1.5px solid ${COLOR.border}`,
-      background: COLOR.bgSoft,
-      overflow: 'hidden',
-    }}
+const Win: React.FC<{title: string; url: string; children: React.ReactNode}> = ({
+  title,
+  url,
+  children,
+}) => (
+  <BrowserFrame
+    style={{width: '100%', height: '100%'}}
+    tabTitle={title}
+    tabApp="OA 协同办公"
+    url={url}
   >
-    <div
-      style={{
-        height: 46,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        padding: '0 20px',
-        borderBottom: `1px solid ${COLOR.border}`,
-        background: COLOR.surface2,
-        fontSize: 18,
-        color: COLOR.textDim,
-      }}
-    >
-      <span style={{width: 8, height: 8, borderRadius: 999, background: COLOR.accentGreen}} />
-      {title}
-    </div>
     <div style={{flex: 1, padding: '18px 20px', overflow: 'hidden'}}>{children}</div>
-  </div>
+  </BrowserFrame>
 );
 
 // ── 数据筛选 ────────────────────────────────────────────────────────────
@@ -60,7 +43,7 @@ const TablePage: React.FC<{c: Case; lt: number}> = ({c, lt}) => {
   const fadeP = clamp01((lt - 42) / 18);
 
   return (
-    <Win title={c.win}>
+    <Win title={c.win} url={c.url}>
       <div
         style={{
           display: 'flex',
@@ -130,7 +113,7 @@ const DetailPage: React.FC<{c: Case; lt: number}> = ({c, lt}) => {
   const bodyIn = ease((lt - 28) / 16);
 
   return (
-    <Win title={c.win}>
+    <Win title={c.win} url={c.url}>
       <div style={{display: 'flex', gap: 22}}>
         <div style={{width: 300, display: 'flex', flexDirection: 'column', gap: 10}}>
           {files.map((f, i) => {
@@ -185,7 +168,7 @@ const DetailPage: React.FC<{c: Case; lt: number}> = ({c, lt}) => {
 // ── 填文案 ──────────────────────────────────────────────────────────────
 
 const FormPage: React.FC<{c: Case; lt: number}> = ({c, lt}) => (
-  <Win title={c.win}>
+  <Win title={c.win} url={c.url}>
     {(c.lines ?? []).map((l, i) => {
       const [label, ...rest] = l.split('|');
       const value = rest.join('|');
@@ -222,7 +205,7 @@ const FormPage: React.FC<{c: Case; lt: number}> = ({c, lt}) => (
 // ── 填大纲 ──────────────────────────────────────────────────────────────
 
 const OutlinePage: React.FC<{c: Case; lt: number}> = ({c, lt}) => (
-  <Win title={c.win}>
+  <Win title={c.win} url={c.url}>
     {(c.lines ?? []).map((l, i) => {
       const p = ease((lt - 14 - i * 14) / 14);
       return (
@@ -257,7 +240,7 @@ const OutlinePage: React.FC<{c: Case; lt: number}> = ({c, lt}) => (
 // ── 填钩子 ──────────────────────────────────────────────────────────────
 
 const HooksPage: React.FC<{c: Case; lt: number}> = ({c, lt}) => (
-  <Win title={c.win}>
+  <Win title={c.win} url={c.url}>
     <div style={{display: 'flex', flexDirection: 'column', gap: 12}}>
       {(c.lines ?? []).map((l, i) => {
         const p = ease((lt - 14 - i * 16) / 14);

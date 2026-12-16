@@ -43,7 +43,13 @@ video/
     sfx.ts       代码合成音效（data URI）
     sfxTrack.ts  story → 音效时刻表（自动推导）
     scenes/      每章一个组件 + index.ts 注册表
+      PreviewSop.tsx        预览 1/5 · SOP 流（React Flow 画的流程图）
+      PreviewPolicy.tsx     预览 2/5 · 工具放行策略化（两页翻）
+      PreviewRegistry.tsx   预览 3/5 · 反向工具注册（MCP vs Lumina 对照）
+      PreviewWrap.tsx       预览 4/5 · 内置工具包装（命令行 → Lua 工具）
+      PreviewContext.tsx    预览 5/5 · 手动上下文管理（删/简写/保留）
     components/  可复用积木 + 各状态机 reducer
+      PreviewShell.tsx      5 个预览场景共用的版式（顶部一行标题 + 铺满区）
 ```
 
 ---
@@ -145,7 +151,19 @@ state 是纯数据 + 时间戳。`reduce(s, action, at)` 是唯一改法。
 `timeline.ts` 的 `CHAPTERS` 每章只写 `seconds`；帧数由 `chapterFrames()` 从各章导出的 `*_FRAMES`（= `STORY.frames`）取。
 `frames` 字段已不再手写 —— 章节时长跟 story 自动对齐。
 
-10 章：OpeningTitle / OpeningDemo / ModeFlowDemo / ToolSdkDemo / LuaPackDemo / VSCodeDemo / SopDemo / ExperienceDemo / CompareDemo / OutroDemo。
+片头之后是 5 个「快速预览」场景（各 150 帧，一屏讲一件事，先告诉观众这玩意儿跟他有啥关系）：
+
+| 场景 | 内容 |
+|---|---|
+| `PreviewSop` | SOP 流：主链推进 + 三个用户节点各自展开分支（用 React Flow 画） |
+| `PreviewPolicy` | 工具放行策略化：按目录限「一次最多改几行」，两页翻 |
+| `PreviewRegistry` | 反向工具注册：MCP（Agent 去连）vs Lumina（前端标签页注册过来） |
+| `PreviewWrap` | 内置工具包装：一串命令包成一个 Lua 工具，一次放行 |
+| `PreviewContext` | 手动上下文管理：删 / 简写 / 保留，逐条标记 |
+
+其余章节：OpeningTitle / OpeningDemo / ModeFlowDemo / ToolSdkDemo / LuaPackDemo / VSCodeDemo / SopDemo / CompareDemo / OutroDemo。
+
+**预览场景共用 `components/PreviewShell.tsx`**：标题轻放顶部，其余铺满。**没有卡片外壳**。
 
 
 ---

@@ -7,9 +7,9 @@ import {accumulate, overrideSegs} from './seg';
 
 /** 点击：.move → .hover → .press */
 export const CLICK_SEG = [
-  {name: 'move', frames: 42},
-  {name: 'hover', frames: 30},
-  {name: 'press', frames: 10},
+  {name: 'move', frames: 10},
+  {name: 'hover', frames: 20},
+  {name: 'press', frames: 5},
 ];
 
 /**
@@ -17,9 +17,9 @@ export const CLICK_SEG = [
  * 没有 hover —— 手是「一按住就走」，不是停在按钮上想一会儿
  */
 export const DRAG_SEG = [
-  {name: 'move', frames: 42},
-  {name: 'press', frames: 10},
-  {name: 'hold', frames: 60},
+  {name: 'move', frames: 6},
+  {name: 'press', frames: 5},
+  {name: 'hold', frames: 6},
   // 抬手：刚一松开就交给下一步（长了下巴里会看成「停住了」）
   {name: 'release', frames: 6},
 ];

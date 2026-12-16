@@ -331,6 +331,15 @@ const parentOf = (id: string): string | undefined =>
   FLOW_EDGES.find((e) => e.to === id)?.from;
 
 /**
+ * 末端节点：没有出边的节点。
+ *
+ * 设计上**不给末端节点画一条「回开始」的边** —— 每个末端都往开始连一根线，
+ * 图会乱成一团。真相是「走到末端就自动回到开始节点」：这是引擎的行为，
+ * 不是图上的边。所以这里只给一个判定，reducer 拿它决定 advance 的落点。
+ */
+export const isTerminal = (id: string): boolean => nextNodes(id).length === 0;
+
+/**
  * 当前节点所在的那条分支：从最近的 user_talk 后面那个节点起，
  * 一直走到下一个 user_talk（含），或者走到头。自己就是 user_talk 时返回空。
  */

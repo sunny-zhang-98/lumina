@@ -48,19 +48,18 @@
   border-color: var(--ctx-mark);
 }
 
-/* 被简写：虚线框 + 灰字，一眼看出「这条只剩几句话了」。
+/* 被简写：不换背景、不加框，只把字色往浅里放一层 —— 一眼看出「这条只剩几句话了」。
    简写块按整行铺开 —— 里面是一行一个工具调用，窄了会折成一堆短行 */
 .ctx-msg__bubble--brief {
-  border: 1px dashed var(--ctx-accent-warm);
-  background: transparent;
-  opacity: 0.85;
   width: 100%;
   max-width: 100%;
   align-self: stretch;
+  /* 简写块是中性的 —— 不管原来是用户还是助手，都统一用助手气泡的底色 */
+  background: var(--ctx-bubble-assistant);
 }
 
 .ctx-msg__bubble--brief .ctx-msg__line {
-  color: var(--ctx-text-dim);
+  color: var(--ctx-text-faint);
   font-family: var(--ctx-mono);
   font-size: 39px;
 }

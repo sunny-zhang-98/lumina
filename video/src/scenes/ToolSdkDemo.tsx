@@ -2,10 +2,8 @@
 //
 //   ① npm i → definePlugin 一个工具定义（简写 / 预览 / 审核归属 / 视图渲染）
 //   ② 页面连到 Lumina → 每个标签页一份实例 → 在模式里勾上
-//   ③ MCP 的反例：一个服务，多个 Agent 去连它
-//   ④ 跑一遍：预览 → 业务系统审核 → 值落进表单 → 提交 → 回执
-//   ⑤ 看当前内容 → 三条建议 → 改写
-//   ⑥ 快切：筛数据 / 打开内容 / 文案 / 大纲 / 钩子
+//   ③ 跑一遍：量化研究 —— 查因子 → 裁冲突 → 生成策略与回测
+//   ④ 快切：筛股票 / 打开数据 / 写方案 / 拆调仓 / 起产品名
 
 import React from 'react';
 import {AbsoluteFill, useCurrentFrame} from 'remotion';
@@ -14,19 +12,33 @@ import {ToolSdk} from '../components/ToolSdk';
 import {StorySfx} from '../components/StorySfx';
 import {COLOR, FONT} from '../theme';
 import {makeStory, pause} from '../timeline/timeline';
+import {
+  CASES_FRAMES,
+  NPM_FRAMES,
+  OUTRO_FRAMES,
+  W_CONNECT_FRAMES,
+  W_MODE_FRAMES,
+  W_TABS_FRAMES,
+  W_WORLD_FRAMES,
+} from '../components/toolSdkSegs';
+import {
+  BUILD_FRAMES,
+  COMPOSE_FRAMES,
+  LOOKUP_FRAMES,
+} from '../components/quantSegs';
 
 export const TOOLSDK_STORY = makeStory(null, (s) => s, {}, [
-  pause(150, {id: 'npm'}),
+  pause(NPM_FRAMES, {id: 'npm'}),
   pause(TOOLSPEC_FRAMES, {id: 'define'}),
-  pause(110, {id: 'world'}),
-  pause(180, {id: 'connect'}),
-  pause(200, {id: 'tabs'}),
-  pause(150, {id: 'mode'}),
-  pause(230, {id: 'mcp'}),
-  pause(620, {id: 'run'}),
-  pause(520, {id: 'peek'}),
-  pause(560, {id: 'cases'}),
-  pause(170, {id: 'outro'}),
+  pause(W_WORLD_FRAMES, {id: 'world'}),
+  pause(W_CONNECT_FRAMES, {id: 'connect'}),
+  pause(W_TABS_FRAMES, {id: 'tabs'}),
+  pause(W_MODE_FRAMES, {id: 'mode'}),
+  pause(LOOKUP_FRAMES, {id: 'lookup'}),
+  pause(COMPOSE_FRAMES, {id: 'compose'}),
+  pause(BUILD_FRAMES, {id: 'build'}),
+  pause(CASES_FRAMES, {id: 'cases'}),
+  pause(OUTRO_FRAMES, {id: 'outro'}),
 ]);
 
 export const TOOLSDK_DEMO_FRAMES = TOOLSDK_STORY.frames;

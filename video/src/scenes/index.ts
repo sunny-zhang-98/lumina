@@ -3,25 +3,31 @@
 
 import type React from 'react';
 import {CompareDemo} from './CompareDemo';
-import {ExperienceDemo} from './ExperienceDemo';
 import {LuaPackDemo} from './LuaPackDemo';
 import {ModeFlowDemo} from './ModeFlowDemo';
 import {OpeningDemo} from './OpeningDemo';
 import {OpeningTitle} from './OpeningTitle';
 import {OutroDemo} from './OutroDemo';
+import {PreviewContext} from './PreviewContext';
+import {PreviewPolicy} from './PreviewPolicy';
+import {PreviewRegistry} from './PreviewRegistry';
+import {PreviewSop} from './PreviewSop';
+import {PreviewWrap} from './PreviewWrap';
 import {SopDemo} from './SopDemo';
 import {ToolSdkDemo} from './ToolSdkDemo';
-import {VSCodeDemo} from './VSCodeDemo';
 
 export const SCENES: Record<string, React.FC> = {
   OpeningTitle,
+  PreviewSop,
+  PreviewPolicy,
+  PreviewRegistry,
+  PreviewWrap,
+  PreviewContext,
   OpeningDemo,
   ModeFlowDemo,
   ToolSdkDemo,
   LuaPackDemo,
-  VSCodeDemo,
   SopDemo,
-  ExperienceDemo,
   CompareDemo,
   OutroDemo,
 };

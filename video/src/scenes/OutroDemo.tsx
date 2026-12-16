@@ -18,6 +18,7 @@ const LINES = [
   '关于这个项目，我还有很多灵感和设计没有落地',
   '我想实现它们，但我缺一份支撑我做下去的动力',
   '所以我把它开源出来，希望得到大家的认可和支持',
+  '也想找到志同道合的朋友，一起把它做得更好',
 ];
 
 // 原来是手写绝对帧（T_LINE / T_DIM / T_FINAL），现在改回 story：
@@ -29,12 +30,12 @@ const OUTRO_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {
 };
 
 export const OUTRO_STORY = makeStory<null, Action>(null, (s) => s, OUTRO_DEFS, [
-  {id: 'line0', frames: 120, type: 'go'},
-  {id: 'line1', frames: 120, type: 'go'},
-  {id: 'line2', frames: 120, type: 'go'},
-  pause(40, {id: 'dim'}),
+  {id: 'line0', frames: 40, type: 'go'},
+  {id: 'line1', frames: 40, type: 'go'},
+  {id: 'line2', frames: 40, type: 'go'},
+  {id: 'line3', frames: 40, type: 'go'},
+  pause(20, {id: 'dim'}),
   pause(40, {id: 'final'}),
-  pause(180, {id: 'hold'}),
 ]);
 
 export const OUTRO_DEMO_FRAMES = OUTRO_STORY.frames;
@@ -55,7 +56,7 @@ export const OutroDemo: React.FC = () => {
           position: 'absolute',
           left: 0,
           right: 0,
-          top: 200,
+          top: 140,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
