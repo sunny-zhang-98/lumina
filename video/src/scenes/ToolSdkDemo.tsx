@@ -11,43 +11,34 @@ import React from 'react';
 import {AbsoluteFill, useCurrentFrame} from 'remotion';
 import {ToolSdk} from '../components/ToolSdk';
 import {StorySfx} from '../components/StorySfx';
-import {EMPTY_SDK, reduce, STEP} from '../components/toolSdkActions';
 import {COLOR, FONT} from '../theme';
-import {makeStory} from '../story';
+import {makeStory, pause} from '../timeline/timeline';
 
-export const TOOLSDK_STORY = makeStory(EMPTY_SDK, reduce, [
-  {dur: 100, action: {type: 'go', step: STEP.npm}},
-  {
-    dur: 420,
-    action: {type: 'go', step: STEP.define},
-  },
-  {dur: 110, action: {type: 'go', step: STEP.world}},
-  {
-    dur: 180,
-    action: {type: 'go', step: STEP.connect},
-  },
-  {dur: 200, action: {type: 'go', step: STEP.tabs}},
-  {dur: 150, action: {type: 'go', step: STEP.mode}},
-  {dur: 230, action: {type: 'go', step: STEP.mcp}},
-  {dur: 620, action: {type: 'go', step: STEP.run}},
-  {dur: 520, action: {type: 'go', step: STEP.peek}},
-  {
-    dur: 560,
-    action: {type: 'go', step: STEP.cases},
-  },
-  {dur: 170, action: {type: 'go', step: STEP.outro}},
+export const TOOLSDK_STORY = makeStory(null, (s) => s, {}, [
+  pause(150, {id: 'npm'}),
+  pause(420, {id: 'define'}),
+  pause(110, {id: 'world'}),
+  pause(180, {id: 'connect'}),
+  pause(200, {id: 'tabs'}),
+  pause(150, {id: 'mode'}),
+  pause(230, {id: 'mcp'}),
+  pause(620, {id: 'run'}),
+  pause(520, {id: 'peek'}),
+  pause(560, {id: 'cases'}),
+  pause(170, {id: 'outro'}),
 ]);
 
 export const TOOLSDK_DEMO_FRAMES = TOOLSDK_STORY.frames;
 
 export const ToolSdkDemo: React.FC = () => {
   const frame = useCurrentFrame();
-  const state = TOOLSDK_STORY.state(frame);
+  const seg = TOOLSDK_STORY.now(frame);
+  const id = (seg.step as unknown as {id: string}).id;
 
   return (
     <AbsoluteFill style={{backgroundColor: COLOR.bg, color: COLOR.text, fontFamily: FONT.family}}>
-      <ToolSdk state={state} time={frame} />
-      <StorySfx story={TOOLSDK_STORY} />
+      <ToolSdk seg={id} t={seg.d} />
+      <StorySfx story={TOOLSDK_STORY} defs={{}} />
     </AbsoluteFill>
   );
 };

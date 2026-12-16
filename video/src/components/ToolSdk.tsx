@@ -18,7 +18,6 @@ import {
   STEP,
   TOOLS,
   USER_TYPING,
-  type ToolSdkState,
 } from './toolSdkActions';
 
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
@@ -934,19 +933,11 @@ const Outro: React.FC<{t: number}> = ({t}) => (
 
 // ── 总装 ────────────────────────────────────────────────────────────────
 
-export const ToolSdk: React.FC<{state: ToolSdkState; time: number}> = ({
-  state,
-  time,
-}) => {
-  const t = time - state.since;
-  const step = state.step;
-  const inWorld =
-    step === STEP.world ||
-    step === STEP.connect ||
-    step === STEP.tabs ||
-    step === STEP.mode ||
-    step === STEP.run ||
-    step === STEP.peek;
+const WORLD_SEGS = new Set(['world', 'connect', 'tabs', 'mode', 'run', 'peek']);
+
+export const ToolSdk: React.FC<{seg: string; t: number}> = ({seg, t}) => {
+  const step = STEP[seg as keyof typeof STEP];
+  const inWorld = WORLD_SEGS.has(seg);
 
   return (
     <div style={{position: 'absolute', inset: 0, fontFamily: FONT.family, color: COLOR.text}}>

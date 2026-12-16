@@ -11,7 +11,7 @@ import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {COLOR, EASE, FONT} from '../theme';
 import {StorySfx} from '../components/StorySfx';
-import {makeStory} from '../story';
+import {makeStory, type ActionDef} from '../timeline/timeline';
 
 const CLAMP = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 const ease = (t: number, a: number, b: number) =>
@@ -30,23 +30,15 @@ const reduce = (_s: State, a: Action, at = 0): State => ({step: a.step, since: a
 
 const S = {who: 0, loop: 1, tree: 2, back: 3} as const;
 
-export const EXP_STORY = makeStory(EMPTY, reduce, [
-  {
-    dur: 220,
-    action: {type: 'go', step: S.who},
-  },
-  {
-    dur: 330,
-    action: {type: 'go', step: S.loop},
-  },
-  {
-    dur: 330,
-    action: {type: 'go', step: S.tree},
-  },
-  {
-    dur: 240,
-    action: {type: 'go', step: S.back},
-  },
+export const EXP_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {
+  go: {frames: 0, sfx: null},
+};
+
+export const EXP_STORY = makeStory<State, Action>(EMPTY, reduce, EXP_DEFS, [
+  {id: 'who', frames: 220, type: 'go', step: S.who},
+  {id: 'loop', frames: 330, type: 'go', step: S.loop},
+  {id: 'tree', frames: 330, type: 'go', step: S.tree},
+  {id: 'back', frames: 240, type: 'go', step: S.back},
 ]);
 
 export const EXP_DEMO_FRAMES = EXP_STORY.frames;
@@ -335,14 +327,13 @@ const TreeStage: React.FC<{l: number; back?: boolean; bl?: number}> = ({
 
 export const ExperienceDemo: React.FC = () => {
   const frame = useCurrentFrame();
-  const state = EXP_STORY.state(frame);
-
-  const idx = EXP_STORY.index(frame);
-  const local = frame - (EXP_STORY.starts[idx] ?? 0);
-  const capIn = interpolate(local, [0, 10], [0, 1], CLAMP);
   const fadeIn = interpolate(frame, [0, 15], [0, 1], CLAMP);
 
-  const l = Math.max(0, frame - state.since);
+  const at = (id: string) => EXP_STORY.at(id);
+  const now = EXP_STORY.now(frame);
+  const cur = (now.step as {id?: string}).id;
+  // 这一步的相对帧（0 = 这一步起点）
+  const l = now.d;
 
   const aLeft = ease(l, 4, 26);
   const strike = ease(l, 30, 60);
@@ -350,7 +341,7 @@ export const ExperienceDemo: React.FC = () => {
 
   return (
     <AbsoluteFill style={{backgroundColor: COLOR.bg, opacity: fadeIn, overflow: 'hidden'}}>
-      {state.step === S.who ? (
+      {cur === 'who' ? (
         <div
           style={{
             position: 'absolute',
@@ -382,16 +373,17 @@ export const ExperienceDemo: React.FC = () => {
         </div>
       ) : null}
 
-      {state.step === S.loop ? <LoopStage l={l} /> : null}
-      {state.step === S.tree ? <TreeStage l={l} /> : null}
-      {state.step === S.back ? (
+      {cur === 'loop' ? <LoopStage l={l} /> : null}
+      {cur === 'tree' ? <TreeStage l={l} /> : null}
+      {cur === 'back' ? (
         <div style={{position: 'absolute', inset: 0, opacity: ease(l, 0, 12)}}>
-          <TreeStage l={l + 330} back bl={l} />
+          {/* 复用已经长好的那棵树：把 tree 那步的时长接在后面 */}
+          <TreeStage l={l + at('tree').dur} back bl={l} />
         </div>
       ) : null}
 
       {/* 字幕 */}
-      <StorySfx story={EXP_STORY} />
+      <StorySfx story={EXP_STORY} defs={EXP_DEFS} />
     </AbsoluteFill>
   );
 };

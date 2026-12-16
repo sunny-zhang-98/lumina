@@ -16,11 +16,13 @@
 
 .ctx-flowbar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 18px;
   margin-bottom: 24px;
   font-size: 36px;
+  /* 只往右排，一行到底；超出就裁掉，不换行 */
+  overflow: hidden;
 }
 
 /* 编辑流程：钉在行首的小方块图标，同 .flow-edit */
@@ -43,6 +45,10 @@
 
 .ctx-flowedit--pressed {
   background: color-mix(in srgb, var(--ctx-accent) 18%, transparent);
+}
+
+.ctx-flowbar > * {
+  flex-shrink: 0;
 }
 
 .ctx-flowhint {

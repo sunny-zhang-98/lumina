@@ -7,10 +7,130 @@ import type {
   TurnId,
   Windows,
 } from './ContextCompare';
-import {CLICK_SETTLE} from '../timing';
 import {START_NODE, branchChain, nodeOf} from './flowGraph';
 
-export {CLICK_SETTLE};
+// ---------------------------------------------------------------- 处置判定（本地一份）
+//
+// 这里**不能**从 ./ContextCompare 引 turnDisposition ——
+// ContextCompare.tsx 反过来又 import 本文件的 parseTarget / ContextState，
+// 形成循环依赖，模块初始化时会炸
+// `Cannot access 'turnDisposition' before initialization`。
+//
+// 所以这段纯函数在本文件留一份。口径和 ContextCompare.tsx 里那份逐字一致，
+// 改一边记得同步另一边（都是纯函数，没有任何依赖）。
+
+/** 一轮的默认处置（无手动标记时）：≤from 排除，≤summarize 简写，其余原文 */
+const winDisposition = (no: number, w: Windows): 'exclude' | 'brief' | 'keep' =>
+  no <= w.from ? 'exclude' : no <= w.summarize ? 'brief' : 'keep';
+
+/** 一轮的处置：只看锚点标记，没标记走窗口 */
+const turnDisposition = (
+  anchorMark: ContextMark | undefined,
+  no: number,
+  w: Windows,
+): 'keep' | 'exclude' | 'brief' => {
+  switch (anchorMark) {
+    case 'keep':
+      return 'keep';
+    case 'exclude':
+      return 'exclude';
+    case 'summarize':
+      return 'brief';
+    default:
+      return winDisposition(no, w);
+  }
+};
+
+// ---------------------------------------------------------------- 上下文用量
+//
+// 全片只有这一处算「上下文现在还占多少」。
+//
+// 口径：
+//   · 默认按各轮的处置（disposition）算：原文 = 全文估算，简写 = 只算简写产物，
+//     排除 = 0
+//   · 助手连续干活（work）按调用次数单独计，每条工具调用算 TOKENS_PER_CALL
+//   · 数值是「估算」不是真实 tokenizer，视频只要量级对、变化可见
+//
+// 口径函数纯函数、只看 state，画面那一层按帧调它就能得到数字。
+
+/** 一条工具调用的估算 token */
+export const TOKENS_PER_CALL = 190;
+/** 一轮的固定开销（指令头 / 角色标记之类） */
+export const TOKENS_PER_TURN = 60;
+/** 简写产物的体量比：压成一行后大约是原文的 12% */
+export const BRIEF_RATIO = 0.12;
+
+/** 一轮的估算 token。处置变了数字就在这两者之间跳（keep 也按原文算） */
+export const turnTokens = (
+  t: ContextTurn,
+  marks: MsgMarks,
+  w: Windows,
+): {kind: 'original' | 'brief' | 'exclude'; tokens: number} => {
+  const kind = turnDisposition(marks[t.userId], t.no, w);
+  if (kind === 'exclude') return {kind, tokens: 0};
+  if (kind === 'brief') return {kind, tokens: tokensOfTurn(t) * BRIEF_RATIO};
+  return {kind: 'original', tokens: tokensOfTurn(t)};
+};
+
+/** 文本按字数估 token：中文一字约 3、英文按字符算 */
+export const tokensOfText = (s: string): number => s.length * 3;
+
+/** 一轮自身的 token（原文口径，不含 work 的调用） */
+export const tokensOfTurn = (t: ContextTurn): number =>
+  tokensOfText(t.user) + t.replies.length * 240 + TOKENS_PER_TURN;
+
+/**
+ * 全片唯一的「上下文用量」口径。
+ *
+ *   total = 各轮当前处置的估算 token 之和
+ *         + 助手连续干活（work）按已跑完的调用次数折算
+ *
+ * 排除的轮是 0：这就是「点排除，数字掉下去」的来源。
+ * 简写的轮只剩简写产物那一点：掉得比排除少，但同样看得见。
+ * time 给了就按「跑到哪一帧」折算 work 的调用次数，不给就按跑完算。
+ */
+export const contextUsage = (
+  state: Pick<ContextState, 'turns' | 'marks' | 'windows'>,
+  time = Number.POSITIVE_INFINITY,
+): {total: number; saved: number} => {
+  let total = 0;
+  let saved = 0;
+
+  for (const t of state.turns) {
+    const {kind, tokens} = turnTokens(t, state.marks, state.windows);
+    const full = tokensOfTurn(t);
+    total += tokens;
+    saved += Math.max(0, full - tokens);
+
+    // —— 助手连续干活（work）那一大坨
+    //
+    // bulk 不在 replies 里（它只是「跑了多少次」的数字），turnTokens 看不到它，
+    // 所以处置必须在这儿再判一次：排除 = 0，简写 = 只剩简写产物那 12%，
+    // 否则点了简写/排除，这 26k 一动不动 —— 数字就不掉。
+    if (t.bulk) {
+      const p = Math.min(
+        1,
+        Math.max(0, (time - t.bulk.from) / Math.max(1, t.bulk.to - t.bulk.from)),
+      );
+      const calls = Math.round(t.bulk.count * p);
+      const done = calls * TOKENS_PER_CALL;
+      const rest = (t.bulk.count - calls) * TOKENS_PER_CALL;
+      if (kind === 'exclude') {
+        // 整轮不进上下文：已经跑过的也归到「省下的」里
+        saved += done + rest;
+      } else if (kind === 'brief') {
+        // 整轮压成一行：调用清单留个 12%
+        total += done * BRIEF_RATIO;
+        saved += done * (1 - BRIEF_RATIO) + rest;
+      } else {
+        total += done;
+        saved += rest;
+      }
+    }
+  }
+
+  return {total, saved};
+};
 
 // 上下文手控 —— 状态机。
 //
@@ -25,6 +145,8 @@ export {CLICK_SETTLE};
 export type Action =
   /** 开一轮：轮 id、序号、用户消息 id 和文本都在这里定好 */
   | {type: 'send'; id: TurnId; no: number; userId: MsgId; user: string}
+  /** 用户在输入框里逐字打一条消息。不改消息列表，只喂输入框的打字机 */
+  | {type: 'typing'; user: string}
   /** 一条助手消息：内容跟着动作进去，进 state 前就带好 id */
   | {type: 'reply'; turnId: TurnId; id: MsgId; block: ContextBlock}
   /**
@@ -43,6 +165,8 @@ export type Action =
   | {type: 'stick'}
   /** 导航里选中一轮；null = 取消选择 */
   | {type: 'select'; key: TurnId | null}
+  /** 导航里拖动多选：拖的过程中每帧来一次，按走到第几帧决定选到第几个 */
+  | {type: 'drag'; keys: TurnId[]; dur: number}
   /** 导航里拖动多选 */
   | {type: 'dragSelect'; keys: TurnId[]}
   /** 导航底部的批量标记，作用于选中的轮 */
@@ -134,6 +258,8 @@ export type ContextState = {
   stick: boolean;
   /** 输入区是否展开。默认 false —— 讲到最后要接流程时才开 */
   inputBar: boolean;
+  /** 输入框正在打的一条消息：text 是全文，at 是开始打的帧。打完 send 就清掉 */
+  typing?: {text: string; at: number};
   /** 输入框下面那行工具栏是否显示。默认 false —— 只有 ModeFlowDemo 开它 */
   toolbar: boolean;
   /** 策略弹窗开着哪个。undefined = 没开 */
@@ -142,6 +268,8 @@ export type ContextState = {
   policyAt?: number;
   /** 当前激活的模式。模式 = 工具集，同一时刻只有一个；没走 switch_mode 节点前没有 */
   mode?: ModeId;
+  /** 上一个模式：刚切模式那会儿，上飘淡出要画旧名字 */
+  modePrev?: ModeId;
   /** 流程当前停在哪个节点。默认在开始节点 —— 一进门就是它 */
   current: string;
   /** 每个节点「成为当前节点」的那一帧：链路一格一格亮、待选错开进场都靠它 */
@@ -201,11 +329,14 @@ const applyMark = (
 const goTo = (s: ContextState, id: string, at: number): ContextState => {
   const n = nodeOf(id);
   if (!n) return s;
+  const cut = n.type === 'switch_mode' && n.mode && n.mode !== s.mode;
   return {
     ...s,
     current: id,
     nodeAt: {...s.nodeAt, [id]: at},
     mode: n.type === 'switch_mode' && n.mode ? n.mode : s.mode,
+    // 刚被切掉的那个模式：上飘淡出要给旧名字
+    modePrev: cut ? s.mode : s.modePrev,
   };
 };
 
@@ -214,11 +345,16 @@ export const reduce = (s: ContextState, a: Action, at = 0): ContextState => {
     case 'send':
       return {
         ...s,
+        typing: undefined,
         turns: [
           ...s.turns,
           {id: a.id, no: a.no, userId: a.userId, user: a.user, bornFrame: at, replies: []},
         ],
       };
+
+    case 'typing':
+      // 只记「正在打哪条、从哪帧开始」，消息列表等 send 才动
+      return {...s, typing: {text: a.user, at}};
 
     case 'reply': {
       return {
@@ -266,6 +402,11 @@ export const reduce = (s: ContextState, a: Action, at = 0): ContextState => {
         bulkKeys: a.key ? s.bulkKeys : undefined,
       };
 
+    case 'drag':
+      // keys 是这一帧扫到的行（由场景按光标位置算好）；
+      // 每帧一次 reduce，所以就是「选中了几个写几个」
+      return {...s, bulkKeys: [...a.keys]};
+
     case 'dragSelect':
       return {...s, bulkKeys: [...a.keys]};
 
@@ -302,7 +443,6 @@ export const reduce = (s: ContextState, a: Action, at = 0): ContextState => {
 
     case 'review':
       return {...s, reviews: {...s.reviews, [a.id]: a.verdict}};
-
     case 'inputBar':
       // 输入区一展开，流程从头开始：默认停在开始节点
       return a.on
@@ -337,34 +477,6 @@ export const reduce = (s: ContextState, a: Action, at = 0): ContextState => {
       return {...s, modalPanAt: at};
   }
 };
-
-/** 从空状态依次执行。消息的出生帧 = 它进来那一刻动作的 at */
-export const replay = (done: TimedAction[]): ContextState =>
-  done.reduce((s, e) => reduce(s, e.action, e.at), EMPTY_STATE);
-
-// ---------------------------------------------------------------- 时间轴
-
-/** 带时间点的动作：at = 生效帧；target / dragTo 是鼠标要点的 data-click 值 */
-export type TimedAction = {
-  at: number;
-  action: Action;
-  target?: string;
-  dragTo?: string;
-};
-
-/**
- * 鼠标从「开始移动」到「按下生效」要走的帧数（定义在 timing.ts，
- * 这里 re-export 保持老的引用路径可用）。
- */
-
-/**
- * 取 time 之前已生效的动作。前缀切片，所以跳帧、倒放都正确。
- *
- * 带 target 的动作要等到鼠标按下那一帧才生效 —— 否则按钮会先被点掉，
- * 鼠标飞过去时目标已经不在 DOM 里，动画直接僵住。
- */
-export const doneBy = (flow: TimedAction[], time: number): TimedAction[] =>
-  flow.filter((e) => (e.target ? e.at + CLICK_SETTLE : e.at) <= time);
 
 /** `a4-0-exclude` → {key:'a4-0', mark:'exclude'}；`nav-t6` → {key:'t6'}；其它 → undefined */
 export const parseTarget = (t?: string): {key?: string; mark?: ContextMark} | undefined => {

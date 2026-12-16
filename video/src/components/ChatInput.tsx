@@ -1,4 +1,5 @@
 import React from 'react';
+import {COLOR} from '../theme';
 import {MODES} from './contextActions';
 import type {FlowChoice, FlowNode, ModeId} from './contextActions';
 import './ChatInput.css';
@@ -15,6 +16,8 @@ import './ChatInput.css';
 
 /** 输入框没内容时的提示，同 ChatView 的 inputPlaceholder 默认值 */
 const PLACEHOLDER = '输入消息，Enter 发送（# 调指令）...';
+/** 流程正在跑（停在链路上的节点）时，输入框交给流程接管 */
+const PLACEHOLDER_FLOW = '流程正在接管中…';
 
 /** 待选卡片每张错开几帧（对应真实里的 animationDelay: i * 60ms） */
 const CARD_STEP = 3;
@@ -44,8 +47,16 @@ export type ChatInputProps = {
   pressedTarget?: string;
   /** 输入框下面那行工具栏。默认不出现，只有讲模式那段才开 */
   toolbar?: boolean;
+  /** 正在打的一条消息全文；undefined = 没在打 */
+  typingText?: string;
+  /** 开始打的那一帧；undefined = 没在打 */
+  typingAt?: number;
   /** 当前模式。流程走到 switch_mode 节点自己切，人不点 */
   mode?: ModeId;
+  /** 模式刚被切了多久（帧）。undefined = 没切过 / 不在 switch_mode 节点上 */
+  modeAge?: number;
+  /** 上一个模式：切换时它要往上飘走 */
+  modePrev?: ModeId;
 };
 
 export const ChatInput: React.FC<ChatInputProps> = ({
@@ -58,7 +69,11 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   hoverTarget,
   pressedTarget,
   toolbar = false,
+  typingText,
+  typingAt,
   mode,
+  modePrev,
+  modeAge,
 }) => {
   // 整条流太长：只露当前这一格前后几格，两头用省略号
   const from = Math.max(0, cur - 1);
@@ -69,8 +84,42 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const editHover = hoverTarget === 'flow-edit';
   const editPress = pressedTarget === 'flow-edit';
 
+  // ── 打字机：从 typingAt 开始逐字出现，每字 TYPE_CPF 帧。
+  // 打完（send 清除 typing）后 textarea 回到 placeholder。
+  const TYPE_CPF = 2;
+  const typedChars =
+    typingText !== undefined && typingAt !== undefined
+      ? Math.min(typingText.length, Math.floor((time - typingAt) / TYPE_CPF))
+      : 0;
+  const typingActive =
+    typingText !== undefined && typingAt !== undefined && typedChars < typingText.length;
+  const typingValue = typingText !== undefined ? typingText.slice(0, typedChars) : '';
+  // 光标 15 帧闪一下，只打在「还在打」的时候
+  const caret = typingActive && Math.floor(time / 15) % 2 === 0 ? '|' : '';
+  const inputValue = typingText !== undefined ? `${typingValue}${caret}` : '';
+
   // 模式 = 工具集。当前那个的名字就显示在工具栏上（没走到 switch_mode 节点时是空的）
   const modeName = MODES.find((m) => m.id === mode)?.name ?? '—';
+
+  // 切模式：记分牌翻牌。
+  // 旧名字从中间往上弹一步，停在顶部 20 帧，再淡出消失；
+  // 新名字从下面往上落到卡片位置。两个名字各挪一步，方向相反。
+  const RISE_FRAMES = 18;   // 两个名字各挪一步（旧：中→上，新：下→中）
+  const HOLD_FRAMES = 20;   // 旧名字在顶部停住
+  const FADE_FRAMES = 18;    // 旧名字淡出
+  const POP_FRAMES = RISE_FRAMES + HOLD_FRAMES + FADE_FRAMES;
+  const POP_DY = 60;        // 一步的高度（px）
+  const modePopped = modeAge !== undefined && modeAge >= 0 && modeAge < POP_FRAMES;
+  // 上升进度：EASE.out，起步快、收尾慢
+  const riseRaw = modePopped ? Math.min(1, modeAge / RISE_FRAMES) : 0;
+  const riseE = 1 - (1 - riseRaw) * (1 - riseRaw);
+  // 旧名字停住之后才开始淡出
+  const fadeP = modePopped
+    ? Math.max(0, Math.min(1, (modeAge - RISE_FRAMES - HOLD_FRAMES) / FADE_FRAMES))
+    : 0;
+  // 框震一下：前 10 帧抖，振幅按帧衰减
+  const shake = modePopped && modeAge < 10 ? Math.sin(modeAge * 2.6) * (1 - modeAge / 10) * 4 : 0;
+  const modePrevName = modePrev ? (MODES.find((m) => m.id === modePrev)?.name ?? '—') : undefined;
 
   return (
     <div className="ctx-input">
@@ -159,13 +208,21 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       </div>
 
       <div className="ctx-inputbox">
-        <textarea readOnly rows={1} placeholder={PLACEHOLDER} />
+        <textarea
+          readOnly
+          rows={1}
+          value={inputValue}
+          placeholder={chain.length ? PLACEHOLDER_FLOW : PLACEHOLDER}
+        />
       </div>
 
       {/* 输入框下面那行工具栏：只画四样 —— 思考 / 模式 / 模型 / 项目路径。
           默认不出现，只有讲模式那段（ModeFlowDemo）才开 */}
       {toolbar ? (
-        <div className="ctx-tools">
+        <div
+          className="ctx-tools"
+          style={shake ? {transform: `translateY(${shake.toFixed(2)}px)`} : undefined}
+        >
           <span className="ctx-tool ctx-tool--think">
             <span className="ctx-tool__label">思考</span>
             <span className="ctx-switch">
@@ -173,7 +230,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             </span>
           </span>
 
-          {/* 模式：只是显示，点不动 —— 它是流程走到 switch_mode 节点自己切的 */}
+          {/* 模式：只是显示，点不动 —— 它是流程走到 switch_mode 节点自己切的。
+              切的那一下：旧名字往上蹦、变淡消失，新名字从下面顶上来 */}
           <span className="ctx-tool ctx-tool--mode">
             <svg
               width={30}
@@ -189,7 +247,37 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
             </svg>
             <span className="ctx-tool__label">模式</span>
-            <span className="ctx-tool__value">{modeName}</span>
+            <span className="ctx-tool__value" style={{position: 'relative', display: 'inline-block'}}>
+              {modePopped && modePrevName ? (
+                // 旧名字：从中间往上弹一步，停在顶部，再淡出
+                <span
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    whiteSpace: 'nowrap',
+                    display: 'inline-block',
+                    opacity: 1 - fadeP,
+                    transform: `translateY(${-Math.round(riseE * POP_DY)}px)`,
+                  }}
+                >
+                  {modePrevName}
+                </span>
+              ) : null}
+              {/* 新名字：从下面往上落到卡片位置 */}
+              <span
+                style={{
+                  whiteSpace: 'nowrap',
+                  display: 'inline-block',
+                  transform: modePopped
+                    ? `translateY(${Math.round((1 - riseE) * POP_DY)}px)`
+                    : undefined,
+                  opacity: modePopped ? Math.min(1, riseRaw * 1.5) : 1,
+                }}
+              >
+                {modeName}
+              </span>
+            </span>
           </span>
 
           <span className="ctx-tool ctx-tool--model">

@@ -13,7 +13,7 @@ import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {COLOR, EASE, FONT, HEIGHT, WIDTH} from '../theme';
 import {LogoMark} from '../components/LogoMark';
 import {StorySfx} from '../components/StorySfx';
-import {makeStory} from '../story';
+import {makeStory, type ActionDef} from '../timeline/timeline';
 
 const CLAMP = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 const ease = (t: number, a: number, b: number) =>
@@ -72,15 +72,19 @@ const LINES = [
 const LINES_DUR =
   (LINES.length - 1) * LINE_STEP + LINE_FADE + LINES_HOLD;
 
-export const OPENING_TITLE_STORY = makeStory(EMPTY, reduce, [
+export const OPENING_TITLE_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {
+  go: {frames: 0, sfx: null},
+};
+
+export const OPENING_TITLE_STORY = makeStory<State, Action>(EMPTY, reduce, OPENING_TITLE_DEFS, [
   // ① 宝石居中
-  {dur: 5, action: {type: 'go', step: S.logo}, hold: 0},
+  {id: 'logo', frames: 5, type: 'go', step: S.logo},
   // ② 名字块出现，和宝石并排居中
-  {dur: 60, action: {type: 'go', step: S.name}, hold: 0},
+  {id: 'name', frames: 60, type: 'go', step: S.name},
   // ③ 整块往左上移动
-  {dur: MOVE, action: {type: 'go', step: S.move}, hold: 0},
-  // ④ 三行简介：时长 = 最后一行淡入完 + 停留（停留已在 LINES_DUR 里，末尾不再加）
-  {dur: LINES_DUR, action: {type: 'go', step: S.lines}, hold: 0},
+  {id: 'move', frames: MOVE, type: 'go', step: S.move},
+  // ④ 三行简介：时长 = 最后一行淡入完 + 停留（LINES_DUR 已含停留）
+  {id: 'lines', frames: LINES_DUR, type: 'go', step: S.lines},
 ]);
 
 export const OPENING_TITLE_FRAMES = OPENING_TITLE_STORY.frames;
@@ -89,19 +93,25 @@ export const OPENING_TITLE_FRAMES = OPENING_TITLE_STORY.frames;
 
 export const OpeningTitle: React.FC = () => {
   const frame = useCurrentFrame();
-  const state = OPENING_TITLE_STORY.state(frame);
-  const l = Math.max(0, frame - state.since);
   const fadeIn = interpolate(frame, [0, 15], [0, 1], CLAMP);
 
+  const at = (id: string) => OPENING_TITLE_STORY.at(id);
+
   // 整块从居中 → 左上角的进度，走完之后停在 1
+  const moveStep = at('move');
   const moved =
-    state.step > S.move ? 1 : state.step === S.move ? ease(l, 0, MOVE) : 0;
+    frame >= moveStep.to ? 1 : OPENING_TITLE_STORY.progressOf(frame, 'move');
 
   const size = LOGO + (SMALL - LOGO) * moved;
   // ① 宝石单独居中；② 起宝石要往左让出名字块的位置（整组居中）
-  // 用 nameIn 当进度：名字块淡入的同时宝石让位，一起结束
+  // 用 groupIn 当进度：名字块淡入的同时宝石让位，一起结束
+  const nameStep = at('name');
   const groupIn =
-    state.step === S.name ? ease(l, 10, 40) : state.step > S.name ? 1 : 0;
+    frame >= nameStep.to
+      ? 1
+      : frame < nameStep.from
+        ? 0
+        : ease(frame - nameStep.from, 10, 40);
   const baseX = SOLO_X + (GROUP_X - SOLO_X) * groupIn;
   const logoX = baseX + (CORNER_X - baseX) * moved;
   const logoY = CENTER_Y + (CORNER_Y - CENTER_Y) * moved;
@@ -124,7 +134,7 @@ export const OpeningTitle: React.FC = () => {
       </div>
 
       {/* 名字块：② 起出现，之后常驻 */}
-      {state.step >= S.name ? (
+      {frame >= nameStep.from ? (
         <div
           style={{
             position: 'absolute',
@@ -161,7 +171,7 @@ export const OpeningTitle: React.FC = () => {
       ) : null}
 
       {/* 三行简介：④ 才出现 */}
-      {state.step === S.lines ? (
+      {frame >= at('lines').from ? (
         <div
           style={{
             position: 'absolute',
@@ -175,7 +185,7 @@ export const OpeningTitle: React.FC = () => {
         >
           {LINES.map((ln, i) => {
             // 行间间隔 / 单行淡入，两个乘数用同一个 STEP，否则区间会倒过来
-            const a = ease(l, i * LINE_STEP, LINE_FADE + i * LINE_STEP);
+            const a = ease(frame - at('lines').from, i * LINE_STEP, LINE_FADE + i * LINE_STEP);
             return (
               <div
                 key={ln.k}
@@ -207,7 +217,7 @@ export const OpeningTitle: React.FC = () => {
         </div>
       ) : null}
 
-      <StorySfx story={OPENING_TITLE_STORY} />
+      <StorySfx story={OPENING_TITLE_STORY} defs={OPENING_TITLE_DEFS} />
     </AbsoluteFill>
   );
 };

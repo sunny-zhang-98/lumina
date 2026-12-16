@@ -31,8 +31,7 @@ export const Main: React.FC = () => {
   return (
     <AbsoluteFill
       style={{
-        backgroundColor: COLOR.bg,
-        translate: '-1px 0px'
+        backgroundColor: COLOR.bg
       }}
     >
       {/* 弱背景鼓点：整片铺底，Outro 前淡出 */}

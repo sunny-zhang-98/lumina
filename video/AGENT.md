@@ -50,33 +50,37 @@ video/
 
 ## 3. 核心机制：story
 
-**一切都是 story。** 一个场景 = 一条 `makeStory(init, reduce, steps)`。
+**一切都是 story。** 一个场景 = 一条 `makeStory(init, reduce, defs, steps)`。
 
-- `steps` 是时刻表：`{dur, action?, target?, note?, delay?, hold?, interlude?, sfx?}`
-- 帧由 `dur` 累加得出，**不手写绝对帧**。`makeStory` 自动在每步后加停顿（`hold ?? min(HOLD_FRAMES, dur)`）
-- `story.state(frame)` 只认 action；`story.note(frame)` 字卡文案（只对 `interlude: true` 的 step 有意义）；`story.cursor()` 鼠标脚本
+- `steps` 是时刻表：一步 = 一个动作 + `frames`（内置还有 `pause` / `card` / `camera` / `click`）
+- 帧由 `frames` 累加得出，**不手写绝对帧**；不自动加停顿，要停就写 `pause`
+- **生效帧 = 步首**（`state()` 在这一步起点 reduce），没有 delay
+- `story.state(frame)` 只认 action；`story.at(id)` 查一步的起止；`story.progressOf(frame, id)` 给组件 0..1 进度
 - 画面 = f(frame)，同一个 frame 永远同一帧。**不能有 useState / useEffect 计时器**——Remotion 抽帧渲染不是实时播放
 
 ### 写 step
-`makeStory` 只认 `Step` 结构，没有 `beat / pause / now` 这类简写（曾写在文档里，代码里不存在）：
 
 ```ts
-{dur, action?, target?, dragTo?, note?, delay?, hold?, cursorHold?, interlude?, sfx?}
+{id?, frames, type, ...动作自己的字段}     // 动作
+pause(frames, {id?})                        // 内置：纯停顿
+card(text, frames, {id?, big?})             // 内置：幕间字卡
+camera(move, frames, {id?})                 // 内置：镜头
+click(target, {id?, dragTo?, hoverClass?, pressClass?})  // 内置：纯鼠标点击
 ```
 
-- `dur` 必写；`action` 不给就只是推进时间
-- 每步之后自动加停顿 `hold ?? min(HOLD_FRAMES, dur)`，想贴边就写 `hold: 0`
-- 带 `target` 的步骤 action 自动延后 `CLICK_SETTLE`，可用 `delay` 覆盖
+- `frames` 就是这一步多长；不写 `frames` 又没登记就抛错
+- `click` 的 frames 由 `click()` 按段表算好写进去（带 `dragTo` 用拖动段表）
+- 鼠标点谁写在这些内置步骤上；普通动作不再带 `target`
 
 ### 加一步
-往 `STORY` 的 steps 数组**末尾追加**，不用回头改帧。鼠标路径由 `target` 自动算。
+往 `STORY` 的 steps 数组**末尾追加**，不用回头改帧。
 
 ### 派生时间点
 ```ts
-const T_NAV = stepAt('nav');   // 找第一个该 type 的 action 在第几帧
+const t = STORY.at('push1');            // {from, dur, to}
+const p = STORY.progressOf(frame, 'push1');  // 0..1，钳好在范围内
 ```
-找不到返回 `Infinity`，插值永远为 0，不会炸。
-（注：`story.ts` 目前没有导出 `stepAt`，场景里是自己扫 `story.steps` / `story.starts`。）
+`at` 找不到 id 直接抛错，不静默。
 
 ---
 
@@ -114,34 +118,34 @@ state 是纯数据 + 时间戳。`reduce(s, action, at)` 是唯一改法。
 只留 `opacity` + 整像素 `translateY`。**不加 scale / blur** —— 小数位移和缩放会让中文亚像素重采样，一跳一跳。
 
 ### 幕间字卡
-字卡靠 `cardOp` 淡入淡出，**不写 `interlude: true` 就永远 opacity=0** —— 画面会直接空一段。
-（`interlude: true` 还会让 `sfxTrack` 自动配 `cut` 音，脚本里想安静就显式 `sfx: null`。）
-`cardOp` 的写法照 `SopDemo.tsx` 抄：`interpolate(local, [0,12],[0,1])` + 尾部 `[dur-12,dur]` 反向。
-字卡文案写在 `step.note` 上；`note` 只在 `interlude: true` 的 step 里出现。
+字卡是一步 `card('文案', 96, {id: 'card1'})`，时长就是这一步的 frames。
+`cardOp` 用 `story.now(frame)` 的 `d` / `dur` 算：头 12 帧淡入、尾 12 帧淡出。
+`sfxTrack` 会自动给 card 配 `cut` 音；想安静就显式 `sfx: null`。
 
-### 点击必须延时
-`CLICK_SETTLE = 54` 帧。带 `target` 的 step，action 延后这么多帧才生效（光标走过去按下）。
-否则按钮在鼠标到达前就没了，`targetCenter` 返回 null，光标僵住。
+### 点击 = 独立的一步
+`click('u2-exclude', {id: '...', hoverClass: 'ctx-chip--hover', pressClass: 'ctx-chip--pressed'})`
+
+- 时长由 `clickSpans()` 算好写进 frames，不写 `frames`
+- 按钮要有 `data-click="u2-exclude"`
+- 高亮类名由 `ClickCursor` 自己加 / 摘，别的组件不用管
+- 点击是独立一步：走完（按下那一刻）才轮到下一步的动作生效
 
 ### 音效
-`<StorySfx story={S} />` 一行接全章，帧位从 step 自动推导，和 action 同源。
+`<StorySfx story={S} defs={DEFS} />` 一行接全章，帧位从 step 自动推导，和 action 同源。
 - 音量在 `sfx.ts` 的 `SFX_VOLUME`，**别在场景里手写**
 - 当前是「无配音」档（0.45~1）。有配音后整体乘 0.6~0.7
 - 音量已接近上限，再响要改波形振幅（`make()` 里的系数），不是音量系数
 - 显式覆盖：`step.sfx = 'send'`；明确不要：`step.sfx = null`
-- 自动规则：`markTurn` 按 mark 分 keep/exclude/summarize；`render` 按 on 分 toggleOn/toggleOff；`interlude` → cut；有 target 无映射 → click
+- 自动规则：`markTurn` 按 mark 分 keep/exclude/summarize；`render` 按 on 分 toggleOn/toggleOff；`card` → cut；`click` → click
 
 ---
 
 ## 6. 章节表
 
-`timeline.ts` 的 `CHAPTERS`——`frames` / `seconds` 是**手写硬编码**。
-
-> 踩过的坑：`frames: SOME_STORY.frames` 会让 Remotion 拿到 NaN（场景模块求值时导出还没初始化）。
+`timeline.ts` 的 `CHAPTERS` 每章只写 `seconds`；帧数由 `chapterFrames()` 从各章导出的 `*_FRAMES`（= `STORY.frames`）取。
+`frames` 字段已不再手写 —— 章节时长跟 story 自动对齐。
 
 10 章：OpeningTitle / OpeningDemo / ModeFlowDemo / ToolSdkDemo / LuaPackDemo / VSCodeDemo / SopDemo / ExperienceDemo / CompareDemo / OutroDemo。
-全片 19880 帧（662.7 秒，约 11 分钟）。
-**除了最近新增的两章（OpeningTitle 840 / CompareDemo 1260 已按 story 累加核对），其余帧数仍是手算，从未在真实渲染中核对过。**
 
 
 ---
@@ -155,16 +159,14 @@ state 是纯数据 + 时间戳。`reduce(s, action, at)` 是唯一改法。
 5. **`ClickCursor` 在浅底看不见** —— 改深填充 + 浅描边
 6. **写入带 U+FFFD 乱码** —— 写文件后检查
 7. **相对路径层级写错** —— `components/` 里引用上层用 `../`
-8. **幕间字卡漏写 `interlude: true`** —— `cardOp` 恒 0，开头直接空 5 秒（OpeningTitle 踩过）
-9. **`timeline.ts` 的 `frames` 与 story 实际累加值不一致** —— 章节尾巴被截断 / 多留空白。
-    改 `dur` 或加 step 后，按 `Σ dur + min(30, dur)` 重算一遍，别只改 `seconds`
+8. **幕间字卡没写成 `card(...)`** —— `cardOp` 恒 0，画面会空一段
 
 ---
 
 ## 8. 待办 / 未完成
 
 - [ ] **`tsc` 之前长期没跑**，现在改完必须跑
-- [ ] 帧数手算，从未渲染核对（OpeningTitle / CompareDemo 两章已按 story 核对，其余未动）
+- [ ] 章节帧数已自动取 story，仍未渲染核对
 - [ ] 4 处幕间卡没做（`限制，是为了给自由` / `流，可以更丰富` / `一切工具，都值得再包一层`）
 - [ ] 质量分析与沉淀流程（DESIGN 41–42）
 - [ ] **配音**：`timeline.ts` 的 `audio` 字段全空，`Main.tsx` 里 `<Audio>` 分支没走过

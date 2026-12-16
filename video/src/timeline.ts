@@ -82,53 +82,45 @@ export const CHAPTERS: Chapter[] = [
     id: 'OpeningTitle',
     title: '片头：Lumina 一个全新范式的 Agent',
     seconds: 28,
-    frames: 840,
   },
   {
     id: 'OpeningDemo',
     title: '从提需求到定方案 · 方向确认 · 连续指令 · 超长上下文 · 输入区接流程',
     seconds: 199.1,
-    frames: 5972,
     props: {msgWidth: 1600},
   },
   {
     id: 'ModeFlowDemo',
     title: '切换模式：模式 = 工具集，放在流里开头',
     seconds: 102.9,
-    frames: 3086,
   },
   {
     id: 'ToolSdkDemo',
     title: '给业务前端接 AI · npm 包注册 · 预览审核执行',
     seconds: 119.7,
-    frames: 3590,
   },
   {
     id: 'LuaPackDemo',
     title: 'lua 包装：命令行变参数 · 多命令合成一个 · 模式里放行',
     seconds: 49.3,
-    frames: 1480,
   },
-  {id: 'VSCodeDemo', title: 'VS Code 编辑插件', seconds: 29, frames: 870},
+  {id: 'VSCodeDemo', title: 'VS Code 编辑插件', seconds: 29},
   {
     id: 'SopDemo',
     title: 'SOP：流程 / 模式定义 / 策略定义三合一，可分享',
     seconds: 37.4,
-    frames: 1122,
   },
   {
     id: 'ExperienceDemo',
     title: '经验系统：灵感 / 资产 / 目标 / 结论，目标拆解倒推',
     seconds: 41.3,
-    frames: 1240,
   },
   {
     id: 'CompareDemo',
     title: '对比其他 Agent：黑盒 / 要写代码 / 插件能把宿主搞崩',
     seconds: 42,
-    frames: 1260,
   },
-  {id: 'OutroDemo', title: '开源收尾', seconds: 20.7, frames: 620},
+  {id: 'OutroDemo', title: '开源收尾', seconds: 20.7},
 ];
 
 export const chapterFrames = (c: Chapter) =>

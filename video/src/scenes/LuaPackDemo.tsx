@@ -11,27 +11,25 @@ import {LuaPack} from '../components/LuaPack';
 import {EMPTY_PACK, reduce, STEP} from '../components/luaPackActions';
 import {StorySfx} from '../components/StorySfx';
 import {COLOR, FONT} from '../theme';
-import {makeStory} from '../story';
+import {makeStory, type ActionDef} from '../timeline/timeline';
+import type {LuaPackState, PackAction} from '../components/luaPackActions';
 
-export const LUAPACK_STORY = makeStory(EMPTY_PACK, reduce, [
-  {
-    dur: 300,
-    action: {type: 'go', step: STEP.rule},
-  },
-  {
-    dur: 300,
-    action: {type: 'go', step: STEP.pack},
-  },
-  {
-    dur: 280,
-    action: {type: 'go', step: STEP.combine},
-  },
-  {
-    dur: 270,
-    action: {type: 'go', step: STEP.pass},
-  },
-  {dur: 180, action: {type: 'go', step: STEP.outro}},
-]);
+export const LUAPACK_DEFS: Partial<Record<PackAction['type'], ActionDef<PackAction>>> = {
+  go: {frames: 0, sfx: null},
+};
+
+export const LUAPACK_STORY = makeStory<LuaPackState, PackAction>(
+  EMPTY_PACK,
+  reduce,
+  LUAPACK_DEFS,
+  [
+    {id: 'rule', frames: 300, type: 'go', step: STEP.rule},
+    {id: 'pack', frames: 300, type: 'go', step: STEP.pack},
+    {id: 'combine', frames: 280, type: 'go', step: STEP.combine},
+    {id: 'pass', frames: 270, type: 'go', step: STEP.pass},
+    {id: 'outro', frames: 180, type: 'go', step: STEP.outro},
+  ],
+);
 
 export const LUAPACK_DEMO_FRAMES = LUAPACK_STORY.frames;
 
@@ -44,7 +42,7 @@ export const LuaPackDemo: React.FC = () => {
       style={{backgroundColor: COLOR.bg, color: COLOR.text, fontFamily: FONT.family}}
     >
       <LuaPack state={state} time={frame} />
-      <StorySfx story={LUAPACK_STORY} />
+      <StorySfx story={LUAPACK_STORY} defs={LUAPACK_DEFS} />
     </AbsoluteFill>
   );
 };

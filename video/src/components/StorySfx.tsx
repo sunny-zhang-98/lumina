@@ -10,16 +10,18 @@ import React from 'react';
 import {Audio, Sequence} from 'remotion';
 import {SFX, SFX_VOLUME} from '../sfx';
 import {sfxTrack} from '../sfxTrack';
-import type {Story} from '../story';
+import type {ActionDef, Story} from '../timeline/timeline';
 
 export const StorySfx: React.FC<{
-  story: Story<unknown, unknown>;
+  story: Story<any, any>;
+  /** 场景自己的动作登记表（音效默认值在里面） */
+  defs: Record<string, ActionDef<any>>;
   /** 整体音量倍率。有配音后压一档就改这里 */
   volume?: number;
   /** 只放某些名字（试听时用），不给 = 全放 */
   only?: string[];
-}> = ({story, volume = 1, only}) => {
-  const cues = sfxTrack(story).filter((c) => !only || only.includes(c.name));
+}> = ({story, defs, volume = 1, only}) => {
+  const cues = sfxTrack(story, defs).filter((c) => !only || only.includes(c.name));
 
   return (
     <>

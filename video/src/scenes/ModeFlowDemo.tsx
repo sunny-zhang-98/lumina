@@ -22,22 +22,39 @@ import {CANVAS_ID, ClickCursor, useClickCursor} from '../components/ClickCursor'
 import {EMPTY_STATE, reduce} from '../components/contextActions';
 import type {Action, ContextState} from '../components/contextActions';
 import {COLOR, EASE, FONT, HEIGHT, SIZE, WIDTH} from '../theme';
-import {makeStory, type Step} from '../story';
+import {
+  click,
+  makeStory,
+  pause as hold,
+  type ActionDef,
+  type Step,
+} from '../timeline/timeline';
 
-/** 光标落在按钮上多停几帧：光标的段要比 CLICK_SETTLE 长，按钮别只闪一下 */
-const HOVER = 110;
+/** 动作实例上可以带的两个字段：鼠标点谁、拖到谁（DEFS 里不带这些） */
+type Extra = {hold?: number; dragTo?: string};
 
-type Extra = Omit<Step<Action>, 'dur' | 'action'>;
+/** 一个动作 + 它的时长（带 hold 就把停顿并进 frames） */
+const beat = (frames: number, a: Action, extra: Extra = {}): Step<Action> => {
+  const {hold: h, ...rest} = extra;
+  return {frames: frames + (h ?? 0), ...a, ...rest};
+};
 
-/** 一个动作 + 它的时长。停顿交给 makeStory 统一加 */
-const beat = (dur: number, action: Action, extra: Extra = {}): Step<Action> => ({
-  dur,
-  action,
-  ...extra,
-});
+// ---------------------------------------------------------------- 打字机
 
-/** 只有时间的停顿：换字幕、或者让人把刚才那句话看进去 */
-const pause = (dur: number): Step<Action> => ({dur});
+/** 打字速度：每字 2 帧 */
+const TYPE_CPF = 2;
+/** 一条消息打完要多久：打字 len*2 帧，留 8 帧停在全文上再发 */
+const typeFrames = (text: string) => Math.max(12, Math.round(text.length * TYPE_CPF) + 8);
+/** 输入框里逐字打这条消息 */
+const typeStep = (user: string): Step<Action> => beat(typeFrames(user), {type: 'typing', user});
+/** 打完才发出去：消息进列表，frames 帧淡入 */
+const sendStep = (
+  turnId: string,
+  no: number,
+  userId: string,
+  user: string,
+  frames = 14,
+): Step<Action> => beat(frames, {type: 'send', id: turnId, no, userId, user});
 
 /** 一轮问答：用户一句 + 助手一段 */
 const qa = (
@@ -46,15 +63,20 @@ const qa = (
   userId: string,
   user: string,
   lines: string[],
-  extra: {q?: number; a?: number} = {},
-): Step<Action>[] => [
-  beat(extra.q ?? 42, {type: 'send', id: turnId, no, userId, user}, {hold: 12}),
-  beat(
-    extra.a ?? 46,
-    {type: 'reply', turnId, id: `a${no}-0`, block: {kind: 'text', lines}},
-    {hold: 12},
-  ),
-];
+  extra: {q?: number; a?: number; type?: boolean} = {},
+): Step<Action>[] => {
+  const msgId = `a${no}-0`;
+  const userSteps = extra.type
+    ? [typeStep(user), sendStep(turnId, no, userId, user)]
+    : [beat((extra.q ?? 42) + 12, {type: 'send', id: turnId, no, userId, user})];
+  return [
+    ...userSteps,
+    beat(
+      (extra.a ?? 46) + 12,
+      {type: 'reply', turnId, id: msgId, block: {kind: 'text', lines}},
+    ),
+  ];
+};
 
 /**
  * 工具卡。首行是「工具名  参数」，其余行是结果。
@@ -72,21 +94,17 @@ const toolCard = (
     approval?: 'pending' | 'approve' | 'reject';
   } = {},
 ): Step<Action> =>
-  beat(
-    extra.dur ?? 34,
-    {
-      type: 'reply',
-      turnId,
-      id,
-      block: {
-        kind: 'tool',
-        lines: [call, ...results.map((r) => `↩ ${r}`)],
-        approval: extra.approval,
-        danger: extra.danger,
-      },
+  beat((extra.dur ?? 34) + 10, {
+    type: 'reply',
+    turnId,
+    id,
+    block: {
+      kind: 'tool',
+      lines: [call, ...results.map((r) => `↩ ${r}`)],
+      approval: extra.approval,
+      danger: extra.danger,
     },
-    {hold: 10},
-  );
+  });
 
 /** 工具返回（回执）：并到上一张工具卡下面 */
 const toolResult = (
@@ -94,10 +112,10 @@ const toolResult = (
   id: string,
   lines: string[],
 ): Step<Action> =>
-  beat(30, {type: 'reply', turnId, id, block: {kind: 'tool_result', lines}}, {hold: 10});
+  beat(40, {type: 'reply', turnId, id, block: {kind: 'tool_result', lines}});
 
 /** 这一格跑完，沿链路往前推一格 */
-const flowNext = (): Step<Action> => beat(26, {type: 'advance'}, {hold: 4});
+const flowNext = (): Step<Action> => beat(30, {type: 'advance'});
 
 // ---------------------------------------------------------------- 策略弹窗
 //
@@ -176,20 +194,27 @@ const POLICY_RUN: PolicyRun = {
   ],
 };
 
-export const MODE_FLOW_STORY = makeStory<ContextState, Action>(EMPTY_STATE, reduce, [
-  // ── 幕间：上一段到此为止，下一段换主题。画面清空只留一句话，别缩短
-  {dur: 96, interlude: true},
-  {dur: 96, interlude: true},
+// 动作登记表：只有默认时长（0 = 每步都写了 frames）和默认音效（null = 自动推）
+export const MODE_FLOW_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {};
+
+export const MODE_FLOW_STORY = makeStory<ContextState, Action>(
+  EMPTY_STATE,
+  reduce,
+  MODE_FLOW_DEFS,
+  [
 
   // ═══════════════════════════ 1 载入 Flow 上下文
-  beat(40, {type: 'inputBar', on: true}, {hold: 20}),
+  {...beat(40, {type: 'inputBar', on: true}, {hold: 20}), id: 'input-bar'},
   beat(40, {type: 'toolbar', on: true}, {hold: 20}),
-  pause(60),
+  hold(60),
 
-  beat(46, {type: 'pickChoice', id: 't11a'}, {
-    target: 'choice-t11a',
-    cursorHold: HOVER,
+  // 点击是独立一步（鼠标动画），走完再 pickChoice（待选面板动画）
+  click('choice-t11a', {
+    id: 'click-t11a',
+    hoverClass: 'ctx-flowchoice--hover',
+    pressClass: 'ctx-flowchoice--pressed',
   }),
+  beat(46, {type: 'pickChoice', id: 't11a'}),
   beat(
     40,
     {type: 'send', id: 't1', no: 1, userId: 'u1', user: '先读一下 flow 目录的 README，看看这条流怎么写。'},
@@ -202,11 +227,11 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(EMPTY_STATE, redu
   // ═══════════════════════════ 2 切到只读模式
   // 走到 switch_mode 节点，模式自己就换了 —— 不是人点出来的
   flowNext(),
-  pause(80),
+  hold(80),
   flowNext(),
 
   // ═══════════════════════════ 3 进入需求沟通用户节点
-  pause(70),
+  hold(70),
 
   // ═══════════════════════════ 4 多轮沟通
   ...qa(
@@ -215,7 +240,7 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(EMPTY_STATE, redu
     'u2',
     '给 SOP 流程编辑器加一个节点搜索框：输入关键词，把命中的节点高亮出来。',
     ['收到。确认三点：① 搜索范围是全图节点的标题，不含 preview ② 命中要整张卡片高亮 ③ 没命中时输入框标红。对吗？'],
-    {q: 30, a: 36},
+    {q: 30, a: 36, type: true},
   ),
   ...qa(
     't3',
@@ -223,9 +248,9 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(EMPTY_STATE, redu
     'u3',
     '对。再补一点：搜索框固定在图顶部，不随图的横向滚动走。',
     ['好。那我在 FlowEditor.vue 的工具栏上方加一个 input，绑定 nodeQuery，命中集合传给 NodeCard 加 .hit 类。要不要做成按 Enter 跳到第一个命中？'],
-    {q: 30, a: 36},
+    {q: 30, a: 36, type: true},
   ),
-  ...qa('t4', 4, 'u4', '要。Esc 清空搜索。', ['记下了。还有别的吗？'], {q: 30, a: 30}),
+  ...qa('t4', 4, 'u4', '要。Esc 清空搜索。', ['记下了。还有别的吗？'], {q: 30, a: 30, type: true}),
 
   // ═══════════════════════════ 5 AI 抽风：这里还只是需求沟通，它却去调写文件的工具
   toolCard('t4', 'a4-1', 'fs_edit_file  frontend/src/views/FlowEditor.vue', [], {
@@ -237,10 +262,12 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(EMPTY_STATE, redu
   toolResult('t4', 'a4-2', ['未开启写入工具，当前是需求沟通模式']),
 
   // ═══════════════════════════ 6 确认需求
-  beat(46, {type: 'pickChoice', id: 'm3'}, {
-    target: 'choice-m3',
-    cursorHold: HOVER,
+  click('choice-m3', {
+    id: 'click-m3',
+    hoverClass: 'ctx-flowchoice--hover',
+    pressClass: 'ctx-flowchoice--pressed',
   }),
+  beat(46, {type: 'pickChoice', id: 'm3'}),
   ...qa(
     't5',
     5,
@@ -258,7 +285,7 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(EMPTY_STATE, redu
 
   // ═══════════════════════════ 8 切到自动开发 —— 起点还是 switch_mode 节点
   flowNext(),
-  pause(80),
+  hold(80),
 
   // ═══════════════════════════ 9 多轮工具调用
   flowNext(),
@@ -281,10 +308,8 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(EMPTY_STATE, redu
     approval: 'pending',
     danger: true,
   }),
-  beat(46, {type: 'review', id: 'a6-1', verdict: 'approve'}, {
-    target: 'a6-1-approve',
-    cursorHold: HOVER,
-  }),
+  click('a6-1-approve', {id: 'click-approve'}),
+  beat(46, {type: 'review', id: 'a6-1', verdict: 'approve'}),
 
   // ═══════════════════════════ 11 改项目文档 → 自动拒绝（一次只能改 5 行）
   toolCard('t6', 'a6-2', 'fs_edit_file  docs/frontend.md', [], {
@@ -297,14 +322,14 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(EMPTY_STATE, redu
   beat(40, {type: 'policy', on: 'editor'}, {
     hold: 20,
   }),
-  pause(150),
+  hold(150),
   beat(40, {type: 'policy', on: null}, {hold: 20}),
 
   // ── 同一次调用，走一遍裁决流水线
   beat(40, {type: 'policy', on: 'pipeline'}, {
     hold: 20,
   }),
-  pause(140),
+  hold(140),
   beat(40, {type: 'policy', on: null}, {hold: 20}),
 
   // ═══════════════════════════ 12 改 DESIGN.md → 自动拒绝（一次只能改一行）
@@ -330,35 +355,29 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(EMPTY_STATE, redu
     },
     {hold: 20},
   ),
-  pause(90),
-]);
+  hold(90),
+  ],
+);
 
 export const MODE_FLOW_DEMO_FRAMES = MODE_FLOW_STORY.frames;
 
 // ---------------------------------------------------------------- 镜头时间点
 
 /** 某类动作发生在第几帧。找不到就当无穷远（插值永远到 0） */
-const stepAt = (type: Action['type']): number => {
-  const i = MODE_FLOW_STORY.steps.findIndex((s) => s.action?.type === type);
-  return i < 0 ? Number.POSITIVE_INFINITY : MODE_FLOW_STORY.starts[i];
-};
-
-/** 输入区开始长出来的那一帧 */
-const T_INPUT = stepAt('inputBar');
+/** 输入区开始长出来的那一帧（那一步的起点） */
+const T_INPUT = MODE_FLOW_STORY.at('input-bar').from;
 /** 输入区长到位要多久 */
 const INPUT_FRAMES = 34;
 
 const CLAMP = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
-
-/** 光标起点在画布外：前半段不该看见鼠标 */
-const REST = {x: WIDTH + 260, y: HEIGHT + 160};
 
 // ---------------------------------------------------------------- 组件
 
 export const ModeFlowDemo: React.FC = () => {
   const frame = useCurrentFrame();
 
-  const cursor = useClickCursor(MODE_FLOW_STORY.cursor(), REST);
+
+  const cursor = useClickCursor(MODE_FLOW_STORY);
   const base = MODE_FLOW_STORY.state(frame);
 
   // 流水线的 at 以弹窗打开那一帧为基准 —— POLICY_RUN 里写的是相对值
@@ -369,23 +388,21 @@ export const ModeFlowDemo: React.FC = () => {
     steps: POLICY_RUN.steps.map((s) => ({...s, at: s.at + runAt})),
   };
 
-  // ── 幕间字卡：整屏清空只留一句
-  const stepIdx = MODE_FLOW_STORY.index(frame);
-  const curStep = MODE_FLOW_STORY.steps[stepIdx];
-  const cardLocal = frame - (MODE_FLOW_STORY.starts[stepIdx] ?? 0);
+  // ── 幕间：整屏清空（type 为 card 的步骤，没有文字）
+  const now = MODE_FLOW_STORY.now(frame);
+  const curStep = now.step as {type?: string; frames?: number};
   const CARD_FADE = 12;
-  const cardDur = curStep?.dur ?? 0;
-  const cardOp = curStep?.interlude
-    ? Math.min(
-        interpolate(cardLocal, [0, CARD_FADE], [0, 1], CLAMP),
-        interpolate(cardLocal, [cardDur - CARD_FADE, cardDur], [1, 0], CLAMP),
-      )
-    : 0;
+  const cardOp =
+    curStep.type === 'card'
+      ? Math.min(
+          interpolate(now.d, [0, CARD_FADE], [0, 1], CLAMP),
+          interpolate(now.d, [now.dur - CARD_FADE, now.dur], [1, 0], CLAMP),
+        )
+      : 0;
 
   // 开场淡入，避免从纯黑直接跳出
   const fadeIn = interpolate(frame, [0, 15], [0, 1], CLAMP);
-  const stepStart = MODE_FLOW_STORY.starts[MODE_FLOW_STORY.index(frame)] ?? 0;
-  const capIn = interpolate(frame - stepStart, [0, 10], [0, 1], CLAMP);
+  const capIn = interpolate(now.d, [0, 10], [0, 1], CLAMP);
 
   // ── 输入区从 step 起点开始长，34 帧长到位
   const inputOpen = interpolate(frame, [T_INPUT, T_INPUT + INPUT_FRAMES], [0, 1], {
@@ -408,12 +425,13 @@ export const ModeFlowDemo: React.FC = () => {
         <ContextCompare
           state={base}
           time={frame}
-          cursor={cursor}
           // 这一段不开导航、不推镜头：只有输入区这一档尺度
           ratio={0}
           inputOpen={inputOpen}
           canvasW={WIDTH}
           canvasH={HEIGHT}
+          hoverTarget={cursor.hoverTarget}
+          pressedTarget={cursor.pressedTarget}
         />
       </div>
 
@@ -440,15 +458,15 @@ export const ModeFlowDemo: React.FC = () => {
             transform: `translateY(${Math.round((1 - cardOp) * 10)}px)`,
           }}
         >
-          {curStep?.note}
+          {''}
         </div>
       </div>
 
-      <StorySfx story={MODE_FLOW_STORY} />
+      <StorySfx story={MODE_FLOW_STORY} defs={MODE_FLOW_DEFS} />
 
       {/* 光标挂在画布根里，坐标才和内容对得上 */}
       <div style={{position: 'absolute', inset: 0, opacity: 1 - cardOp, pointerEvents: 'none'}}>
-        <ClickCursor state={cursor} />
+        <ClickCursor story={MODE_FLOW_STORY} />
       </div>
 
       {/* 策略弹窗：盖在消息上面。编辑器看「限制长什么样」，流水线看「怎么被拦的」 */}

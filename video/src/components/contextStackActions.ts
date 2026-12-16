@@ -1,5 +1,4 @@
 import type {BlockMark, StackBlock, StackState} from './ContextStack';
-import {CLICK_SETTLE} from '../timing';
 
 // 上下文块堆叠 —— 状态机。和 contextActions 同一套写法：
 // 展示只认 state，state 只有一条路能变：执行 action。
@@ -100,22 +99,4 @@ export const reduce = (s: StackState, a: StackAction, at = 0): StackState => {
   }
 };
 
-// ---------------------------------------------------------------- 时间轴
 
-/** 带时间点的动作：at = 生效帧；target 是鼠标要点的 data-click 值 */
-export type TimedStackAction = {
-  at: number;
-  action: StackAction;
-  target?: string;
-};
-
-/**
- * 取 time 之前已生效的动作。带 target 的等鼠标按下那一帧再生效，
- * 与 contextActions.doneBy 同义（那边绑了 TimedAction 类型，这里再写一遍）。
- */
-export const doneBy = (flow: TimedStackAction[], time: number): TimedStackAction[] =>
-  flow.filter((e) => (e.target ? e.at + CLICK_SETTLE : e.at) <= time);
-
-/** 从空状态依次执行。块的出生帧 = 它进来那一刻动作的 at */
-export const replay = (done: TimedStackAction[]): StackState =>
-  done.reduce((s, e) => reduce(s, e.action, e.at), EMPTY_STACK);

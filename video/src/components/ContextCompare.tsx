@@ -3,7 +3,6 @@ import {COLOR} from '../theme';
 import {ctxVars, lerpScale} from './contextVars';
 import {NavPanel} from './NavPanel';
 import {ChatInput} from './ChatInput';
-import type {CursorState} from './ClickCursor';
 import {parseTarget} from './contextActions';
 import {asChoice, branchChain, nextNodes, nodeOf} from './flowGraph';
 import {briefTurnLines, paramsText, renderToolCall, workCall} from './toolBrief';
@@ -77,9 +76,6 @@ export type ContextCompareProps = {
   state: ContextState;
   /** 当前帧。画面 = f(state, time)，同一 state+time 永远同一帧 */
   time: number;
-
-  /** 鼠标状态：只用来点亮悬停 / 按下的按钮 */
-  cursor?: CursorState;
   /** 单条消息淡入的时长（帧），默认 14 */
   fadeFrames?: number;
   /**
@@ -133,6 +129,13 @@ export type ContextCompareProps = {
    * 和 ratio / focus 一样由场景按帧喂，组件不自己算时间。
    */
   inputOpen?: number;
+
+  /**
+   * 光标的落点：命中本行（data-click 前缀 === 本行 msgKey）时才显示动作按钮。
+   * 由场景从 useClickCursor 取来喂，组件不自己算鼠标。
+   */
+  hoverTarget?: string;
+  pressedTarget?: string;
 };
 
 // ---------------------------------------------------------------- 按钮定义
@@ -250,6 +253,8 @@ const MessageRow: React.FC<{
   dim?: boolean;
   /** 被简写：气泡换成虚线框的一行简述 */
   brief?: boolean;
+  /** 这条消息最终的处置：原样 / 排除 / 简写。按钮亮哪个看它，不看手动标记 */
+  disposition?: 'original' | 'exclude' | 'brief';
   /** 工具调用：初始审核状态（来自数据） */
   approval?: 'pending' | 'approve' | 'reject';
   /** 工具调用：这一帧的审核结果（来自 action，优先级更高） */
@@ -268,6 +273,7 @@ const MessageRow: React.FC<{
   pressed,
   dim,
   brief,
+  disposition,
   approval,
   review,
   danger,
@@ -348,7 +354,11 @@ const MessageRow: React.FC<{
           {/* 标记按钮：始终显示（视频需要），真实 UI 是 hover 才出 */}
           <span className="ctx-actions" style={{opacity: showActions ? 1 : 0}}>
             {ACTION_OPTIONS.map((opt) => {
-              const active = mark === opt.key;
+              // 亮哪个按钮看「这条消息最终的处置」，不看手动标记：
+              //   original（原样）→ keep 亮；exclude → 排除亮；brief → 简写亮
+              const active = disposition
+                ? (disposition === 'original' ? 'keep' : disposition) === opt.key
+                : mark === opt.key;
               const isHover = hover === opt.key;
               const isPress = pressed === opt.key;
               return (
@@ -505,7 +515,6 @@ const WorkStream: React.FC<{bulk: {count: number; from: number; to: number}; tim
 export const ContextCompare: React.FC<ContextCompareProps> = ({
   state,
   time,
-  cursor,
   fadeFrames = 14,
   width,
   hideBody = false,
@@ -516,6 +525,8 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
   canvasW = 1920,
   canvasH = 1080,
   inputOpen = 0,
+  hoverTarget,
+  pressedTarget,
 }) => {
   const {
     turns,
@@ -531,8 +542,10 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
     reviews,
     nav,
     inputBar,
+    typing,
     toolbar,
     mode,
+    modePrev,
     current,
     nodeAt,
   } = state;
@@ -551,9 +564,12 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
   const chainAt = flowChain.map((n) => nodeAt[n.id]);
   const choicesAt = nodeAt[current];
 
-  // 鼠标只影响高亮，不改状态
-  const hover = parseTarget(cursor?.hoverTarget);
-  const pressed = parseTarget(cursor?.pressedTarget);
+  // 模式刚被切了多久（帧）：停在 switch_mode 节点时才有值。
+  // 切模式是流程走到的，不是人点的 —— 输入框下面那个「模式」要因此亮一下
+  const modeAge =
+    curNode?.type === 'switch_mode' && nodeAt[current] !== undefined
+      ? time - nodeAt[current]
+      : undefined;
 
   // ── 布局层：三段尺度之间插值。尺寸数字只住在 SCALES 里，这里不出现 px
   // ratio = 走到 withNav；inputOpen = 再走到 withInput（输入区占位，整屏收一档）
@@ -635,11 +651,14 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
 
   // —— 左栏：每条消息
   const leftNodes: React.ReactNode[] = [];
+
+  // 光标落在哪条消息上：data-click 的前缀就是 msgKey（u1-summarize → u1）
+  const rowOf = (t?: string) => (t ? t.split('-')[0] : undefined);
+  const hoverRow = rowOf(hoverTarget);
+  const pressedRow = rowOf(pressedTarget);
   for (const t of turns) {
     const uk = t.userId;
     const uMark = marks[uk];
-    const uHover = hover?.key === uk ? hover.mark : undefined;
-    const uPress = pressed?.key === uk ? pressed.mark : undefined;
 
     const disp = resolveMessage(t, uk, marks, windows);
 
@@ -653,6 +672,9 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
           role="user"
           lines={disp.lines}
           brief
+          disposition="brief"
+          hover={hoverRow === uk ? 'keep' : undefined}
+          pressed={pressedRow === uk ? 'keep' : undefined}
           interactive={false}
           progress={prog(uk)}
         />,
@@ -669,9 +691,10 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
           msgKey={uk}
           role="user"
           lines={[t.user]}
+          disposition={disp.kind}
+          hover={hoverRow === uk ? 'keep' : undefined}
+          pressed={pressedRow === uk ? 'keep' : undefined}
           mark={uMark}
-          hover={uHover}
-          pressed={uPress}
           interactive={onlyInContext ? false : interactive}
           progress={prog(uk)}
           onToggle={onToggle}
@@ -704,10 +727,10 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
         continue;
       }
       const aMark = marks[ak];
-      const aHover = hover?.key === ak ? hover.mark : undefined;
-      const aPress = pressed?.key === ak ? pressed.mark : undefined;
       const isBrief = aMark === 'summarize';
       const isDim = aMark === 'exclude';
+      // 最终处置（和上面那个「渲染视图下跳过」用的是同一个函数）
+      const aDisp = resolveMessage(t, ak, marks, windows).kind;
       const lines = isBrief
         ? [briefBlock(m.block)]
         : results.length
@@ -719,13 +742,14 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
           key={ak}
           turn={t}
           msgKey={ak}
+          hover={hoverRow === ak ? 'keep' : undefined}
+          pressed={pressedRow === ak ? 'keep' : undefined}
           role="assistant"
           lines={lines}
           tool={isBrief ? false : m.block.kind === 'tool'}
           mark={aMark}
-          hover={aHover}
-          pressed={aPress}
           brief={isBrief}
+          disposition={aDisp}
           dim={isDim}
           review={m.block.kind === 'tool' ? reviews[ak] : undefined}
           approval={m.block.kind === 'tool' ? m.block.approval : undefined}
@@ -829,10 +853,12 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
                   chainAt={chainAt}
                   cur={chainCur}
                   time={time}
-                  hoverTarget={cursor?.hoverTarget}
-                  pressedTarget={cursor?.pressedTarget}
                   toolbar={toolbar}
                   mode={mode}
+                  modePrev={modePrev}
+                  modeAge={modeAge}
+                  typingText={typing?.text}
+                  typingAt={typing?.at}
                 />
               </div>
             </div>
@@ -870,8 +896,6 @@ export const ContextCompare: React.FC<ContextCompareProps> = ({
             windows={windows}
             selectedKey={selectedKey}
             bulkKeys={bulkKeys}
-            hover={hover}
-            pressed={pressed}
             interactive={interactive}
             onlyInContext={onlyInContext}
             time={time}

@@ -12,7 +12,7 @@ import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {COLOR, EASE, FONT} from '../theme';
 import {StorySfx} from '../components/StorySfx';
-import {makeStory} from '../story';
+import {makeStory, type ActionDef} from '../timeline/timeline';
 
 const CLAMP = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 const ease = (t: number, a: number, b: number) =>
@@ -34,20 +34,15 @@ const reduce = (_s: State, a: Action, at = 0): State => ({step: a.step, since: a
 
 const S = {board: 0, blackbox: 1, dsh: 2, lumina: 3} as const;
 
-export const COMPARE_STORY = makeStory(EMPTY, reduce, [
-  {dur: 300, action: {type: 'go', step: S.board}},
-  {
-    dur: 300,
-    action: {type: 'go', step: S.blackbox},
-  },
-  {
-    dur: 360,
-    action: {type: 'go', step: S.dsh},
-  },
-  {
-    dur: 300,
-    action: {type: 'go', step: S.lumina},
-  },
+export const COMPARE_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {
+  go: {frames: 0, sfx: null},
+};
+
+export const COMPARE_STORY = makeStory<State, Action>(EMPTY, reduce, COMPARE_DEFS, [
+  {id: 'board', frames: 300, type: 'go', step: S.board},
+  {id: 'blackbox', frames: 300, type: 'go', step: S.blackbox},
+  {id: 'dsh', frames: 360, type: 'go', step: S.dsh},
+  {id: 'lumina', frames: 300, type: 'go', step: S.lumina},
 ]);
 
 export const COMPARE_DEMO_FRAMES = COMPARE_STORY.frames;
@@ -515,19 +510,24 @@ const LuminaStage: React.FC<{l: number}> = ({l}) => (
 
 export const CompareDemo: React.FC = () => {
   const frame = useCurrentFrame();
-  const state = COMPARE_STORY.state(frame);
-  const l = Math.max(0, frame - state.since);
   const fadeIn = interpolate(frame, [0, 15], [0, 1], CLAMP);
+  // 当前这一步：它的 id 决定画哪个舞台，相对帧 l 决定舞台内部进度
+  const st = COMPARE_STORY.now(frame);
+  const cur = (st.step as {id?: string}).id;
+  const l = st.d;
+
+  const stage =
+    cur === 'board' ? <BoardStage l={l} /> :
+    cur === 'blackbox' ? <BlackboxStage l={l} /> :
+    cur === 'dsh' ? <DshStage l={l} /> :
+    cur === 'lumina' ? <LuminaStage l={l} /> : null;
 
   return (
     <AbsoluteFill
       style={{backgroundColor: COLOR.bg, opacity: fadeIn, overflow: 'hidden'}}
     >
-      {state.step === S.board ? <BoardStage l={l} /> : null}
-      {state.step === S.blackbox ? <BlackboxStage l={l} /> : null}
-      {state.step === S.dsh ? <DshStage l={l} /> : null}
-      {state.step === S.lumina ? <LuminaStage l={l} /> : null}
-      <StorySfx story={COMPARE_STORY} />
+      {stage}
+      <StorySfx story={COMPARE_STORY} defs={COMPARE_DEFS} />
     </AbsoluteFill>
   );
 };

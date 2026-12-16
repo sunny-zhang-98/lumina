@@ -16,49 +16,50 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {ContextCompare} from '../components/ContextCompare';
+import {ContextUsage, makeUsage} from '../components/ContextUsage';
+import {contextUsage} from '../components/contextActions';
 import {FlowModal, PAN_MAX} from '../components/FlowModal';
 import {StorySfx} from '../components/StorySfx';
 import {CANVAS_ID, ClickCursor, targetBox, useClickCursor} from '../components/ClickCursor';
+import {DragCursor, useDragCursor} from '../components/DragCursor';
 import {EMPTY_STATE, reduce} from '../components/contextActions';
 import type {Action, ContextState} from '../components/contextActions';
-import {CLICK_SETTLE} from '../timing';
 import {COLOR, EASE, FONT, HEIGHT, SIZE, WIDTH} from '../theme';
-import {makeStory, type Step} from '../story';
+import {card, click, drag, makeStory, pause as hold, type ActionDef, type Step} from '../timeline/timeline';
+import {clickSpans} from '../timeline/click';
 
-/** 整轮标记点击的悬停时长：光标的段要比 CLICK_SETTLE 长，按钮别只闪一下 */
-const HOVER = 110;
+// 拖动多选：过程由渲染层逐行点亮，抬手由 dragSelect 一次性落定。
 
-// ---------------------------------------------------------------- 拖动多选
-//
-// 拖动这一段拆成两半：
-//   过程 —— 场景按光标纵坐标逐行点亮（渲染层，见组件里的 swept）
-//   抬手 —— dragSelect action 一次性落定（状态层）
-// 两边的分界帧必须对齐 ClickCursor 内部的时间表，否则会跳一下。
+/** 这一段要选中的四轮 */
+const NAV_KEYS = ['t5', 't6', 't7', 't8'];
 
-/** 这一段要选中的五轮 */
-const NAV_KEYS = ['t5', 't6', 't7', 't8', 't9'];
+type Extra = {target?: string; dragTo?: string; hold?: number};
 
-/** 按住之后拖多久（帧）。ClickCursor 的 duration = CLICK_SETTLE + 这个数 */
-const DRAG_HOLD = 70;
-/** 按下开始拖的帧偏移，对齐 ClickCursor 的 pressStart */
-const DRAG_PRESS = 40;
-/** 抬起的帧偏移，对齐 ClickCursor 的 releaseAt = duration - 18 */
-const DRAG_RELEASE = CLICK_SETTLE + DRAG_HOLD - 18;
+/** 一个动作 + 它的时长（带 hold 就把停顿并进 frames） */
+const beat = (frames: number, a: Action, extra: Extra = {}): Step<Action> => {
+  const {hold: h, ...rest} = extra;
+  return {frames: frames + (h ?? 0), ...a, ...rest};
+};
 
-type Extra = Omit<Step<Action>, 'dur' | 'action'>;
+/** 同帧连做两件事（开渲染视图 + 立刻滚过去） */
+const now = (action: Action): Step<Action> => ({frames: 0, ...action});
 
-/** 一个动作 + 它的时长。停顿交给 makeStory 统一加 */
-const beat = (dur: number, action: Action, extra: Extra = {}): Step<Action> => ({
-  dur,
-  action,
-  ...extra,
-});
+// ---------------------------------------------------------------- 打字机
 
-/** 只有时间的停顿：换字幕、或者让人把刚才那句话看进去 */
-const pause = (dur: number): Step<Action> => ({dur});
-
-/** 同帧连做两件事（开渲染视图 + 立刻滚过去），不给停顿 */
-const now = (action: Action): Step<Action> => ({dur: 0, hold: 0, action});
+/** 打字速度：每字 2 帧（30fps 下约每秒 15 字） */
+const TYPE_CPF = 2;
+/** 一条消息打完要多久：打字 len*2 帧，留 8 帧停在全文上再发 */
+const typeFrames = (text: string) => Math.max(12, Math.round(text.length * TYPE_CPF) + 8);
+/** 输入框里逐字打这条消息。不进消息列表，只是打字动画 */
+const typeStep = (user: string): Step<Action> => beat(typeFrames(user), {type: 'typing', user});
+/** 打完才真正发出去：消息进列表，14 帧淡入 */
+const sendStep = (
+  turnId: string,
+  no: number,
+  userId: string,
+  user: string,
+  frames = 14,
+): Step<Action> => beat(frames, {type: 'send', id: turnId, no, userId, user});
 
 // ---------------------------------------------------------------- 五件事
 
@@ -78,19 +79,17 @@ const qa = (
   userId: string,
   user: string,
   lines: string[],
-  extra: {q?: number; a?: number} = {},
+  extra: {q?: number; a?: number; type?: boolean} = {},
 ): Step<Action>[] => {
   const msgId = `a${no}-0`;
+  const userSteps = extra.type
+    ? [typeStep(user), sendStep(turnId, no, userId, user)]
+    : [beat((extra.q ?? 45) + 12, {type: 'send', id: turnId, no, userId, user})];
   return [
+    ...userSteps,
     beat(
-      extra.q ?? 45,
-      {type: 'send', id: turnId, no, userId, user},
-      {hold: 12},
-    ),
-    beat(
-      extra.a ?? 55,
+      (extra.a ?? 55) + 12,
       {type: 'reply', turnId, id: msgId, block: {kind: 'text', lines}},
-      {hold: 12},
     ),
   ];
 };
@@ -104,16 +103,22 @@ const qa = (
 
 /** 工具节点执行：往当前那轮里插一张工具卡 */
 const flowTool = (turnId: string, id: string, line: string): Step<Action> =>
-  beat(32, {type: 'reply', turnId, id, block: {kind: 'tool', lines: [line]}}, {hold: 8});
+  beat(40, {type: 'reply', turnId, id, block: {kind: 'tool', lines: [line]}});
 
 /** 这一格跑完，沿链路往前推一格 */
-const flowNext = (): Step<Action> => beat(26, {type: 'advance'}, {hold: 4});
+const flowNext = (): Step<Action> => beat(30, {type: 'advance'});
 
-export const OPENING_STORY = makeStory<ContextState, Action>(EMPTY_STATE, reduce, [
+export const OPENING_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {};
+
+export const OPENING_STORY = makeStory<ContextState, Action>(
+  EMPTY_STATE,
+  reduce,
+  OPENING_DEFS,
+  [
   // ═══════════════════════════ ① 提需求 → 定方案
 
   beat(
-    40,
+    50,
     {
       type: 'send',
       id: 't1',
@@ -180,21 +185,23 @@ export const OPENING_STORY = makeStory<ContextState, Action>(EMPTY_STATE, reduce
 
   // ═══════════════════════════ ② 上下文清一遍
 
-  pause(30),
+  hold(30),
   // 进渲染视图：只显示会进上下文的消息。窗口两端都是 0，此刻画面还不该变
   now({type: 'render', on: true}),
   now({type: 'scroll', to: 'u1'}),
-  beat(
-    120,
-    {type: 'markTurn', turnId: 't1', mark: 'summarize'},
-    {target: 'u1-summarize', cursorHold: HOVER},
-  ),
+  click('u1-summarize', {
+    id: 'click-u1',
+    hoverClass: 'ctx-chip--hover',
+    pressClass: 'ctx-chip--pressed',
+  }),
+  beat(120, {type: 'markTurn', turnId: 't1', mark: 'summarize'}),
   now({type: 'scroll', to: 'u2'}),
-  beat(
-    160,
-    {type: 'markTurn', turnId: 't2', mark: 'exclude'},
-    {target: 'u2-exclude', cursorHold: HOVER},
-  ),
+  click('u2-exclude', {
+    id: 'click-u2',
+    hoverClass: 'ctx-chip--hover',
+    pressClass: 'ctx-chip--pressed',
+  }),
+  beat(160, {type: 'markTurn', turnId: 't2', mark: 'exclude'}),
   beat(40, {type: 'send', id: 't4', no: 4, userId: 'u4', user: '按这个方案开始开发吧。'}, {
     // 不在这里停：下面几段消息会一直往上长，先恢复吸底跟上去
     hold: 0,
@@ -233,38 +240,23 @@ export const OPENING_STORY = makeStory<ContextState, Action>(EMPTY_STATE, reduce
     'variables.css 的新变量都带 --lumina- 前缀，撞不到别的组件',
   ], {q: 50}),
 
-  ...qa('t9', 9, 'u9', '行，我没别的疑问了。', ['那我按这个提交了。'], {
-    q: 45,
-    a: 45,
-  }),
+  // 这五轮只是「确认做得对不对」，信息已经拿到 —— 它们不必留在上下文里。
+  // 字卡点题，下一段立刻演示怎么整批删掉。
+  card('问过的，不必留在上下文里', 120, {id: 'card-qa'}),
 
-  pause(80),
+  hold(60),
 
   // ═══════════════════════════ ④ 这五轮不用留在上下文里
 
   now({type: 'nav', on: true}),
   // 停够：导航出现后要让观众看清整个界面，再开始推镜头
-  pause(80),
-  // 按住 nav-t5，往下拖到 nav-t9 —— 五轮一起选中。
-  // delay 拉到拖动中段就生效：生效后列表会贴到底，t5~t9 全在视野里，
-  // 光标不会拖到面板外面去
-  beat(
-    120,
-    {type: 'dragSelect', keys: NAV_KEYS},
-    {
-      target: 'nav-t5',
-      dragTo: 'nav-t9',
-      // 拖的过程由渲染层逐行点亮（见组件里的 swept），
-      // 这里只管抬手那一刻把结果落定，所以 delay 贴着 DRAG_RELEASE
-      delay: DRAG_RELEASE - 6,
-      cursorHold: DRAG_HOLD,
-    },
-  ),
-  beat(50, {type: 'bulk', mark: 'exclude'}, {
-    target: 'bulk-exclude',
-    cursorHold: HOVER,
-  }),
-  pause(90),
+  hold(80),
+  // 按住 nav-t5，往下拖到 nav-t8 —— 四轮一起选中
+  drag('nav-t5', 'nav-t8', {id: 'drag', keys: NAV_KEYS}),
+  click('bulk-exclude', {id: 'click-bulk', hoverClass: 'action-chip--hover'}),
+  beat(50, {type: 'bulk', mark: 'exclude'}),
+  now({type: 'stick'}),
+  hold(30),
 
   // ═══════════════════════════ ⑤ 手动的魅力：连续指令摘要
   //
@@ -299,7 +291,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(EMPTY_STATE, reduce
     },
     {hold: 20},
   ),
-  pause(80),
+  hold(80),
 
   // ── 同一件事，分开问
   ...qa('t11', 11, 'u11', '先说第一个：改了哪些文件？', [
@@ -333,59 +325,47 @@ export const OPENING_STORY = makeStory<ContextState, Action>(EMPTY_STATE, reduce
   // DESIGN 第 15–17 行。轮到十几轮、一屏装不下的时候，逐个点太慢 ——
   // 直接在导航里指一个位置，窗口一刀切过去，外面的全部失效。
 
-  pause(70),
+  hold(70),
 
   // ── ① 排除至此：指一个位置，它前面的全不进上下文
   now({type: 'select', key: 't12'}),
-  beat(45, {type: 'windowFrom', turnId: 't12'}, {
-    target: 'win-from',
-    cursorHold: HOVER,
-  }),
+  click('win-from', {id: 'click-from'}),
+  beat(45, {type: 'windowFrom', turnId: 't12'}),
   // 点完把选中放掉，别让高亮赖在导航里
   now({type: 'select', key: null}),
   // 视野交给消息列表：看窗口外的消息一条条消失
   now({type: 'scroll', to: 'u13'}),
-  pause(70),
+  hold(70),
   now({type: 'stick'}),
 
   // ── ② 简写至此：再指一个位置，中间那段压成一行
   now({type: 'select', key: 't14'}),
-  beat(45, {type: 'windowSummarize', turnId: 't14'}, {
-    target: 'win-brief',
-    cursorHold: HOVER,
-  }),
+  click('win-brief', {id: 'click-brief'}),
+  beat(45, {type: 'windowSummarize', turnId: 't14'}),
   now({type: 'select', key: null}),
   now({type: 'scroll', to: 'u14'}),
-  pause(70),
+  hold(70),
   now({type: 'stick'}),
 
   // ── ③ 退出渲染模式：全部消息带着标记回来，这两条要一条条点「保留」
-  beat(50, {type: 'render', on: false}, {
-    target: 'toggle-only',
-    cursorHold: HOVER,
-  }),
+  click('toggle-only', {id: 'click-toggle-off'}),
+  beat(50, {type: 'render', on: false}),
   // 刚被窗口排除的那两条：翻到它们，一条条捞回来
   now({type: 'scroll', to: 'u11'}),
-  pause(50),
-  beat(50, {type: 'markTurn', turnId: 't11', mark: 'keep'}, {
-    target: 'u11-keep',
-    cursorHold: HOVER,
-  }),
-  beat(50, {type: 'markTurn', turnId: 't12', mark: 'keep'}, {
-    target: 'u12-keep',
-    cursorHold: HOVER,
-  }),
+  hold(50),
+  click('u11-keep', {id: 'click-u11', hoverClass: 'ctx-chip--hover', pressClass: 'ctx-chip--pressed'}),
+  beat(50, {type: 'markTurn', turnId: 't11', mark: 'keep'}),
+  click('u12-keep', {id: 'click-u12', hoverClass: 'ctx-chip--hover', pressClass: 'ctx-chip--pressed'}),
+  beat(50, {type: 'markTurn', turnId: 't12', mark: 'keep'}),
 
   // ── ④ 切回渲染模式：验一下这两条是不是真的留在了上下文里
-  beat(50, {type: 'render', on: true}, {
-    target: 'toggle-only',
-    cursorHold: HOVER,
-  }),
-  pause(90),
+  click('toggle-only', {id: 'click-toggle-on'}),
+  beat(50, {type: 'render', on: true}),
+  hold(90),
 
   // ── 幕间：这一段到此收住，下一段点题。画面整个清空，只留一句话。
   // 不开 action —— 它不属于故事内容，节奏全靠 dur 撑着，别再缩短。
-  {dur: 90, interlude: true},
+  hold(90),
 
   // ═══════════════════════════ ⑦ 输入区：把流程接住
   //
@@ -394,20 +374,17 @@ export const OPENING_STORY = makeStory<ContextState, Action>(EMPTY_STATE, reduce
   // 点一条 → 流程往下走，流程行换成这条分支的链路，一格一格推
 
   // 底下本来什么都没有，输入区长出来的那一刻，画面才回到「对话」本身
-  beat(40, {type: 'inputBar', on: true}, {hold: 20}),
+  {...beat(40, {type: 'inputBar', on: true}, {hold: 20}), id: 'input-bar'},
 
   // 底下是输入框了，先把消息吸回最新一条，再动流程
   beat(50, {type: 'stick'}, {hold: 20}),
 
   // 开始节点是 user_talk：它等你。四条去路直接摆出来
-  pause(70),
+  hold(70),
 
   // 点一条 —— 流程从这儿往下走，待选收起，换成这条分支的链路
-  beat(
-    46,
-    {type: 'pickChoice', id: 's1'},
-    {target: 'choice-s1', cursorHold: HOVER},
-  ),
+  click('choice-s1', {id: 'click-s1', hoverClass: 'ctx-flowchoice--hover', pressClass: 'ctx-flowchoice--pressed'}),
+  beat(46, {type: 'pickChoice', id: 's1'}),
 
   // ── 链路上每一格都和消息对上：send_command 发一轮，tool_call 插一张工具卡。
   //    一格跑完，才往前推一格
@@ -456,43 +433,46 @@ export const OPENING_STORY = makeStory<ContextState, Action>(EMPTY_STATE, reduce
     '遗留两条：后端同步、浅色描边 —— 已经记进待办',
   ], {q: 30, a: 32}),
 
-  pause(40),
+  hold(40),
 
   // ── 最后：点流程行开头的编辑按钮，把整张流图打开
-  beat(
-    46,
-    {type: 'flowModal', on: true},
-    {
-      target: 'flow-edit',
-      cursorHold: HOVER,
-    },
-  ),
+  click('flow-edit', {id: 'click-flow-edit'}),
+  beat(46, {type: 'flowModal', on: true}),
   // 先在最左边停一下，再往右滑：图比弹窗宽，一条线从头到尾
-  pause(60),
+  hold(60),
   beat(180, {type: 'modalPan'}, {hold: 24}),
-  pause(90),
+  hold(90),
 ]);
 
 /** 片长由 story 自己决定；timeline 里写死一个不小于它的值 */
 export const OPENING_DEMO_FRAMES = OPENING_STORY.frames;
 
+/**
+ * 用量时间表：从 story 的 state 派生，和画面同一份数据。
+ * 逐帧扫一遍，凡是数字动过的帧都记一条 —— 点简写/排除的那一帧上有，
+ * work 阶段每帧也都有（所以那一段数字会一直往上窜）。
+ */
+const USAGE = makeUsage((t) => OPENING_STORY.state(t), OPENING_DEMO_FRAMES);
+
 // ---------------------------------------------------------------- 镜头时间点
 
-/** 某类动作发生在第几帧。找不到就当无穷远（插值永远到 0） */
+/** 某类动作发生在第几帧。找不到就返回这个点之后的位置（插值永远到 0） */
 const stepAt = (type: Action['type']): number => {
-  const i = OPENING_STORY.steps.findIndex((s) => s.action?.type === type);
+  const i = OPENING_STORY.steps.findIndex((s) => (s as {type?: string}).type === type);
   return i < 0 ? Number.POSITIVE_INFINITY : OPENING_STORY.starts[i];
 };
 
 const T_NAV = stepAt('nav');
-const T_DRAG = stepAt('dragSelect');
-const T_BULK = stepAt('bulk');
+/** 拖动那一步：click 步骤的起点 */
+const T_DRAG = OPENING_STORY.at('drag').from;
+/** 点「排除」那一步：click 步骤的起点 */
+const T_BULK = OPENING_STORY.at('click-bulk').from;
 /** 输入区开始长出来的那一帧 */
 const T_INPUT = stepAt('inputBar');
 /** 输入区长到位要多久 */
 const INPUT_FRAMES = 34;
-/** 点开流程弹窗的那一帧（有 target，真正生效还要再加 CLICK_SETTLE） */
-const T_MODAL = stepAt('flowModal');
+/** 点开流程弹窗的那一帧（click 步骤的起点） */
+const T_MODAL = OPENING_STORY.at('click-flow-edit').from;
 /** 弹窗淡入走几帧 */
 const MODAL_FRAMES = 14;
 
@@ -511,8 +491,8 @@ const PUSH_FRAMES = 36;
 const PAN_Y = -80;
 /** 挪下去 / 退回来，各走多少帧 */
 const PAN_FRAMES = 22;
-/** bulk 那一步真正按下按钮的帧：story 的 step 起点 + 光标落定的延时 */
-const T_BULK_CLICK = T_BULK + CLICK_SETTLE;
+/** bulk 那一步真正按下按钮的帧：click 步骤走完就是按下那一刻 */
+const T_BULK_CLICK = OPENING_STORY.at('click-bulk').to;
 
 const CLAMP = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 
@@ -539,37 +519,40 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
 
   // 画面 = f(frame)：state 由 story 按帧算，鼠标路径也是 story 算的，
   // 两者同源，不会出现「点了但状态没变」。
-  const cursor = useClickCursor(OPENING_STORY.cursor(), REST);
+  const cursor = useClickCursor(OPENING_STORY);
+  const dragCursor = useDragCursor(OPENING_STORY);
   const base = OPENING_STORY.state(frame);
 
-  // ── 拖动中：鼠标一进到某一行的范围就点亮它，一个一个亮起来。
-  // 用行顶边判断，不用中心 —— 用中心得等光标越过中线，手感差半行。
-  // 状态机是一次性给结果的（一条 action 五个 key），做不到「跟着手走」；
-  // 这里是纯渲染层的临时覆盖，抬手那一刻由 dragSelect action 落定，两边同值。
-  const d = frame - T_DRAG;
-  const swept =
-    d >= DRAG_PRESS && d <= DRAG_RELEASE
-      ? NAV_KEYS.filter((k) => {
-          const box = targetBox(`nav-${k}`);
-          return box !== null && box.top <= cursor.y;
-        })
-      : undefined;
-
-  const state = swept?.length ? {...base, bulkKeys: swept} : base;
+  // 拖动：光标扫到哪一行就选中到那一行。按行的边界判定（行顶边 ≤ 光标 y），
+  // 不看时间 —— 光标有快有慢，按时间切会跟画面脱节。
+  // 扫到的结果每帧写回 drag 步的 keys，state 里 bulkKeys 就是它。
+  const dragStep = OPENING_STORY.at('drag');
+  const dragStepObj = OPENING_STORY.steps[dragStep.from === undefined ? 0 : OPENING_STORY.indexOf('drag')] as unknown as {keys?: string[]};
+  // 注意是 < 不是 <=：到最后那一帧拖动光标已经消失了（y 会变成 0），
+  // 一过滤就把选中的全清空 —— 松手后选区全丢就是这个
+  if (frame >= dragStep.from && frame < dragStep.to) {
+    dragStepObj.keys = NAV_KEYS.filter((k) => {
+      const box = targetBox(`nav-${k}`);
+      return box !== null && box.top <= dragCursor.y;
+    });
+  }
+  const state = OPENING_STORY.state(frame);
 
   // ── 幕间字卡：整屏清空，只留一句。画面、字幕、光标一起让位。
   // 字卡不进 zoom 层：它不属于内容，是两次内容之间的黑场，不该被内容尺度带着走。
-  const stepIdx = OPENING_STORY.index(frame);
-  const curStep = OPENING_STORY.steps[stepIdx];
-  const cardLocal = frame - (OPENING_STORY.starts[stepIdx] ?? 0);
+  const nowStep = OPENING_STORY.now(frame);
   const CARD_FADE = 12;
-  const cardDur = curStep?.dur ?? 0;
-  const cardOp = curStep?.interlude
-    ? Math.min(
-        interpolate(cardLocal, [0, CARD_FADE], [0, 1], CLAMP),
-        interpolate(cardLocal, [cardDur - CARD_FADE, cardDur], [1, 0], CLAMP),
-      )
-    : 0;
+  const cardText =
+    (nowStep.step as {type?: string; text?: string}).type === 'card'
+      ? ((nowStep.step as {text?: string}).text ?? '')
+      : '';
+  const cardOp =
+    (nowStep.step as {type?: string}).type === 'card'
+      ? Math.min(
+          interpolate(nowStep.d, [0, CARD_FADE], [0, 1], CLAMP),
+          interpolate(nowStep.d, [nowStep.dur - CARD_FADE, nowStep.dur], [1, 0], CLAMP),
+        )
+      : 0;
 
   // 开场淡入，避免从纯黑直接跳出
   const fadeIn = interpolate(frame, [0, 15], [0, 1], {
@@ -594,11 +577,11 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
     {...CLAMP, easing: EASE.inOut},
   );
 
-  // ── 流程弹窗：这一下是有 target 的点击，要等鼠标按下那帧才真开，
-  // 所以插值的起点也往后挪一个 CLICK_SETTLE，跟 state 对上
+  // ── 流程弹窗：click 步骤走完（按下那一刻）才真开
+  const T_MODAL_CLICK = OPENING_STORY.at('click-flow-edit').to;
   const modalOpen = interpolate(
     frame,
-    [T_MODAL + CLICK_SETTLE, T_MODAL + CLICK_SETTLE + MODAL_FRAMES],
+    [T_MODAL_CLICK, T_MODAL_CLICK + MODAL_FRAMES],
     [0, 1],
     CLAMP,
   );
@@ -670,7 +653,6 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
         <ContextCompare
           state={state}
           time={frame}
-          cursor={cursor}
           // 宽度交给 SCALES 管；这里只管两套尺度之间走到哪、镜头推到哪
           ratio={ratio}
           focus={focus}
@@ -678,6 +660,8 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
           panY={PAN_Y * pan}
           canvasW={VIEW_W}
           canvasH={VIEW_H}
+          hoverTarget={cursor.hoverTarget}
+          pressedTarget={cursor.pressedTarget}
         />
       </div>
 
@@ -705,11 +689,29 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
             transform: `translateY(${Math.round((1 - cardOp) * 10)}px)`,
           }}
         >
-          {curStep?.note}
+          {cardText}
         </div>
       </div>
 
-      <StorySfx story={OPENING_STORY} />
+      <StorySfx story={OPENING_STORY} defs={OPENING_DEFS} />
+
+      {/* 上下文用量条：常驻消息区右上角。数字变了就跳一下 ——
+          变化时刻表 USAGE 和画面同源（都是 story.state），不会对不上。
+          它挂在 zoom 层外面：字号是屏幕尺度，不跟着内容缩放 */}
+      {(() => {
+        const u = USAGE.at(frame);
+        const {saved} = contextUsage(base, frame);
+        return (
+          <ContextUsage
+            total={u.total}
+            prevTotal={u.prev}
+            changedAt={u.changedAt}
+            time={frame}
+            saved={saved}
+            opacity={1 - cardOp}
+          />
+        );
+      })()}
 
       {/* 光标挂在画布根里，坐标才和内容对得上。
           外面这层只加 opacity：opacity 不建立包含块，内部 absolute 的坐标原样不动 */}
@@ -721,7 +723,8 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
           pointerEvents: 'none',
         }}
       >
-        <ClickCursor state={cursor} />
+        <ClickCursor story={OPENING_STORY} />
+        <DragCursor story={OPENING_STORY} />
       </div>
 
       {/* 流程弹窗：点开行首的编辑按钮就盖上来。整屏遮罩，字幕一起让位 */}

@@ -1,5 +1,4 @@
 import type {FlowNode, FlowState} from './FlowView';
-import {CLICK_SETTLE} from '../timing';
 
 // 流视图 —— 状态机。同 contextActions / contextStackActions：
 // 展示只认 state，state 只有一条路能变：执行 action。
@@ -84,22 +83,4 @@ export const reduce = (s: FlowState, a: FlowAction, at = 0): FlowState => {
   }
 };
 
-// ---------------------------------------------------------------- 时间轴
 
-/** 带时间点的动作：at = 生效帧；target 是鼠标要点的 data-click 值 */
-export type TimedFlowAction = {
-  at: number;
-  action: FlowAction;
-  target?: string;
-};
-
-/**
- * 取 time 之前已生效的动作。带 target 的等鼠标按下那一帧再生效，
- * 与 contextActions.doneBy 同义（那边绑了 TimedAction 类型，这里再写一遍）。
- */
-export const doneBy = (flow: TimedFlowAction[], time: number): TimedFlowAction[] =>
-  flow.filter((e) => (e.target ? e.at + CLICK_SETTLE : e.at) <= time);
-
-/** 从空状态依次执行 */
-export const replay = (done: TimedFlowAction[]): FlowState =>
-  done.reduce((s, e) => reduce(s, e.action, e.at), EMPTY_FLOW);

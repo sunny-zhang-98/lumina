@@ -10,6 +10,7 @@ import {
   type Windows,
   turnDisposition,
 } from './ContextCompare';
+import {tokensOfTurn} from './contextActions';
 
 // 消息导航列表 —— 照抄 frontend/src/components/MessageNav.vue 的展开态。
 //
@@ -78,8 +79,9 @@ const statusOf = (
   }
 };
 
-/** 每轮自身的 token 估算（视频用固定口径，不追求精确） */
-const tokensOf = (t: ContextTurn): number => t.user.length * 3 + t.replies.length * 240 + 60;
+/** 每轮自身的 token 估算（视频用固定口径，不追求精确）。
+ *  口径统一走 contextActions.tokensOfTurn —— 别在这儿另算一份 */
+const tokensOf = (t: ContextTurn): number => tokensOfTurn(t);
 
 export const NavPanel: React.FC<NavPanelProps> = ({
   turns,

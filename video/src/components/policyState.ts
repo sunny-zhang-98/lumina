@@ -16,7 +16,6 @@ import {EMPTY_EDITOR} from './policyKinds';
 import {reduce as reduceEditor} from './editorActions';
 import type {EditorAction} from './editorActions';
 import type {EditorState} from './policyKinds';
-import {CLICK_SETTLE} from '../timing';
 
 /** 总览里的一个工具 */
 export type ToolCard = {
@@ -167,22 +166,4 @@ export const reduce = (
   }
 };
 
-// ---------------------------------------------------------------- 时间轴
 
-/** 带时间点的动作：at = 生效帧；target 是鼠标要点的 data-click 值 */
-export type TimedPolicyAction = {
-  at: number;
-  action: PolicyAction;
-  target?: string;
-};
-
-/** 取 time 之前已生效的动作：带 target 的等鼠标按下那一帧 */
-export const doneBy = (
-  list: TimedPolicyAction[],
-  time: number,
-): TimedPolicyAction[] =>
-  list.filter((e) => (e.target ? e.at + CLICK_SETTLE : e.at) <= time);
-
-/** 从空状态依次执行 */
-export const replay = (done: TimedPolicyAction[]): PolicyState =>
-  done.reduce((s, e) => reduce(s, e.action, e.at), EMPTY_POLICY);

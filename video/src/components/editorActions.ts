@@ -1,6 +1,5 @@
 import {EMPTY_EDITOR} from './policyKinds';
 import type {EditorPolicy, EditorState, PolicyKind} from './policyKinds';
-import {CLICK_SETTLE} from '../timing';
 
 // 策略编辑窗 —— 状态机。同 contextActions / flowActions：
 // 展示只认 state，state 只有一条路能变：执行 action。
@@ -105,22 +104,4 @@ export const reduce = (
   }
 };
 
-// ---------------------------------------------------------------- 时间轴
 
-/** 带时间点的动作：at = 生效帧；target 是鼠标要点的 data-click 值 */
-export type TimedEditorAction = {
-  at: number;
-  action: EditorAction;
-  target?: string;
-};
-
-/** 取 time 之前已生效的动作：带 target 的等鼠标按下那一帧 */
-export const doneBy = (
-  list: TimedEditorAction[],
-  time: number,
-): TimedEditorAction[] =>
-  list.filter((e) => (e.target ? e.at + CLICK_SETTLE : e.at) <= time);
-
-/** 从空状态依次执行 */
-export const replay = (done: TimedEditorAction[]): EditorState =>
-  done.reduce((s, e) => reduce(s, e.action, e.at), EMPTY_EDITOR);

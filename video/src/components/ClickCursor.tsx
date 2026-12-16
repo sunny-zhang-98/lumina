@@ -1,6 +1,11 @@
-import React from 'react';
+import React, {useLayoutEffect} from 'react';
 import {interpolate, useCurrentFrame} from 'remotion';
 import {COLOR, EASE} from '../theme';
+import {clickSpans} from '../timeline/click';
+import type {Story} from '../timeline/timeline';
+
+// 步内分段（移动/悬停/按下/按住/抬起）全部来自 ../timeline/click.ts，
+// 全片一个节奏；这里不再留任何数字。
 
 // 鼠标点击动画：移动 → 悬停 → 按下 → 涟漪。
 //
@@ -13,17 +18,18 @@ import {COLOR, EASE} from '../theme';
 
 // ---------------------------------------------------------------- 类型
 
-export type ClickStep = {
+/** 一段鼠标动作（由 story 里的 click 步骤换算出来，组件内部用） */
+type ClickStep = {
   /** 段起始帧 */
   from: number;
   /** 段长（帧） */
   duration: number;
   /** 目标按钮的 data-click 值 */
   target: string;
-  /** 本步点击生效的帧偏移（相对 from），默认 40 */
-  pressAt?: number;
-  /** 拖动终点：给了就演「按下 target → 拖到 dragTo → 抬起」 */
-  dragTo?: string;
+  /** 指到它时给这个元素挂的类名 */
+  hoverClass?: string;
+  /** 按下它时挂的类名 */
+  pressClass?: string;
 };
 
 export type CursorState = {
@@ -35,6 +41,9 @@ export type CursorState = {
   /** 当前悬停 / 按下的目标 */
   hoverTarget?: string;
   pressedTarget?: string;
+  /** 悬停 / 按下时要挂的类名（来自这一步的 click 步骤） */
+  hoverClass?: string;
+  pressClass?: string;
   /** 当前处于第几步（-1 = 还没开始） */
   stepIndex: number;
 };
@@ -124,17 +133,39 @@ const bezier = (a: {x: number; y: number}, b: {x: number; y: number}, p: number)
 
 // ---------------------------------------------------------------- 主 hook
 
-/** 每步内部的时间分配 */
-const MOVE_B = 42; // 移动结束
-const PRESS_A = 44; // 开始按下
-const PRESS_B = 54; // 按下结束（生效点）
+// 每步内部的时间分配不在组件里写死 —— 一律查 click.ts 的段表。
 
-export const useClickCursor = (
+/** 光标起点在画布外：前半段不该看见鼠标 */
+const REST = {x: 1920 + 260, y: 1080 + 160};
+
+/** 从 story 里挑出 click 步骤，换算成光标脚本 */
+const stepsOf = (story: Story<unknown, unknown>): ClickStep[] => {
+  const out: ClickStep[] = [];
+  story.steps.forEach((s, i) => {
+    const any = s as {
+      type?: string;
+      target?: string;
+      hoverClass?: string;
+      pressClass?: string;
+    };
+    if (any.type !== 'click' || !any.target) return;
+    out.push({
+      from: story.starts[i],
+      duration: story.durs[i],
+      target: any.target,
+      hoverClass: any.hoverClass,
+      pressClass: any.pressClass,
+    });
+  });
+  return out;
+};
+
+/** 这一帧鼠标在哪、有没有按下 */
+const computeCursor = (
   steps: ClickStep[],
   rest: {x: number; y: number},
+  frame: number,
 ): CursorState => {
-  const frame = useCurrentFrame();
-
   // 计算到第几步
   let idx = -1;
   for (let i = 0; i < steps.length; i++) {
@@ -163,74 +194,83 @@ export const useClickCursor = (
   }
 
   const d = frame - step.from;
-  const pressAt = step.pressAt ?? PRESS_A;
-
-  // ── 拖动：移到起点 → 按住 → 拖到终点 → 抬起
-  if (step.dragTo) {
-    const dest = targetCenter(step.dragTo) ?? target;
-    const pressStart = 40;
-    const releaseAt = step.duration - 18;
-
-    // 移到起点
-    if (d < pressStart) {
-      const p = gate(d, 0, pressStart, EASE.inOut);
-      return {...bezier(prevPos, target, p), opacity: 0.95, press: 0, stepIndex: idx};
-    }
-
-    // 按住，从起点拖到终点
-    if (d < releaseAt) {
-      const p = gate(d, pressStart, releaseAt, EASE.inOut);
-      return {
-        x: target.x + (dest.x - target.x) * p,
-        y: target.y + (dest.y - target.y) * p,
-        opacity: 0.95,
-        press: 1,
-        stepIndex: idx,
-      };
-    }
-
-    // 抬起
-    const p = gate(d, releaseAt, releaseAt + 12, EASE.inOut);
-    return {...dest, opacity: 0.95, press: 1 - p, stepIndex: idx};
-  }
+  const cs = clickSpans(); // move / hover / press 三段，全片一个节奏
 
   // 移动阶段
-  if (d < MOVE_B) {
-    const p = gate(d, 0, MOVE_B, EASE.inOut);
+  if (d < cs.at('move').to) {
+    const p = gate(d, cs.at('move').from, cs.at('move').to, EASE.inOut);
     return {...bezier(prevPos, target, p), opacity: 0.95, press: 0, stepIndex: idx};
   }
 
-  // 到达后：悬停 + 按下
-  const pressing = d >= pressAt && d < pressAt + 10;
-  const pressP = gate(d, pressAt, pressAt + 10, EASE.inOut);
+  // 到达后：先停在按钮上 hover 一会儿，再按下
+  const press = cs.at('press');
+  const held = press.from;
+  const pressing = d >= held && d < press.to;
+  const pressP = gate(d, press.from, press.to, EASE.inOut);
 
-  // 段末轻移，给下一段留出起点
-  const settle = gate(d, step.duration - 26, step.duration - 6, EASE.inOut);
-  const pos = {x: target.x + settle * 30, y: target.y + settle * 24};
-
+  // 停在按钮中心，按下
   return {
-    ...pos,
+    x: target.x,
+    y: target.y,
     opacity: 0.95,
     press: pressing ? Math.sin(pressP * Math.PI) : 0,
-    hoverTarget: d >= MOVE_B && d < step.duration - 30 ? step.target : undefined,
+    hoverTarget: d >= cs.at('move').to ? step.target : undefined,
     pressedTarget: pressing ? step.target : undefined,
     stepIndex: idx,
   };
 };
 
-/** 某一步是否已点击生效（过了 pressAt + 10） */
-export const isClicked = (steps: ClickStep[], frame: number, index: number): boolean => {
-  const s = steps[index];
-  if (!s) return false;
-  const pressAt = s.pressAt ?? PRESS_A;
-  return frame - s.from >= pressAt + 10;
+/**
+ * 光标状态：这一帧鼠标在哪、有没有按下、该给哪个元素挂哪个类名。
+ * 只要给 story，中间怎么算外面不用管。
+ */
+export const useClickCursor = (story: Story<unknown, unknown>): CursorState => {
+  const frame = useCurrentFrame();
+  const steps = stepsOf(story);
+  const st = computeCursor(steps, REST, frame);
+  const step = steps[st.stepIndex];
+  if (!step) return st;
+  return {
+    ...st,
+    // 类名只在这一步真正指到 / 按到它的时候才有意义
+    hoverClass: st.hoverTarget ? step.hoverClass : undefined,
+    pressClass: st.pressedTarget ? step.pressClass : undefined,
+  };
+};
+
+/**
+ * 高亮：给被指到 / 按到的那个元素挂类名，离开就摘掉。
+ * 只认 data-click 精确匹配 —— 全片同时只会有一个按钮亮着。
+ * 类名由 click 步骤自己带（hoverClass / pressClass），这里不认识元素类型。
+ */
+const useHighlight = (
+  hoverTarget: string | undefined,
+  hoverClass: string | undefined,
+  pressedTarget: string | undefined,
+  pressedClass: string | undefined,
+) => {
+  useLayoutEffect(() => {
+    const mark = (target?: string, cls?: string) => {
+      if (!target || !cls) return undefined;
+      const el = document.querySelector(`[data-click="${target}"]`);
+      if (!el) return undefined;
+      el.classList.add(cls);
+      return () => el.classList.remove(cls);
+    };
+    const undo = [mark(hoverTarget, hoverClass), mark(pressedTarget, pressedClass)];
+    return () => undo.forEach((f) => f?.());
+  }, [hoverTarget, hoverClass, pressedTarget, pressedClass]);
 };
 
 // ---------------------------------------------------------------- 指针图形
 
-export const ClickCursor: React.FC<{state: CursorState}> = ({state}) => {
-  const {x, y, opacity, press} = state;
+export const ClickCursor: React.FC<{story: Story<any, any>}> = ({story}) => {
+  const state = useClickCursor(story);
+  const {x, y, opacity, press, hoverTarget, pressedTarget, hoverClass, pressClass} = state;
   const px = (v: number) => `${Math.round(v)}px`;
+
+  // 高亮：把类名挂到「被指到 / 按到」的那一个元素上（靠 data-click 精确匹配）
+  useHighlight(hoverTarget, hoverClass, pressedTarget, pressClass);
 
   return (
     <div

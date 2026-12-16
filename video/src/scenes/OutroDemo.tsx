@@ -6,6 +6,8 @@ import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {LogoMark} from '../components/LogoMark';
 import {COLOR, EASE, FONT} from '../theme';
+import {makeStory, pause, type ActionDef} from '../timeline/timeline';
+import {StorySfx} from '../components/StorySfx';
 
 const CLAMP = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 
@@ -18,18 +20,33 @@ const LINES = [
   '所以我把它开源出来，希望得到大家的认可和支持',
 ];
 
-const T_LINE = [0, 120, 240];
-const T_DIM = 360;
-const T_FINAL = 400;
+// 原来是手写绝对帧（T_LINE / T_DIM / T_FINAL），现在改回 story：
+// 三句逐行 → 变暗 → 定格。步骤 id 就是组件查询的入口。
+type Action = {type: 'go'};
 
-export const OUTRO_DEMO_FRAMES = 620;
+const OUTRO_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {
+  go: {frames: 0, sfx: null},
+};
+
+export const OUTRO_STORY = makeStory<null, Action>(null, (s) => s, OUTRO_DEFS, [
+  {id: 'line0', frames: 120, type: 'go'},
+  {id: 'line1', frames: 120, type: 'go'},
+  {id: 'line2', frames: 120, type: 'go'},
+  pause(40, {id: 'dim'}),
+  pause(40, {id: 'final'}),
+  pause(180, {id: 'hold'}),
+]);
+
+export const OUTRO_DEMO_FRAMES = OUTRO_STORY.frames;
 
 export const OutroDemo: React.FC = () => {
   const frame = useCurrentFrame();
 
   const fadeIn = interpolate(frame, [0, 20], [0, 1], CLAMP);
-  const linesOp = 1 - 0.82 * ease(frame, T_DIM, T_DIM + 40);
-  const finalOp = ease(frame, T_FINAL, T_FINAL + 26);
+  const dim = OUTRO_STORY.at('dim');
+  const fin = OUTRO_STORY.at('final');
+  const linesOp = 1 - 0.82 * ease(frame, dim.from, dim.to);
+  const finalOp = ease(frame, fin.from, fin.to);
 
   return (
     <AbsoluteFill style={{backgroundColor: COLOR.bg, opacity: fadeIn}}>
@@ -47,7 +64,8 @@ export const OutroDemo: React.FC = () => {
         }}
       >
         {LINES.map((line, i) => {
-          const a = ease(frame, T_LINE[i], T_LINE[i] + 26);
+          const at = OUTRO_STORY.at(`line${i}`);
+          const a = ease(frame, at.from, at.to);
           return (
             <div
               key={line}
@@ -77,7 +95,7 @@ export const OutroDemo: React.FC = () => {
           gap: 44,
         }}
       >
-        <LogoMark size={240} t={frame - T_FINAL} />
+        <LogoMark size={240} t={frame - fin.from} />
 
         <div style={{opacity: finalOp}}>
           <div
@@ -104,6 +122,7 @@ export const OutroDemo: React.FC = () => {
           </div>
         </div>
       </div>
+      <StorySfx story={OUTRO_STORY} defs={OUTRO_DEFS} />
     </AbsoluteFill>
   );
 };

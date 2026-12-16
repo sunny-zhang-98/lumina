@@ -11,7 +11,7 @@ import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {COLOR, EASE, FONT} from '../theme';
 import {StorySfx} from '../components/StorySfx';
-import {makeStory} from '../story';
+import {card, makeStory, type ActionDef} from '../timeline/timeline';
 
 const CLAMP = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 const ease = (t: number, a: number, b: number) =>
@@ -30,17 +30,16 @@ const reduce = (_s: State, a: Action, at = 0): State => ({step: a.step, since: a
 
 const S = {card1: 0, card2: 1, merge: 2, yaml: 3, share: 4} as const;
 
-export const SOP_STORY = makeStory(EMPTY, reduce, [
-  {dur: 96, action: {type: 'go', step: S.card1}, note: 'skills 去哪了？', interlude: true},
-  {
-    dur: 96,
-    action: {type: 'go', step: S.card2},
-    note: '我定义了一个新的旧词 —— SOP',
-    interlude: true,
-  },
-  {dur: 240, action: {type: 'go', step: S.merge}},
-  {dur: 300, action: {type: 'go', step: S.yaml}},
-  {dur: 240, action: {type: 'go', step: S.share}},
+export const SOP_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = {
+  go: {frames: 0, sfx: null},
+};
+
+export const SOP_STORY = makeStory<State, Action>(EMPTY, reduce, SOP_DEFS, [
+  card('skills 去哪了？', 96, {id: 'card1'}),
+  card('我定义了一个新的旧词 —— SOP', 96, {id: 'card2', big: true}),
+  {id: 'merge', frames: 240, type: 'go', step: S.merge},
+  {id: 'yaml', frames: 300, type: 'go', step: S.yaml},
+  {id: 'share', frames: 240, type: 'go', step: S.share},
 ]);
 
 export const SOP_DEMO_FRAMES = SOP_STORY.frames;
@@ -453,21 +452,22 @@ const ShareStage: React.FC<{l: number}> = ({l}) => {
 
 export const SopDemo: React.FC = () => {
   const frame = useCurrentFrame();
-  const state = SOP_STORY.state(frame);
+  const now = SOP_STORY.now(frame);
+  const step = now.step as {type?: string; id?: string; text?: string; big?: boolean};
+  const cur = step.id;
+  // 这一步的相对帧（0 = 这一步起点）
+  const l = now.d;
 
-  const idx = SOP_STORY.index(frame);
-  const curStep = SOP_STORY.steps[idx];
-  const local = frame - (SOP_STORY.starts[idx] ?? 0);
-
+  // 幕间字卡：卡步骤进来淡入、出去淡出
   const CARD_FADE = 12;
-  const cardOp = curStep?.interlude
+  const isCard = step.type === 'card';
+  const cardOp = isCard
     ? Math.min(
-        interpolate(local, [0, CARD_FADE], [0, 1], CLAMP),
-        interpolate(local, [curStep.dur - CARD_FADE, curStep.dur], [1, 0], CLAMP),
+        interpolate(l, [0, CARD_FADE], [0, 1], CLAMP),
+        interpolate(l, [now.dur - CARD_FADE, now.dur], [1, 0], CLAMP),
       )
     : 0;
 
-  const l = Math.max(0, frame - state.since);
   const fadeIn = interpolate(frame, [0, 15], [0, 1], CLAMP);
 
   return (
@@ -475,9 +475,9 @@ export const SopDemo: React.FC = () => {
       style={{backgroundColor: COLOR.bg, opacity: fadeIn, overflow: 'hidden'}}
     >
       <div style={{position: 'absolute', inset: 0, opacity: 1 - cardOp}}>
-        {state.step === S.merge ? <MergeStage l={l} /> : null}
-        {state.step === S.yaml ? <YamlStage l={l} /> : null}
-        {state.step === S.share ? <ShareStage l={l} /> : null}
+        {cur === 'merge' ? <MergeStage l={l} /> : null}
+        {cur === 'yaml' ? <YamlStage l={l} /> : null}
+        {cur === 'share' ? <ShareStage l={l} /> : null}
       </div>
 
       {/* 幕间字卡 */}
@@ -495,7 +495,7 @@ export const SopDemo: React.FC = () => {
         <div
           style={{
             fontFamily: FONT.family,
-            fontSize: cardOp > 0 && curStep?.note?.includes('SOP') ? 72 : 64,
+            fontSize: step.big ? 72 : 64,
             lineHeight: 1.3,
             letterSpacing: 4,
             color: COLOR.text,
@@ -503,11 +503,11 @@ export const SopDemo: React.FC = () => {
             transform: `translateY(${Math.round((1 - cardOp) * 10)}px)`,
           }}
         >
-          {curStep?.note}
+          {step.text}
         </div>
       </div>
 
-      <StorySfx story={SOP_STORY} />
+      <StorySfx story={SOP_STORY} defs={SOP_DEFS} />
     </AbsoluteFill>
   );
 };

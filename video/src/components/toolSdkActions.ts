@@ -3,11 +3,6 @@
 // 这一段只认「讲到第几步」一个状态：点亮到第几项、填到第几个字段、连线走到哪，
 // 全部由 time 和这一步的起始帧算出来，不进状态。
 
-export type ToolSdkState = {
-  step: number;
-  since: number;
-};
-
 export const STEP = {
   npm: 0,
   define: 1,
@@ -21,15 +16,6 @@ export const STEP = {
   cases: 9,
   outro: 10,
 } as const;
-
-export type SdkAction = {type: 'go'; step: number};
-
-export const EMPTY_SDK: ToolSdkState = {step: 0, since: 0};
-
-export const reduce = (s: ToolSdkState, a: SdkAction, at = 0): ToolSdkState => ({
-  step: a.step,
-  since: at,
-});
 
 /** 注册到 Lumina 的三个工具 */
 export const TOOLS = [
