@@ -13,7 +13,7 @@
 //! `method` 决定 `params` 的形状。因此类型按「方法」组织，而不是按 HTTP 端点。
 
 // 本文件是协议的**词汇表**：常量、错误码、方法名一起定义，好让两侧对不上时
-// 一眼能看出来。其中一部分（state.get 相关、INVALID_LOCAL_NAME、4401）要等
+// 一眼能看出来。其中一部分（INVALID_LOCAL_NAME、4401）要等
 // Agent 内核（改造清单 ⑤）接上才会被消费，在那之前它们是「按协议应该存在」
 // 而不是「有人用」。因此这里整体关掉死代码检查 —— **仅限本文件**，
 // 它是一个完整的词汇表，不是实现。
@@ -25,7 +25,6 @@ pub use names::{is_valid_group, is_valid_local_name, is_valid_namespace};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 
 /// 本系统实现的协议主版本。插件 `hello` 里报备的 `protocol_version` 必须与之相等。
 pub const PROTOCOL_VERSION: &str = "2";
@@ -40,23 +39,8 @@ pub const DEFAULT_INVOKE_TIMEOUT_MS: u64 = 30_000;
 /// 预览失败有干净的降级（卡片退回显示原始参数），所以宁可早点放弃。
 pub const DEFAULT_PREVIEW_TIMEOUT_MS: u64 = 10_000;
 
-/// `state.get` 的超时（毫秒）。
-///
-/// 这个值必须**远小于** `invoke` 的超时：`state.get` 发生在每轮 LLM 调用之前，
-/// 慢一点就直接拖慢整轮对话。拿不到就用快照兜底，不值得等。
-pub const DEFAULT_STATE_GET_TIMEOUT_MS: u64 = 500;
-
 /// 单条 WS 消息的上限。超出即协议错误并关闭连接。
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
-
-/// 单个状态值序列化后的上限，超出截断并标注。
-///
-/// 状态是**每轮都进上下文**的，比工具结果贵得多 —— 一个 50 KB 的「当前文件全文」
-/// 每轮都在烧钱。
-pub const MAX_STATE_VALUE_BYTES: usize = 8 * 1024;
-
-/// 单次注入里所有状态值的总量上限，超出按勾选顺序截断。
-pub const MAX_STATE_TOTAL_BYTES: usize = 32 * 1024;
 
 // ── 命名约束 ──────────────────────────────────────────────────────────────
 
@@ -111,12 +95,10 @@ pub mod method {
     // 插件 → 系统
     pub const HELLO: &str = "hello";
     pub const REGISTER: &str = "register";
-    pub const STATE_UPDATE: &str = "state.update";
     pub const INSTANCE_UPDATE: &str = "instance.update";
     pub const BYE: &str = "bye";
     // 系统 → 插件
     pub const INVOKE: &str = "invoke";
-    pub const STATE_GET: &str = "state.get";
     /// 问工具「假如执行会怎样」，但不执行。参数与 `invoke` 相同，应答复用
     /// [`InvokeResult`]：`result` 是给卡片看的一行摘要，
     /// `render` 是给沙箱 iframe 渲染的 HTML 视图。
@@ -228,7 +210,7 @@ pub enum ProtocolErrorCode {
     InvalidPluginId,
     /// `instance_id` 不符合约束
     InvalidInstanceId,
-    /// 工具名或状态 key 不符合约束
+    /// 工具名或局部名不符合约束
     InvalidLocalName,
     /// `protocol_version` 与系统不符
     ProtocolVersionMismatch,
@@ -271,8 +253,6 @@ pub struct HelloParams {
 pub struct RegisterParams {
     #[serde(default)]
     pub tools: Vec<PluginToolDef>,
-    #[serde(default)]
-    pub states: Vec<StateDef>,
 }
 
 /// 插件声明的单个工具。`name` 是**局部名**，系统会拼成 `<namespace>.<name>`。
@@ -362,36 +342,6 @@ impl PluginToolDef {
     }
 }
 
-/// 插件声明的单个**状态**描述符。`key` 是局部名，完整名是 `<plugin_id>.<key>`。
-///
-/// 状态与工具的区别：工具是**动作**（LLM 发起、结果进消息历史），
-/// 状态是**观察**（用户勾选、值注入本次请求的上下文、不进历史）。详见协议文档第 8 节。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StateDef {
-    /// 局部名，须匹配 `^[a-zA-Z0-9_-]+$`（禁 `.`）
-    pub key: String,
-    #[serde(default)]
-    pub chinese_name: String,
-    /// **给 LLM 看的**，决定模型能不能理解这个状态意味着什么
-    pub description: String,
-    /// 值的 JSON Schema。**只用于面板展示和排错**，系统不强制校验。
-    pub schema: Value,
-    /// 可选：面板里展示该值的 HTML 模板。与工具视图一样**走沙箱 iframe**。
-    #[serde(default)]
-    pub view_html: Option<String>,
-}
-
-/// `state.update`（通知，无 `id`）：插件主动推送状态快照。
-///
-/// 系统把值缓存为**兜底快照**：前端面板可以显示实时值；`state.get` 超时或失败时
-/// 用它兜底。因此插件**不推也能工作**，推了体验更好。
-#[derive(Debug, Clone, Deserialize)]
-pub struct StateUpdateParams {
-    /// **只包含本次变化的 key**，系统按 key 覆盖合并。推 `null` 表示删除该值。
-    #[serde(default)]
-    pub values: HashMap<String, Value>,
-}
-
 /// `instance.update`（通知，无 `id`）：更新实例的展示名。
 ///
 /// 文件从 `a.ts` 切到 `b.ts` 时调用，让面板上的名字跟着变。
@@ -419,18 +369,6 @@ pub struct InvokeResult {
     /// 只损失富渲染、不影响工具结果本身。
     #[serde(default)]
     pub render: Option<Value>,
-    #[serde(default)]
-    pub error: Option<PluginError>,
-}
-
-/// `state.get` 的响应。
-#[derive(Debug, Clone, Deserialize)]
-pub struct StateGetResult {
-    #[serde(default)]
-    pub ok: bool,
-    /// 缺失或为 `null` 的 key 表示「此刻没有值」，系统会把它标注为不可用。
-    #[serde(default)]
-    pub values: HashMap<String, Value>,
     #[serde(default)]
     pub error: Option<PluginError>,
 }
@@ -473,15 +411,7 @@ pub struct InvokeContext {
     pub instance_id: String,
 }
 
-/// `state.get` 的参数。
-#[derive(Debug, Clone, Serialize)]
-pub struct StateGetParams {
-    /// 局部 key，且**一定是该插件 `register` 里声明过的**。
-    ///
-    /// 注意**没有 `session_id`**：状态的作用域是**实例**而不是会话，而系统只会向
-    /// 会话所绑定的那个实例发问，所以实例自己就知道该返回什么。
-    pub keys: Vec<String>,
-}
+
 
 // ── 系统 → 插件：响应 ─────────────────────────────────────────────────────
 
@@ -550,7 +480,7 @@ mod tests {
     #[test]
     fn notification_has_no_id() {
         let n: Incoming =
-            serde_json::from_str(r#"{"method":"state.update","params":{"values":{}}}"#).unwrap();
+            serde_json::from_str(r#"{"method":"instance.update","params":{}}"#).unwrap();
         assert!(n.is_notification());
 
         let r: Incoming = serde_json::from_str(r#"{"id":"c-1","method":"hello","params":{}}"#).unwrap();
@@ -612,15 +542,6 @@ mod tests {
     }
 
     #[test]
-    fn state_get_params_have_no_session_id() {
-        let p = StateGetParams { keys: vec!["cursor".into()] };
-        let v = serde_json::to_value(&p).unwrap();
-        assert_eq!(v["keys"][0], "cursor");
-        // 状态作用域是实例，不是会话 —— 这条断言是防止将来有人"顺手"加回来
-        assert!(v.get("session_id").is_none());
-    }
-
-    #[test]
     fn protocol_error_code_serializes_screaming_snake() {
         let e = ProtocolError::new(ProtocolErrorCode::InvalidPluginId, "…");
         let v = serde_json::to_value(&e).unwrap();
@@ -648,7 +569,7 @@ mod tests {
         assert!(matches!(f, Frame::Call(ref c) if c.method == method::REGISTER));
 
         // 无 id 的 method 帧是通知
-        let f: Frame = serde_json::from_str(r#"{"method":"state.update"}"#).unwrap();
+        let f: Frame = serde_json::from_str(r#"{"method":"instance.update"}"#).unwrap();
         assert!(matches!(f, Frame::Call(ref c) if c.is_notification()));
 
         // 有 result 无 method → 成功响应
@@ -675,21 +596,12 @@ mod tests {
     fn system_request_serializes_with_id_method_params() {
         let r = SystemRequest {
             id: "s-7",
-            method: method::STATE_GET,
-            params: serde_json::json!({ "keys": ["cursor"] }),
+            method: method::INVOKE,
+            params: serde_json::json!({ "tool": "insert_text" }),
         };
         let v = serde_json::to_value(&r).unwrap();
         assert_eq!(v["id"], "s-7");
-        assert_eq!(v["method"], "state.get");
-        assert_eq!(v["params"]["keys"][0], "cursor");
-    }
-
-    #[test]
-    fn state_update_null_means_delete() {
-        let p: StateUpdateParams =
-            serde_json::from_value(serde_json::json!({ "values": { "cursor": null, "sel": {"a":1} } }))
-                .unwrap();
-        assert!(p.values["cursor"].is_null());
-        assert_eq!(p.values["sel"]["a"], 1);
+        assert_eq!(v["method"], "invoke");
+        assert_eq!(v["params"]["tool"], "insert_text");
     }
 }

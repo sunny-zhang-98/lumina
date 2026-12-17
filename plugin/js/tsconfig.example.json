@@ -9,7 +9,7 @@
     "paths": {
       // 让示例从**源码**解析，而不是从 `dist/`：这样全新 clone 下来
       // （还没 build）也能直接 typecheck
-      "@agent/plugin-sdk": ["./src/index.ts"]
+      "@lumina-harness/plugin": ["./src/index.ts"]
     }
   },
   "include": ["src", "example"]

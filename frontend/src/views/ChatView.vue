@@ -628,14 +628,12 @@ watch(
 
 // ── Plugins ─────────────────────────────────────────────────────────────────
 // TODO 考虑抽离
-// 这里持有的是**插件与会话级服务端状态**：插件列表、会话的状态覆盖、会话的实例
-// 绑定。写请求由 `PluginModal` 自己发（它才拿得到失败详情），成功后 emit 回来覆盖
+// 这里持有的是**插件与会话级服务端状态**：插件列表、会话的实例绑定。
+// 写请求由 `PluginModal` 自己发（它才拿得到失败详情），成功后 emit 回来覆盖
 // 这里的副本 —— 面板上显示的东西始终是「服务端说的事实」。
 
 const plugins = ref<PluginInfo[]>([])
 const pluginsLoading = ref(false)
-/** 会话级状态覆盖。`null` = 跟随角色默认，与 `[]`「一个都不要」不同 */
-const sessionStateSelection = ref<string[] | null>(null)
 /** 本会话**明确写过**的实例绑定（不含系统自动解析出来的） */
 const sessionBindings = ref<Record<string, string>>({})
 
@@ -1118,11 +1116,9 @@ async function handleSelectSession(sid: string): Promise<boolean> {
     activeBranchId.value = detail.session.active_branch_id ?? null
     winFrom.value = detail.session.win_from
     winSummarize.value = detail.session.win_summarize
-    // 会话级的状态覆盖与实例绑定跟着会话走 —— 不重置的话，切过来会带着上一个
-    // 会话的勾选显示，而面板上那排勾选框又会照它去写
-    sessionStateSelection.value = detail.state_selection
+    // 实例绑定跟着会话走 —— 不重置的话，切过来会带着上一个会话的绑定显示
     sessionBindings.value = detail.plugin_bindings ?? {}
-    // 信任度跟着会话走，和状态覆盖同一个道理：不重置的话，切过来会带着
+    // 信任度跟着会话走：不重置的话，切过来会带着
     // 上一个会话的档位显示，而控件又会照它去写
     trustLevel.value = detail.trust_level ?? DEFAULT_TRUST_LEVEL
     // 实时开关存在于后端内存里，刷新页面后靠它恢复 —— 不回填的话，
@@ -1277,8 +1273,7 @@ function handleNewSession(): void {
   sessionId.value = null
   messages.value = []
   inputText.value = ''
-  // 还没落库的会话没有覆盖也没有绑定
-  sessionStateSelection.value = null
+  // 还没落库的会话没有绑定
   sessionBindings.value = {}
   trustLevel.value = DEFAULT_TRUST_LEVEL
   // 窗口边界属于**那条会话**，不是组件：不重置就会带着上一条会话的画法，
@@ -1469,8 +1464,7 @@ async function sendMessage(): Promise<void> {
 
   if (!sessionId.value) {
     sessionId.value = sid
-    // 刚建出来的会话：还没有状态覆盖（绑定保留本地已选的，后端也写了同一份）
-    sessionStateSelection.value = null
+    // 刚建出来的会话：绑定保留本地已选的，后端也写了同一份
     // 档位是在会话存在**之前**选的，那时没地方可写。会话刚落库，补一次。
     // fire-and-forget：写失败不影响本轮（query 里已经带着档位了），
     // 只是下次刷新会退回默认档。
@@ -2340,11 +2334,8 @@ onBeforeUnmount(() => {
       :sessionId="sessionId"
       :plugins="plugins"
       :pluginsLoading="pluginsLoading"
-      :stateSelection="sessionStateSelection"
       :bindings="sessionBindings"
-      :roleStateSelection="[]"
       @refresh="refreshPlugins"
-      @update:stateSelection="sessionStateSelection = $event"
       @update:bindings="sessionBindings = $event"
     />
 

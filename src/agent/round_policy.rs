@@ -10,20 +10,6 @@ use uuid::Uuid;
 
 use super::env::RunEnv;
 
-/// 本轮生效的状态勾选：会话覆盖优先，没有就用角色默认。
-///
-/// 会话那份来自 `SessionLive`（起 run 前已读齐），角色默认来自 `SopConfig`。
-pub fn state_selection(
-    live: &crate::agent::hub::SessionLive,
-    role: &Option<SopConfig>,
-) -> Vec<String> {
-    live.state_selection().unwrap_or_else(|| {
-        role.as_ref()
-            .map(|c| c.state_selection.clone())
-            .unwrap_or_default()
-    })
-}
-
 /// 一轮对话的配置视图。
 ///
 /// `role` 只用于**下发**（tools 数组、system prompt）；`effective` 只用于

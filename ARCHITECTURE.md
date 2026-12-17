@@ -143,12 +143,11 @@ src/
 │   ├── policy/              # policy.* 工具策略
 │   └── luatool/             # lua.* 软工具 + luamgr.* 管理工具
 ├── plugins/                 # 外部插件协议（自定义 v2，WebSocket 长连接）
-│   ├── protocol.rs          # 协议类型的权威定义（消息信封、hello/register/invoke/state.get）
+│   ├── protocol.rs          # 协议类型的权威定义（消息信封、hello/register/invoke/preview）
 │   ├── connection.rs        # 一条活的插件连接：握手鉴权、读写循环、待决请求配对
 │   ├── tool.rs              # PluginTool：把插件工具包装成本系统的 Tool
 │   ├── binding.rs           # 会话 → 实例的运行时绑定（含自动绑定与过期绑定覆盖）
-│   ├── probe.rs             # 状态取值的共用规则：逐 key 优先级、截断、分类
-│   └── manager.rs           # 活跃连接表 + 实例注册表 + 工具/状态重建
+│   └── manager.rs           # 活跃连接表 + 实例注册表 + 工具重建
 migrations/
 ├── 20250705000001_create_roles.sql
 ├── 20250705000002_rename_tools.sql
@@ -156,7 +155,7 @@ migrations/
 └── 20261001000001_add_plugins.sql
 plugin/                      # 外部插件：协议规范 + schema + SDK + 示例
 ├── protocol/                # 语言无关：v2 规范与机器可读 schema（v1 存档）
-├── js/                      # JS/TS SDK（已发布为 @agent/plugin-sdk）
+├── js/                      # JS/TS SDK（已发布为 @lumina-harness/plugin）
 └── python/                  # Python SDK（已发布为 agent-plugin）
 frontend/
 └── src/
@@ -320,7 +319,7 @@ impl Tool for MyTool {
 
 ## 外部插件
 
-外部程序可以把自己注册进本系统，提供**工具**和**状态**供模型使用 —— 插件通过一条
+外部程序可以把自己注册进本系统，提供**工具**供模型使用 —— 插件通过一条
 **WebSocket 长连接**接入，连上后在自己的连接上声明能力、接收调用。
 系统不需要插件「能被访问到」，所以插件在 NAT 后面、在内网、跑在浏览器里都能工作。
 协议是**自定义的**（不是 MCP）。
@@ -340,7 +339,6 @@ pip install agent-plugin && python3 plugin/python/examples/plugin-echo/echo_plug
 ```
 
 注册成功只代表工具进了「可用工具池」，还要在角色面板里勾选它，LLM 才看得见。
-状态同理，勾选后每轮自动注入上下文（不进对话历史）。
 
 | 文档 | 内容 |
 |---|---|

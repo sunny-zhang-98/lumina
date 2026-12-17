@@ -14,8 +14,7 @@
 //! 管理它的生命周期 —— 关闭、超时、顶替都只是「让那个循环退出」一件事。
 
 use crate::plugins::protocol::{
-    self, method, InvokeContext, InvokeParams, InvokeResult, PluginError, StateGetParams,
-    StateGetResult,
+    method, InvokeContext, InvokeParams, InvokeResult, PluginError,
 };
 use crate::tools::{ToolContext, ToolOutcome, ToolRender};
 use serde_json::Value;
@@ -70,10 +69,6 @@ pub struct PluginConnection {
     pending: Mutex<HashMap<String, oneshot::Sender<Result<Value, PluginError>>>>,
     /// 系统侧请求 id 计数器。只在**系统 → 插件**这个方向内唯一即可。
     next_id: AtomicU64,
-    /// `state.update` 推来的快照，按 key 存。
-    ///
-    /// 它是**兜底**不是真相：`state.get` 拿不到时才用它。前端面板也读它来显示实时值。
-    snapshot: RwLock<HashMap<String, Value>>,
 }
 
 impl PluginConnection {
@@ -94,7 +89,6 @@ impl PluginConnection {
             outbound,
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
-            snapshot: RwLock::new(HashMap::new()),
         }
     }
 
@@ -309,42 +303,6 @@ impl PluginConnection {
         })
     }
 
-    /// 取一批状态值。超时短（见 `protocol::DEFAULT_STATE_GET_TIMEOUT_MS`），
-    /// 拿不到就交给调用方用快照兜底。
-    pub async fn state_get(&self, keys: Vec<String>) -> Result<StateGetResult, String> {
-        let params = StateGetParams { keys };
-        let value = self
-            .request(
-                method::STATE_GET,
-                serde_json::to_value(&params).map_err(|e| format!("参数序列化失败: {e}"))?,
-                Duration::from_millis(protocol::DEFAULT_STATE_GET_TIMEOUT_MS),
-            )
-            .await?;
-        serde_json::from_value(value)
-            .map_err(|e| format!("插件 `{}` 的 state.get 响应不合法: {e}", self.plugin_id))
-    }
-
-    // ── 状态快照 ──────────────────────────────────────────────────────────
-
-    /// 合并一次 `state.update`。`null` 表示删除该 key。
-    pub fn merge_snapshot(&self, values: HashMap<String, Value>) {
-        let mut snap = self.snapshot.write().unwrap();
-        for (key, value) in values {
-            if value.is_null() {
-                snap.remove(&key);
-            } else {
-                snap.insert(key, value);
-            }
-        }
-    }
-
-    /// 读快照里某几个 key 的当前值（只返回存在的）。
-    pub fn snapshot_of(&self, keys: &[String]) -> HashMap<String, Value> {
-        let snap = self.snapshot.read().unwrap();
-        keys.iter()
-            .filter_map(|k| snap.get(k).map(|v| (k.clone(), v.clone())))
-            .collect()
-    }
 }
 
 /// 协议错误的可读形式。`code` 可以为空（插件不强制提供）。
@@ -376,6 +334,7 @@ fn parse_render(value: Value) -> Option<ToolRender> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::protocol::close_code;
     use serde_json::json;
     use std::sync::Arc;
 
@@ -405,19 +364,14 @@ mod tests {
         let (conn, mut rx) = conn();
         let c = conn.clone();
         let pending = tokio::spawn(async move {
-            c.request(
-                method::STATE_GET,
-                json!({ "keys": ["cursor"] }),
-                Duration::from_secs(5),
-            )
-            .await
+            c.request(method::INVOKE, json!({}), Duration::from_secs(5)).await
         });
 
         let id = take_id(&mut rx).await;
-        conn.resolve_response(&id, json!({ "ok": true, "values": { "cursor": 3 } }));
+        conn.resolve_response(&id, json!({ "ok": true, "result": "ok" }));
 
         let got = pending.await.unwrap().unwrap();
-        assert_eq!(got["values"]["cursor"], 3);
+        assert_eq!(got["result"], "ok");
     }
 
     /// 迟到的响应（请求已经超时）必须被安静丢弃，不能 panic，也不能投给别的请求。
@@ -483,31 +437,11 @@ mod tests {
     #[tokio::test]
     async fn shutdown_queues_a_close_frame() {
         let (conn, mut rx) = conn();
-        conn.shutdown(protocol::close_code::REPLACED, "被顶替");
+        conn.shutdown(close_code::REPLACED, "被顶替");
         match rx.recv().await {
             Some(Outgoing::Close { code, .. }) => assert_eq!(code, 4409),
             other => panic!("期望关闭动作，实际是 {other:?}"),
         }
-    }
-
-    #[test]
-    fn snapshot_merge_treats_null_as_delete() {
-        let (conn, _rx) = conn();
-        conn.merge_snapshot(
-            [
-                ("cursor".to_string(), json!(3)),
-                ("sel".to_string(), json!("a")),
-            ]
-            .into_iter()
-            .collect(),
-        );
-        assert_eq!(conn.snapshot_of(&["cursor".to_string()])["cursor"], 3);
-
-        // 推 null = 该值此刻不存在
-        conn.merge_snapshot([("cursor".to_string(), Value::Null)].into_iter().collect());
-        assert!(conn.snapshot_of(&["cursor".to_string()]).is_empty());
-        // 其它 key 不受影响
-        assert_eq!(conn.snapshot_of(&["sel".to_string()])["sel"], "a");
     }
 
     // ── preview：每一条失败路径都必须是「没有预览」，不能是错误 ──
@@ -614,21 +548,5 @@ mod tests {
         take_id(&mut rx).await;
         conn.on_closed();
         assert!(pending.await.unwrap().is_none());
-    }
-
-    #[test]
-    fn snapshot_only_returns_requested_keys() {
-        let (conn, _rx) = conn();
-        conn.merge_snapshot(
-            [
-                ("cursor".to_string(), json!(1)),
-                ("other".to_string(), json!(2)),
-            ]
-            .into_iter()
-            .collect(),
-        );
-        let got = conn.snapshot_of(&["cursor".to_string()]);
-        assert_eq!(got.len(), 1);
-        assert!(got.contains_key("cursor"));
     }
 }

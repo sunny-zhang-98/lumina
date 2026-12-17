@@ -5,8 +5,8 @@
 改动 `plugins::manager` / `main.rs` 的 WS 分派后，快速确认整条链路还通：
 握手鉴权 → hello → register → 工具真的进了注册表 → 顶替 / 错误码 / bye。
 
-    PORT=3100 cargo run &
-    python3 plugin/tests/smoke_ws.py 3100
+    PORT=2663 cargo run &
+    python3 plugin/tests/smoke_ws.py 2663
 """
 
 import asyncio
@@ -17,7 +17,7 @@ import urllib.request
 
 import websockets
 
-PORT = sys.argv[1] if len(sys.argv) > 1 else "3100"
+PORT = sys.argv[1] if len(sys.argv) > 1 else "2663"
 BASE = f"http://127.0.0.1:{PORT}"
 WS = f"ws://127.0.0.1:{PORT}/api/plugin-ws"
 
@@ -179,33 +179,21 @@ async def main():
                     {"name": "bad_group", "description": "分组里有空段",
                      "group": "a..b", "parameters": {}},
                 ],
-                "states": [
-                    {"key": "cursor", "chinese_name": "光标", "description": "当前光标位置",
-                     "schema": {"type": "integer"}},
-                    {"key": "has.dot", "description": "非法", "schema": {}},
-                ],
             },
         }))
         msg = await recv_json(ws, "c-2")
         res = msg.get("result", {})
-        # `registered` 里工具与状态**混在一起**（协议 §5.2：「都是完整名」）。
-        # 只断言工具的话，状态声明得好好的插件从这里看不出任何迹象。
-        check("合法工具与状态已注册",
-              res.get("registered") == ["editor.insert_text", "editor.cursor"], msg)
-        # 名字里带点号的工具与状态、以及**分组非法**的工具，逐个记入 rejected。
+        check("合法工具已注册",
+              res.get("registered") == ["editor.insert_text"], msg)
+        # 名字里带点号的工具、以及**分组非法**的工具，逐个记入 rejected。
         # 分组那条是有意为之：非法分组拒绝**整条工具**，而不是丢掉 group 照收 ——
         # 静默丢弃会让作者以为声明生效了，面板却显示成另一组。
         rejected_names = {r["name"] for r in res.get("rejected", [])}
         check("非法条目被逐条拒绝",
-              rejected_names == {"editor.bad.name", "editor.has.dot", "editor.bad_group"},
+              rejected_names == {"editor.bad.name", "editor.bad_group"},
               msg)
 
-        # 通知：无 id，不应有响应
-        await ws.send(json.dumps({
-            "method": "state.update", "params": {"values": {"cursor": 12, "gone": None}},
-        }))
-
-        print("6. 列表接口应反映在线实例与状态")
+        print("6. 列表接口应反映在线实例与工具")
         await asyncio.sleep(0.3)
         with urllib.request.urlopen(f"{BASE}/api/plugins") as r:
             plugins = json.load(r)["plugins"]
@@ -214,12 +202,10 @@ async def main():
         if ed:
             check("online = true", ed["online"] is True, ed)
             check("实例名正确", ed["instances"][0]["label"] == "a.ts", ed["instances"])
-            check("状态快照已收到", ed["instances"][0]["state_values"].get("cursor") == 12, ed["instances"])
-            # 清单里只能有**真正注册成功**的条目：被拒的 `bad.name` / `has.dot`
+            # 清单里只能有**真正注册成功**的条目：被拒的 `bad.name`
             # 不得出现在这里，否则离线时面板会谎报一个不存在的工具
             check("工具数 = 1", ed["tool_count"] == 1, ed)
             check("清单里没有非法工具", ed["tools"] == ["insert_text"], ed["tools"])
-            check("状态数 = 1", len(ed["states"]) == 1, ed)
 
             # 分组要一路走到前端的候选清单里 —— 这是「校验接在注册路径上、
             # 且真的存下来并吐出去了」唯一的端到端证据。只验 register 的应答

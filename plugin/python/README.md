@@ -41,9 +41,10 @@ def echo(input, ctx):
     return f"你说的是：{input['text']}"
 
 
-@plugin.state("uptime", chinese_name="运行时长",
-              description="本插件已运行的秒数。", schema={"type": "number"})
-def uptime():
+@plugin.tool("uptime", chinese_name="运行时长",
+             description="本插件已运行的秒数。",
+             parameters={"type": "object", "properties": {}})
+def uptime(input, ctx):
     return round(time.time() - STARTED, 1)
 
 
@@ -55,23 +56,12 @@ if __name__ == "__main__":
 
 ---
 
-## 工具 与 状态：两种东西
+## 工具
 
-这是 v2 的核心区别，也是用错最容易翻车的地方。
+v2 只有**工具**：模型主动调，有入参，结果作为工具结果进对话历史。
 
-| | 工具（`tools`） | 状态（`states`） |
-|---|---|---|
-| 谁发起 | **模型**主动调 | **系统**每轮自动取 |
-| 装饰器 | `@plugin.tool` | `@plugin.state` |
-| 回调 | `handler(input, ctx)` | `getter()` |
-| 结果去哪 | 作为工具结果进对话 | 拼进 system 的**环境状态**块 |
-| 该放什么 | 会**改变**世界的东西 | 只**观察**、描述当前情况的东西 |
-
-一句话：**工具是模型伸手去够，状态是我们递到它眼前。**
-
-「读光标位置」应该是**状态**而不是工具 —— 做成工具的话，模型得先想起来调它，
-而且每调一次就烧一轮往返；做成状态，它每轮自动就在上下文里。
-反过来「插入文本」必须是工具，因为只有模型知道该插什么。
+要「观察」什么（光标位置、运行时长），就写一个**只读工具**让模型去问 ——
+它有明确的入参和返回值，走同一套放行与审计，不用另开一条通道。
 
 ---
 
@@ -81,13 +71,13 @@ if __name__ == "__main__":
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| `id` | ✅ | 插件类型标识。同一 `id` 的多个实例共享同一份工具/状态声明 |
+| `id` | ✅ | 插件类型标识。同一 `id` 的多个实例共享同一份工具声明 |
 | `label` | | 展示名，运行时可改（`set_label`） |
 | `version` | | 自报版本，只做展示 |
 | `url` | | 默认 `ws://127.0.0.1:3000/api/plugin-ws`，读 `AGENT_PLUGIN_URL`。填 `http://host:3000` 也会被接住 |
 | `token` | | 服务端的 `PLUGIN_REGISTER_TOKEN`，读 `AGENT_PLUGIN_TOKEN` |
 
-`id` 与工具/状态的名字在**声明时**就校验 —— 名字里带个点这种错应该在
+`id` 与工具名在**声明时**就校验 —— 名字里带个点这种错应该在
 `@plugin.tool` 那一刻炸掉，而不是等 `register` 被服务端拒。
 
 ### `@plugin.tool(name, *, description, parameters=None, chinese_name='', group='', view_html=None)`
@@ -140,19 +130,8 @@ ctx.plugin_id
 ctx.instance_id
 ```
 
-### `@plugin.state(key, *, description, schema=None, chinese_name='', view_html=None)`
-
-getter 同步或异步都行。**要快** —— 系统给 `state.get` 的超时是 500ms，而且每轮对话
-都会调。读内存里的变量，别在这做 I/O。
-
-返回 `None` = 「此刻没有值」，系统会把它标成 `不可用`（而不是当错误）。
-单个 key 抛异常也只影响那一个 key，不会让整组状态变成不可用。
-
 ### 其他
 
-- `plugin.push_state({'cursor': 42})` —— 主动推状态快照。推 `None` 表示删掉该 key。
-  多次调用会合并，最多每 100ms 发一次。**不推也能工作**：系统优先调 `getter()`
-  现取，推上来的只在超时/离线时兜底。
 - `plugin.set_label('b.ts')` —— 改展示名。`instance_id` 不变，绑定和勾选都不受影响。
 - `await plugin.disconnect()` —— 发 `bye` 后干净下线，不再重连。
 - `plugin.on('registered' | 'status' | 'error' | 'invoked', callback)` —— 事件。
@@ -200,24 +179,22 @@ Python 侧通常是**一个进程一个实例**，`instance_id` 在进程启动�
 pip install -e .        # 本地开发，不必每次上传
 ```
 
-端到端测试（需要 agent 跑在 3100、假 LLM 跑在 9099）：
+端到端测试（需要 agent 跑在 2663、假 LLM 跑在 9099）：
 
 ```sh
-python3 ../tests/e2e_py_sdk.py 3100
+python3 ../tests/e2e_py_sdk.py 2663
 ```
 
-它对着真服务端验证：握手、注册、工具调用往返、状态注入进 system 块、
+它对着真服务端验证：握手、注册、工具调用往返、
 被顶替后的换 id 重连、令牌错误的报错、主动下线的干净退出。
 
 ## 发布
 
 ```sh
 python -m build
-twine upload -r nexus dist/*
+twine upload dist/*
 ```
 
-`~/.pypirc` 里的 `nexus` 指向 hosted 的 `pypi` 仓库。
-装包侧零配置：`pip.conf` 的 index-url 指向 `pypi-group`（聚合了 hosted 与公共 PyPI），
-传上去即可 `pip install agent-plugin`。
+`~/.pypirc` 里配好 PyPI token 即可。传上去后 `pip install agent-plugin`。
 
 **同版本号不能重复发布** —— 要再发必须先改 `pyproject.toml` 的 `version`。

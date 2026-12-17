@@ -77,7 +77,7 @@ export default defineConfig({
     host: '0.0.0.0',
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:3000',
+        target: 'http://127.0.0.1:2663',
         // `/api/ws` 也在 /api 下，但它是 WebSocket 升级请求 —— 不打开 ws
         // 就只会走普通 HTTP 代理，握手必然失败（浏览器报 closed before
         // the connection is established），前端一个帧都收不到。

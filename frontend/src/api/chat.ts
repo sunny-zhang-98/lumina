@@ -221,13 +221,6 @@ export interface Role {
   system_prompt: string
   tools: ToolSetting[]
   default_model_id?: string | null
-  /**
-   * 角色默认勾选的状态，完整名 `<plugin_id>.<state_key>`。
-   *
-   * 与实例无关（类型级）：换个实例不会让勾选失效。会话可以覆盖它 ——
-   * 见 [`SessionDetail.state_selection`]。
-   */
-  state_selection: string[]
   /** 角色默认的工作模式（放行策略）。会话可覆盖。 */
   default_mode_id?: string | null
   /** 是否下发四个元工具。关掉时模型只能直接调 `tools` 里勾上的工具。 */
@@ -341,13 +334,6 @@ export interface SessionDetail {
    */
   context_messages: ContextEntry[]
   /**
-   * 会话级的状态勾选覆盖。**`null` 与 `[]` 意思相反，别合并**：
-   * `null` = 还没覆盖，跟随角色默认；`[]` = 明确一个都不要。
-   * 界面必须把这两者显示得不一样，否则用户取消光所有勾选后，
-   * 看到的东西和「角色默认本来就是空」一模一样，无从判断为什么没注入。
-   */
-  state_selection: string[] | null
-  /**
    * 本会话**明确写过**的实例绑定：`plugin_id` → `instance_id`。
    *
    * 只含写过的，不含系统自动解析出来的 —— 「恰好一个实例在线」时
@@ -357,7 +343,7 @@ export interface SessionDetail {
   plugin_bindings: Record<string, string>
   /**
    * 会话级信任度档位。`null` = 用户没表过态，跟随后端默认档 ——
-   * 与 `state_selection` 同一个道理，别用 `?? 3` 之外的方式抹平。
+   * 别用 `?? 3` 之外的方式抹平。
    */
   trust_level: number | null
   /** 实时开关当前值，刷新页面后用它恢复界面状态 */
@@ -629,8 +615,6 @@ export interface PluginInstance {
   instance_id: string
   /** 展示名，插件可用 `instance.update` 改（如文件名 a.ts → b.ts） */
   label: string
-  /** 插件通过 `state.update` 推来的快照值。兜底值，不是权威值 */
-  state_values: Record<string, unknown>
 }
 
 export interface PluginInfo {
@@ -641,21 +625,11 @@ export interface PluginInfo {
   /** 是否至少有一个实例连着。v2 里「在线」就是「有一条活连接」 */
   online: boolean
   instances: PluginInstance[]
-  /** 工具与状态的**局部名** */
+  /** 工具的**局部名** */
   tools: string[]
-  states: PluginStateDef[]
   tool_count: number
   /** 上次见到它的时间；从没连上过时为 null */
   last_seen_at: string | null
-}
-
-/** 插件声明的状态。值是每轮注入上下文的观察量，不是可调用的工具。 */
-export interface PluginStateDef {
-  key: string
-  chinese_name: string
-  description: string
-  schema: Record<string, unknown>
-  view_html: string | null
 }
 
 /**
@@ -702,7 +676,6 @@ export async function createRole(data: {
   system_prompt: string
   tools: ToolSetting[]
   default_model_id?: string
-  state_selection?: string[]
   default_mode_id?: string | null
   meta_tools?: boolean
 }): Promise<Role> {
@@ -721,8 +694,6 @@ export async function updateRole(
     system_prompt?: string
     tools?: ToolSetting[]
     default_model_id?: string | null
-    /** 角色默认的状态勾选。**只有 `string[]`**，没有 `null` —— 角色这一层没有「跟随」 */
-    state_selection?: string[]
     /** 默认工作模式。`null` = 清空（间接调用一律拒绝）；字段缺省 = 不改。 */
     default_mode_id?: string | null
     /** 元工具开关。字段缺省 = 不改。 */
@@ -921,26 +892,7 @@ async function errorFrom(resp: Response, fallback: string): Promise<HttpError> {
   return new HttpError(resp.status, body || `${fallback}: ${resp.status}`)
 }
 
-// ── 状态勾选 / 实例绑定 ──────────────────────────────────────────────────────
-
-/**
- * 设置会话级的状态勾选覆盖。
- *
- * `states` 传 `null` = 恢复「跟随角色默认」，传 `[]` = 明确一个都不要。
- * **两者都要能发**，所以这里不能用 `if (states)` 之类的判断。
- */
-export async function setStateSelection(
-  sessionId: string,
-  states: string[] | null,
-): Promise<{ ok: boolean; state_selection: string[] | null }> {
-  const resp = await fetch(`/api/sessions/${sessionId}/state-selection`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ states }),
-  })
-  if (!resp.ok) throw await errorFrom(resp, 'Failed to set state selection')
-  return resp.json()
-}
+// ── 实例绑定 ─────────────────────────────────────────────────────────────────
 
 /**
  * 设置本会话在某个插件上操作哪一个实例。
@@ -967,55 +919,6 @@ export async function setPluginBinding(
     body: JSON.stringify({ plugin_id: pluginId, instance_id: instanceId }),
   })
   if (!resp.ok) throw await errorFrom(resp, 'Failed to set plugin binding')
-  return resp.json()
-}
-
-/** 探测结果。值的**原始 JSON** 在 `values` 里，前端拿它喂沙箱 `view_html`。 */
-export interface StateProbeResult {
-  /** 全部 key 都取到了实时值才为 true。插件离线或超时时为 false */
-  ok: boolean
-  online: boolean
-  plugin_id: string
-  instance_id: string
-  values: Record<string, unknown>
-  /** 值来自实时 `state.get` */
-  live_keys: string[]
-  /** 值来自插件主动推的快照，可能略旧 */
-  snapshot_keys: string[]
-  /** 两个来源都没有 —— 此刻拿不到值 */
-  missing: string[]
-  /** 值过长、已被替换成截断说明的 key */
-  truncated: string[]
-  /** 因总量上限被丢掉的 key（按 key 顺序从后往前丢，所以是确定的） */
-  omitted: string[]
-  /** 请求里给的、但该插件没有声明的 key */
-  unknown_keys: string[]
-  error: string | null
-}
-
-/**
- * 「现在取一次」—— 按需取某个实例此刻的权威状态值。
- *
- * 与每轮注入走的是**同一份**取值规则（后端 `plugins::probe`），所以面板显示的就是
- * 模型看到的东西。`keys` 省略 = 该插件声明的全部状态。
- *
- * 不需要会话：面板可能正在显示用户**刚在下拉框里选中、还没保存**的实例，
- * 所以这里按 `(plugin_id, instance_id)` 直接寻址。
- *
- * 实例离线时接口返回 **200 + `ok:false`**（不是 4xx）—— 那是查看一个陈旧面板时的
- * 正常情况，不是错误。
- */
-export async function probeStates(
-  pluginId: string,
-  instanceId: string | null,
-  keys?: string[],
-): Promise<StateProbeResult> {
-  const resp = await fetch(`/api/plugins/${pluginId}/state-probe`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ instance_id: instanceId, keys: keys ?? [] }),
-  })
-  if (!resp.ok) throw await errorFrom(resp, 'Failed to probe states')
   return resp.json()
 }
 

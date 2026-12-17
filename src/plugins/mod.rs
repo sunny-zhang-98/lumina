@@ -32,7 +32,6 @@
 pub mod binding;
 pub mod connection;
 pub mod manager;
-pub mod probe;
 pub mod tool;
 
 /// 协议 crate 的再导出。**不要在这里重新实现协议类型** ——

@@ -2,17 +2,17 @@
 """`agent_plugin`（Python SDK）的端到端验证 —— 对着**真**的 agent 跑。
 
 单测证明不了这个 SDK 有用：它的全部价值在于「和真服务端讲话讲得对不对」。
-所以这里起一个真的插件连接，走真的握手、真的注册、真的工具调用、真的状态注入。
+所以这里起一个真的插件连接，走真的握手、真的注册、真的工具调用。
 
 是 `plugin/js/test/e2e.mjs` 的 Python 对等物 —— 两边断言的是同一批行为，
 这样两个 SDK 不会悄悄长歪。
 
 前置：
-  1. agent 跑在 PORT（默认 3100），**cwd 必须是 /tmp/e2e**（providers.yaml 从 cwd 读）
-  2. 假 LLM 跑在 9099（`/tmp/e2e/fake_llm.py`）—— 工具调用与状态注入那两段需要它
+  1. agent 跑在 PORT（默认 2663），**cwd 必须是 /tmp/e2e**（providers.yaml 从 cwd 读）
+  2. 假 LLM 跑在 9099（`/tmp/e2e/fake_llm.py`）—— 工具调用那一段需要它
 
-    cd /tmp/e2e && PORT=3100 /path/to/agent/target/debug/agent &
-    python3 plugin/tests/e2e_py_sdk.py 3100
+    cd /tmp/e2e && PORT=2663 /path/to/agent/target/debug/agent &
+    python3 plugin/tests/e2e_py_sdk.py 2663
 """
 
 import asyncio
@@ -36,12 +36,11 @@ from agent_plugin import Plugin, ToolError  # noqa: E402
 
 print(f"（用的 agent_plugin: {agent_plugin.__file__}）")
 
-PORT = sys.argv[1] if len(sys.argv) > 1 else "3100"
+PORT = sys.argv[1] if len(sys.argv) > 1 else "2663"
 BASE = f"http://127.0.0.1:{PORT}"
 WS_URL = f"ws://127.0.0.1:{PORT}/api/plugin-ws"
 
 E2E_DIR = "/tmp/e2e"
-REQUEST_LOG = f"{E2E_DIR}/requests.jsonl"
 TOOL_MODE = f"{E2E_DIR}/tool_mode"
 TOOL_NAME_FILE = f"{E2E_DIR}/tool_name"
 
@@ -156,8 +155,6 @@ def make_plugin(token):
         url=WS_URL,
         token=token,
     )
-    counter = {"n": 42}
-
     @p.tool(
         TOOL_LOCAL,
         chinese_name="回声",
@@ -174,25 +171,7 @@ def make_plugin(token):
             raise ToolError("缺少参数 text", "BAD_INPUT")
         return f"回显：{input['text']}"
 
-    @p.state(
-        "counter",
-        chinese_name="计数器",
-        description="一个数字，用于验证状态注入。",
-        schema={"type": "integer"},
-    )
-    def counter_value():
-        return counter["n"]
-
-    @p.state(
-        "absent",
-        chinese_name="永远没有的值",
-        description="永远返回 None，用来验证「不可用」的标注。",
-        schema={"type": "string"},
-    )
-    def absent_value():
-        return None
-
-    return p, counter
+    return p
 
 
 async def raw_hello(instance_id, token):
@@ -229,7 +208,7 @@ async def main():
     token = read_token()
 
     print("1. 连接 → hello → register")
-    plugin, counter = make_plugin(token)
+    plugin = make_plugin(token)
     track = Tracked(plugin)
     task = asyncio.create_task(plugin.serve_forever())
 
@@ -237,7 +216,6 @@ async def main():
 
     reg = track.registered[0]
     check("工具已注册", f"{PLUGIN_ID}.{TOOL_LOCAL}" in reg.get("registered", []), reg)
-    check("状态已注册", f"{PLUGIN_ID}.counter" in reg.get("registered", []), reg)
     check("没有被拒的条目", not reg.get("rejected"), reg.get("rejected"))
     check("SDK 认为已在线", track.online)
 
@@ -246,18 +224,8 @@ async def main():
     inst = (listed or {}).get("instances") or []
     check("服务端看到本实例 id", any(i.get("instance_id") == plugin.instance_id for i in inst), inst)
     check("实例 id 形状合法", bool(re.match(r"^[a-zA-Z0-9_-]{1,64}$", plugin.instance_id)), plugin.instance_id)
-    keys = sorted((s.get("key") for s in (listed or {}).get("states") or []))
-    check("状态清单出现在服务端", keys == ["absent", "counter"], keys)
 
-    print("2. 主动推状态（state.update 节流合并）")
-    plugin.push_state({"counter": 41})
-    plugin.push_state({"counter": 42})  # 同一次窗口内应被合并，只发最后一个
-    await asyncio.sleep(0.4)
-    listed = find_plugin(PLUGIN_ID)
-    got = ((listed or {}).get("instances") or [{}])[0].get("state_values", {}).get("counter")
-    check("快照收到的是最后一次的值", got == 42, got)
-
-    print("3. 真的跑一轮对话：工具调用 + 状态注入")
+    print("3. 真的跑一轮对话：工具调用")
     role = get("/api/roles")[0]
     original_tools = role["tools"]
     session = send("/api/sessions", {})
@@ -271,13 +239,7 @@ async def main():
         {"tools": list(original_tools) + [{"name": f"{PLUGIN_ID}.{TOOL_LOCAL}", "auto_run": True}]},
         "PUT",
     )
-    send(
-        f"/api/sessions/{session['id']}/state-selection",
-        {"states": [f"{PLUGIN_ID}.counter", f"{PLUGIN_ID}.absent"]},
-        "PUT",
-    )
 
-    before = len(open(REQUEST_LOG, encoding="utf-8").read().splitlines()) if os.path.exists(REQUEST_LOG) else 0
     try:
         events = await run_chat(session["id"], role["id"])
     finally:
@@ -300,20 +262,6 @@ async def main():
         check("ctx.tool_use_id 非空", bool(ctx.tool_use_id), ctx)
         check("handler 没抛异常", err is None, err)
         check("返回值是回显文本", out == "回显：来自模型", out)
-
-    # 证据在**发出去的请求体**里：状态块是 system 的第二个 block
-    lines = open(REQUEST_LOG, encoding="utf-8").read().strip().splitlines()[before:]
-    first = json.loads(lines[0])
-    blocks = first.get("system") or []
-    state_block = next((b.get("text") for b in blocks if (b.get("text") or "").find("<环境状态>") >= 0), None)
-    check("system 是块数组且有两块", len(blocks) == 2, len(blocks))
-    check("注入了状态块", bool(state_block))
-    if state_block:
-        print("  ── 注入的状态块 ──")
-        for line in state_block.split("\n"):
-            print(f"  │ {line}")
-        check("实时值被取到（走 SDK 的 getter）", "计数器（counter）: 42" in state_block, state_block)
-        check("返回 None 的 key 标「不可用」", "永远没有的值（absent）: 不可用" in state_block, state_block)
 
     print("4. 被同身份的连接顶替 → 换 instance_id 重连")
     old_instance = plugin.instance_id

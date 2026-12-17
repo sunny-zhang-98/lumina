@@ -1,21 +1,6 @@
 import * as vscode from 'vscode'
 
 /**
- * 状态的取值与推送。
- *
- * 两条硬约束（见插件协议 `state.get` 的 500ms 超时）：
- *
- * 1. **`get()` 只读内存**，不碰磁盘、不等异步 —— 每轮对话都会被调用
- * 2. 值的形状要稳定，字段缺省不要报错：没有活动编辑器是常态，不是异常
- */
-
-/** 状态 key（协议里的局部名，完整名是 `vscode.<key>`）。 */
-export const STATE = {
-  selection: 'selection',
-  workspace: 'workspace',
-} as const
-
-/**
  * 当前选区。
  *
  * 用 `position`（行/列都是 0-based）而不是 offset —— 后者对模型没有意义，
@@ -38,6 +23,7 @@ export interface SelectionState {
   dirty: boolean
 }
 
+/** 没有活动编辑器时返回 undefined —— 这是常态，不是异常。 */
 export function readSelection(): SelectionState | undefined {
   const editor = vscode.window.activeTextEditor
   if (!editor) return undefined
@@ -60,6 +46,7 @@ export function readSelection(): SelectionState | undefined {
   }
 }
 
+/** 工作区信息。`runCommand` 用它决定命令的工作目录。 */
 export interface WorkspaceState {
   /** 打开的文件夹（多根工作区取第一个）。没开文件夹时缺省 */
   root?: string

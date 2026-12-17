@@ -233,10 +233,6 @@ pub struct SessionLive {
     ///
     /// 随会话一起从库里读齐（见 `load_state`），之后只有「切换」会写它。
     pub mode: std::sync::RwLock<Option<crate::models::agent_types::ModeConfig>>,
-    /// 会话的状态勾选。`None` = 跟随角色默认。
-    ///
-    /// 与 `mode` 一样，随会话从库里读齐，不再由 `SessionSnapshot` 每轮现查。
-    pub state_selection: std::sync::RwLock<Option<Vec<String>>>,
     /// 进行中的对话，同会话最多一个。
     pub run: Mutex<Option<Arc<Run>>>,
     /// 流程推进锁：`next` / `start_flow` 的「读位置 → 校验 → 写位置」必须串行。
@@ -256,7 +252,6 @@ impl SessionLive {
             sop_name: std::sync::RwLock::new(None),
             workspace_root: std::sync::RwLock::new(None),
             mode: std::sync::RwLock::new(None),
-            state_selection: std::sync::RwLock::new(None),
             run: Mutex::new(None),
             flow_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -276,10 +271,6 @@ impl SessionLive {
         let sop_name = row.as_ref().and_then(|s| s.sop_name.clone());
         let mode_id = row.as_ref().and_then(|s| s.mode_id);
         let workspace_root = row.as_ref().and_then(|s| s.workspace_root.clone());
-        let state_selection: Option<Vec<String>> = row
-            .as_ref()
-            .and_then(|s| s.state_selection.clone())
-            .and_then(|v| serde_json::from_value(v).ok());
 
         // 角色配置要传：`load_mode` 会拿它的 `default_mode` 兜底
         // （会话没指定模式时用角色默认）。
@@ -300,10 +291,6 @@ impl SessionLive {
         *self.sop_name.write().unwrap() = sop_name.clone();
         *self.workspace_root.write().unwrap() = workspace_root;
         *self.mode.write().unwrap() = mode;
-
-        // 空数组 / 反序列化失败都归成 `None`（跟随角色默认），和旧
-        // `SessionSnapshot` 的行为一致：只有勾选里真有东西才覆盖。
-        *self.state_selection.write().unwrap() = state_selection.filter(|v| !v.is_empty());
     }
 
     pub fn thinking(&self) -> bool {
@@ -318,11 +305,6 @@ impl SessionLive {
     /// 当前生效的工作模式。没设返回 `None`。
     pub fn mode(&self) -> Option<crate::models::agent_types::ModeConfig> {
         self.mode.read().unwrap().clone()
-    }
-
-    /// 会话的状态勾选。没设返回 `None`（跟随角色默认）。
-    pub fn state_selection(&self) -> Option<Vec<String>> {
-        self.state_selection.read().unwrap().clone()
     }
 
     /// 切换工作模式。**唯一的写入口**：切模式时写内存，库由调用方一起写。

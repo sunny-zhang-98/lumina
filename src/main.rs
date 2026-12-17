@@ -267,8 +267,6 @@ pub(crate) fn sop_config(state: &AppState, name: &str) -> Option<SopConfig> {
         global_danger: Vec::new(),
         default_model_id: sop.spec.default_model.clone(),
         mode_id: sop.spec.default_mode,
-        // SOP 没有这两项，给「什么都没勾」的默认值。
-        state_selection: Vec::new(),
         meta_tools: sop.spec.meta_tools,
         enable_invoke: sop.spec.enable_invoke,
         enable_request: sop.spec.enable_request,
@@ -509,10 +507,6 @@ async fn main() {
             "/api/plugins/{plugin_id}",
             axum::routing::delete(api::plugins::forget_plugin),
         )
-        .route(
-            "/api/plugins/{plugin_id}/state-probe",
-            axum::routing::post(api::plugins::probe_plugin_states),
-        )
         .route("/api/plugin-ws", get(api::plugins::plugin_ws))
         .route(
             "/api/instructions",
@@ -559,10 +553,6 @@ async fn main() {
         .route(
             "/api/sessions/{id}",
             get(api::sessions::get_session).delete(api::sessions::delete_session),
-        )
-        .route(
-            "/api/sessions/{id}/state-selection",
-            put(api::sessions::set_state_selection),
         )
         .route(
             "/api/sessions/{id}/trust-level",

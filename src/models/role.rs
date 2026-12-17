@@ -19,9 +19,6 @@ pub struct Role {
     pub default_model_id: Option<String>,
     /// 默认工作模式。前端用它回填「默认工作模式」下拉。
     pub default_mode_id: Option<uuid::Uuid>,
-    /// 默认勾选的插件状态，完整名 `<plugin_id>.<state_key>`。
-    /// 会话可用 `sessions.state_selection` 覆盖（NULL = 跟随这里）。
-    pub state_selection: Vec<String>,
     /// 是否下发四个元工具。见 `crate::tools::meta`。
     ///
     /// `false`（默认）= 模型只看见 `tools` 里勾的工具；`true` = 额外给元工具，

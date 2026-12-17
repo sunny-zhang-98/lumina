@@ -1,5 +1,4 @@
 use crate::plugins::connection::{outbound_channel, Outgoing, PluginConnection};
-use crate::plugins::probe;
 use crate::plugins::protocol as proto;
 use crate::repositories;
 use crate::AppState;
@@ -8,13 +7,11 @@ use axum::{
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         Path, Query, State,
     },
-    http::StatusCode,
     Json,
 };
 use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
@@ -261,16 +258,6 @@ pub(crate) async fn handle_frame(
         }
 
         // 通知，无 id，不回响应
-        proto::method::STATE_UPDATE => {
-            match serde_json::from_value::<proto::StateUpdateParams>(call.params) {
-                Ok(params) => connection.merge_snapshot(params.values),
-                Err(e) => eprintln!(
-                    "⚠️ 插件 `{}` 的 state.update 不合法: {e}",
-                    connection.plugin_id()
-                ),
-            }
-        }
-
         proto::method::INSTANCE_UPDATE => {
             match serde_json::from_value::<proto::InstanceUpdateParams>(call.params) {
                 Ok(params) => state.plugins.rename(&connection, params.label),
@@ -496,14 +483,9 @@ pub(crate) async fn list_plugins(
                 .iter()
                 .filter(|c| c.plugin_id() == plugin_id)
                 .map(|c| {
-                    let keys: Vec<String> = manifest.states.iter().map(|s| s.key.clone()).collect();
                     serde_json::json!({
                         "instance_id": c.instance_id(),
                         "label": c.label(),
-                        // 插件推来的快照（`state.update`），面板可以直接显示。
-                        // 它是兜底值，不是权威值 —— 权威值在插件那边，要用
-                        // `state.get` 现取。
-                        "state_values": c.snapshot_of(&keys),
                     })
                 })
                 .collect();
@@ -516,7 +498,6 @@ pub(crate) async fn list_plugins(
                 "online": !instances.is_empty(),
                 "instances": instances,
                 "tools": manifest.tools.iter().map(|t| &t.name).collect::<Vec<_>>(),
-                "states": manifest.states,
                 "tool_count": manifest.tools.len(),
                 "last_seen_at": row.and_then(|r| r.last_seen_at),
             })
@@ -555,137 +536,3 @@ pub(crate) async fn forget_plugin(
     ))
 }
 
-#[derive(Debug, Deserialize)]
-pub(crate) struct StateProbeBody {
-    /// 要取哪些状态（**局部名**）。省略或为空 = 取该插件声明的全部状态。
-    #[serde(default)]
-    keys: Vec<String>,
-    /// 目标实例。缺省时若该插件只有一个实例在线就用它 —— 面板在还没选过实例时
-    /// 也该能取值。
-    #[serde(default)]
-    instance_id: Option<String>,
-}
-
-/// POST /api/plugins/{plugin_id}/state-probe — 面板上的「现在取一次」。
-///
-/// 这是**读**操作，所以**不需要会话**：面板可能正在显示用户刚在下拉框里选中、
-/// 还没保存的实例。因此它按 `(plugin_id, instance_id)` 直接查连接表，**不走**
-/// `BindingTable`（绑定是会话级的，这里根本没有会话）。
-///
-/// 取值规则与每轮注入**共用** [`plugins::probe::resolve_keys`] —— 面板的全部意义
-/// 就是「让你看到模型看到的东西」，两边各写一套迟早会分叉。
-///
-/// 超时也跟注入一致（500ms，见 [`proto::DEFAULT_STATE_GET_TIMEOUT_MS`]）。
-/// 探测若比注入宽松，面板就会谎报「模型能看见」；一个稳定 600ms 才应答的插件
-/// 在两处都显示「不可用」，才是诚实的信号。
-pub(crate) async fn probe_plugin_states(
-    State(state): State<Arc<AppState>>,
-    Path(plugin_id): Path<String>,
-    Json(body): Json<StateProbeBody>,
-) -> Result<Json<Value>, (StatusCode, String)> {
-    let manifest = state.plugins.manifest(&plugin_id);
-    let table = state.plugins.table();
-
-    // 要问哪些 key：显式给的（过滤掉没声明过的）或该插件的全部声明。
-    let declared: Vec<String> = manifest
-        .as_ref()
-        .map(|m| m.states.iter().map(|s| s.key.clone()).collect())
-        .unwrap_or_default();
-    let (keys, unknown_keys): (Vec<String>, Vec<String>) = if body.keys.is_empty() {
-        (declared.clone(), Vec::new())
-    } else {
-        body.keys
-            .iter()
-            .cloned()
-            .partition(|k| declared.contains(k))
-    };
-
-    // 目标实例：显式指定的优先，否则「只有一个在线实例」时用它。
-    let conn = match &body.instance_id {
-        Some(id) => table.get(&plugin_id, id),
-        None => {
-            let instances = table.instances_of(&plugin_id);
-            match instances.len() {
-                1 => instances.into_iter().next(),
-                _ => None,
-            }
-        }
-    };
-
-    let Some(conn) = conn else {
-        // 从没听过这个插件（进程起来之后它就没连过）—— 那是调用方拿错了 id，
-        // 不是一种要渲染的状态。
-        if manifest.is_none() {
-            return Err((
-                StatusCode::NOT_FOUND,
-                format!("未知插件 `{plugin_id}`（当前既没有实例在线，也没有它的清单缓存）"),
-            ));
-        }
-
-        // 插件认识、实例不在线。**200 而不是 4xx**：这是查看一个陈旧面板时的正常
-        // 情况（用户打开面板之后那个标签页才关掉），4xx 会逼前端特判、还丢掉
-        // 「插件没了」这条正要显示的信息。
-        //
-        // 注意这里**没有快照可退**：快照挂在连接上，而连接已经从表里移除了。
-        // 面板只能留着上次显示的值并标「已离线」。
-        let instance_id = body.instance_id.clone().unwrap_or_default();
-        let mut res = probe::KeyResolution::default();
-        res.missing = keys.clone();
-        res.missing.sort_unstable();
-        return Ok(Json(serde_json::json!({
-            "ok": false,
-            "online": false,
-            "plugin_id": plugin_id,
-            "instance_id": instance_id,
-            "values": res.values,
-            "live_keys": res.live_keys,
-            "snapshot_keys": res.snapshot_keys,
-            "missing": res.missing,
-            "truncated": res.truncated,
-            "omitted": Vec::<String>::new(),
-            "unknown_keys": unknown_keys,
-            "error": format!("实例 `{instance_id}` 已离线"),
-        })));
-    };
-
-    // 实时值。`ok:false` 与 Err 都当作「这次没拿到」，区别只在提示里保留原因。
-    let (live, failure): (HashMap<String, Value>, Option<String>) =
-        match conn.state_get(keys.clone()).await {
-            Ok(r) if r.ok => (r.values, None),
-            Ok(r) => (
-                HashMap::new(),
-                Some(
-                    r.error
-                        .map(|e| {
-                            if e.code.is_empty() {
-                                e.message
-                            } else {
-                                format!("[{}] {}", e.code, e.message)
-                            }
-                        })
-                        .unwrap_or_else(|| "插件未说明原因".to_string()),
-                ),
-            ),
-            Err(e) => (HashMap::new(), Some(e)),
-        };
-
-    let snapshot = conn.snapshot_of(&keys);
-    let mut res = probe::resolve_keys(live, snapshot, &keys);
-    let omitted = probe::apply_total_cap(&mut res, proto::MAX_STATE_TOTAL_BYTES);
-
-    Ok(Json(serde_json::json!({
-        "ok": failure.is_none(),
-        "online": true,
-        "plugin_id": plugin_id,
-        "instance_id": conn.instance_id(),
-        // 原始 JSON —— 面板要拿它喂 `window.__AGENT_DATA` 渲染 view_html
-        "values": res.values,
-        "live_keys": res.live_keys,
-        "snapshot_keys": res.snapshot_keys,
-        "missing": res.missing,
-        "truncated": res.truncated,
-        "omitted": omitted,
-        "unknown_keys": unknown_keys,
-        "error": failure,
-    })))
-}

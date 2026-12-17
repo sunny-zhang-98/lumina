@@ -1,5 +1,5 @@
 import * as vscode from 'vscode'
-import { ToolError } from '@agent/plugin-sdk'
+import { ToolError } from '@lumina-harness/plugin'
 
 /**
  * 在编辑器里弹出「接受 / 拒绝」，接受时调 `/api/chat/approve` 并唤醒 agent loop。

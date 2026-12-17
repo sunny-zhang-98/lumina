@@ -86,11 +86,6 @@ pub(crate) async fn get_session(
     // 实时开关：内存态，会话没有 run 时也会被创建，所以这里总能拿到
     let live = state.runs.live(&id, &state).await;
 
-    // `null` = 这个会话跟随角色默认的勾选（与 `[]`「一个都不要」不同）
-    let state_selection = SessionRepository::state_selection(&state.sea_db, id)
-        .await
-        .map_err(|e| format!("db: {e}"))?;
-
     // `null` = 用户没表过态，跟随 [`trust::DEFAULT_LEVEL`]
     let trust_level = SessionRepository::trust_level(&state.sea_db, id)
         .await
@@ -100,7 +95,6 @@ pub(crate) async fn get_session(
         "session": session,
         "messages": messages,
         "context_messages": context_messages,
-        "state_selection": state_selection,
         "trust_level": trust_level,
         // 实时开关只活在内存里，刷新页面要靠它恢复
         "live": {
@@ -119,31 +113,6 @@ pub(crate) async fn get_session(
         },
         // 实例绑定只活在内存里，所以这里读的是当前的运行时事实
         "plugin_bindings": state.plugins.bindings().bindings_of(&id.to_string()),
-    })))
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct StateSelectionBody {
-    /// `null` / 缺省 = 恢复「跟随角色默认」；`[]` = 明确一个状态都不要
-    states: Option<Vec<String>>,
-}
-
-/// PUT /api/sessions/:id/state-selection — 设置会话级的状态勾选覆盖。
-///
-/// 勾选项是**类型级**的完整名 `<plugin_id>.<state_key>`，与实例无关：
-/// 换个实例不会让勾选失效。
-pub(crate) async fn set_state_selection(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<Uuid>,
-    Json(body): Json<StateSelectionBody>,
-) -> Result<Json<serde_json::Value>, String> {
-    let json = body.states;
-    SessionRepository::set_state_selection(&state.sea_db, id, json.as_deref())
-        .await
-        .map_err(|e| format!("db: {e}"))?;
-    Ok(Json(serde_json::json!({
-        "ok": true,
-        "state_selection": json,
     })))
 }
 

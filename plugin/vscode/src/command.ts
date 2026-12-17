@@ -1,6 +1,6 @@
 import * as vscode from 'vscode'
 import { exec } from 'child_process'
-import { ToolError } from '@agent/plugin-sdk'
+import { ToolError } from '@lumina-harness/plugin'
 import { readWorkspace } from './state'
 
 /**

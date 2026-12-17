@@ -2,7 +2,7 @@
 
 完整规范见 [`plugin-protocol-v2.md`](./plugin-protocol-v2.md)。这里只走最短路径。
 
-下面的例子用 **JS/TS SDK**（`@agent/plugin-sdk`，已发布）。它是目前唯一封装好的
+下面的例子用 **JS/TS SDK**（`@lumina-harness/plugin`，已发布）。它是目前唯一封装好的
 客户端 —— 连接、握手、`id` 配对、掉线重连都由它负责，你只写回调。
 **别的语言**（含 Python，见文末）请看规范手写 WebSocket 客户端。
 
@@ -78,13 +78,13 @@ curl -s localhost:3000/api/tools | python3 -c "import json,sys;print([t['name'] 
 ## 3. 写你自己的插件
 
 ```bash
-pnpm add @agent/plugin-sdk
+pnpm add @lumina-harness/plugin
 ```
 
 最小骨架：
 
 ```ts
-import { definePlugin, ToolError } from '@agent/plugin-sdk'
+import { definePlugin, ToolError } from '@lumina-harness/plugin'
 
 const plugin = definePlugin({
   id: 'demo',              // ^[a-z0-9][a-z0-9-]*$，只能小写字母/数字/连字符，禁 `.` 禁 `_`
@@ -105,15 +105,6 @@ const plugin = definePlugin({
         if (!text) throw new ToolError('缺少参数 text', 'BAD_INPUT')
         return `你说的是：${text}`
       },
-    },
-  },
-
-  states: {
-    uptime: {              // 状态：模型不调，系统每轮自动取
-      chineseName: '运行时长',
-      description: '本插件已运行的秒数。',
-      schema: { type: 'number' },
-      get: () => Math.floor(process.uptime()),
     },
   },
 })
@@ -168,10 +159,10 @@ plugin.connect({ url: 'ws://127.0.0.1:3000/api/plugin-ws', token })
 
 - 完整的字段语义、错误语义、沙箱视图契约 → [`plugin-protocol-v2.md`](./plugin-protocol-v2.md)
 - 校验你的消息是否符合协议 → [`schema/v2/messages.json`](./schema/v2/messages.json)
-- SDK 的完整 API（实例模型、重连策略、`pushState`、事件）→ [`../js/README.md`](../js/README.md)
+- SDK 的完整 API（实例模型、重连策略、事件）→ [`../js/README.md`](../js/README.md)
 - 带沙箱结果视图的完整例子 → [`../js/example/editor-plugin.ts`](../js/example/editor-plugin.ts)
 - 对着真服务端跑的协议回归测试 → [`../tests/smoke_ws.py`](../tests/smoke_ws.py)
 
 > **用 Python 的话**，[`../python/README.md`](../python/README.md) 是同一套东西的
-> Python 版（`pip install agent-plugin`，`@plugin.tool` / `@plugin.state` 装饰器），
+> Python 版（`pip install agent-plugin`，`@plugin.tool` 装饰器），
 > 走的路和上面完全一样。例子见 [`../python/examples/plugin-echo/`](../python/examples/plugin-echo/)。

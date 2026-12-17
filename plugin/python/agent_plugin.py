@@ -9,12 +9,10 @@
 
     插件（你的进程）  ──① WS /api/plugin-ws（握手鉴权一次）──►  Agent 系统
                       ──② hello   报明身份 ─────────────────►
-                      ──③ register 声明工具与状态（幂等）────►
+                      ──③ register 声明工具（幂等）─────────►
                                 ── 连接保持 ──
                       ◄── invoke    用户对话触发工具调用 ────
                       ──► {ok, result, render?}
-                      ◄── state.get 每轮 LLM 调用前拉取 ─────
-                      ──► {ok, values:{…}}
 
   插件是 push 接入的：你主动连上去报备自己。系统**不需要**能连上你 ——
   所以插件在 NAT 后面、在容器里都能工作，不需要开放任何入站端口。
@@ -23,27 +21,11 @@
   系统回调 /invoke；v2 是同一条连接上的一问一答，没有 base_url、没有回调 token。
 
 
-工具 与 状态：两种东西
-======================
-
-  这是 v2 的核心区别，也是最容易用错的地方。
-
-    工具（tools）  模型**主动调**，有入参，结果作为工具结果进对话历史
-    状态（states） 系统**每轮自动取**，无入参，值拼进 system 的「环境状态」块
-
-  判据是「这件事会不会改变世界」：会改变的是工具，只观察的是状态。
-
-  「读光标位置」应该是**状态**而不是工具 —— 做成工具的话，模型得先想起来调它，
-  而且每调一次就烧一轮往返；做成状态，它每轮自动就在上下文里。
-  反过来「插入文本」必须是工具，因为只有模型知道该插什么。
-
-
 硬约束（违反会被系统拒绝）
 ==========================
 
   plugin_id        ^[a-z0-9][a-z0-9-]*$  —— 禁大写、禁 `.`、禁 `_`
   工具 name        ^[a-zA-Z0-9_-]+$      —— 禁 `.`
-  状态 key         ^[a-zA-Z0-9_-]+$      —— 禁 `.`
   protocol_version 必须等于 "2"
   鉴权             握手需要 PLUGIN_REGISTER_TOKEN；未配置时系统返回 HTTP 503
 
@@ -51,7 +33,7 @@
   发给 LLM 时转成下划线（editor_insert_text）。若命名空间含下划线，
   `x` + `y_z` 与 `x_y` + `z` 都会得到 `x_y_z`，转换不再唯一。
 
-  这些在**声明时**就会抛（`Plugin.tool` / `Plugin.state`），不会等系统拒你。
+  这些在**声明时**就会抛（`Plugin.tool`），不会等系统拒你。
 
 
 错误语义
@@ -74,7 +56,6 @@
 
   注册成功只是进了「可用工具池」。工具还必须被加进某个角色的白名单，
   LLM 才看得见、调得动（在前端「角色」面板里勾选，并决定是否自动执行）。
-  状态同理 —— 勾选后每轮自动注入，不勾就完全不参与。
 
 
 最小例子
@@ -96,10 +77,6 @@
         if not input.get("text"):
             raise ToolError("缺少参数 text", "BAD_INPUT")
         return f"你说的是：{input['text']}"
-
-    @plugin.state("uptime", description="本插件已运行的秒数。", schema={"type": "number"})
-    def uptime():
-        return round(time.time() - STARTED, 1)
 
     if __name__ == "__main__":
         plugin.run()          # 读 AGENT_PLUGIN_URL / AGENT_PLUGIN_TOKEN
@@ -271,7 +248,7 @@ def _normalize_url(url: str) -> str:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 内部：连接层。只认帧，不认工具和状态。
+# 内部：连接层。只认帧，不认工具。
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -349,40 +326,15 @@ class _Tool:
         return out
 
 
-@dataclass
-class _State:
-    key: str
-    description: str
-    schema: Dict[str, Any]
-    chinese_name: str = ""
-    view_html: Optional[str] = None
-    getter: Optional[Callable[[], Any]] = None
-
-    def payload(self) -> Dict[str, Any]:
-        out: Dict[str, Any] = {
-            "key": self.key,
-            "description": self.description,
-            "schema": self.schema,
-        }
-        if self.chinese_name:
-            out["chinese_name"] = self.chinese_name
-        if self.view_html:
-            out["view_html"] = self.view_html
-        return out
-
-
 class Plugin:
     """一个插件。
 
-    工具和状态用装饰器声明，然后 `run()` 就完事了：
+    工具用装饰器声明，然后 `run()` 就完事了：
 
         plugin = Plugin(id="editor", label="a.ts")
 
         @plugin.tool("insert_text", description="…", parameters={…})
         def insert_text(input, ctx): ...
-
-        @plugin.state("cursor", description="…")
-        def cursor(): ...
 
         plugin.run()
 
@@ -439,7 +391,6 @@ class Plugin:
         self.backoff_max = backoff_max
 
         self._tools: Dict[str, _Tool] = {}
-        self._states: Dict[str, _State] = {}
         self._listeners: Dict[str, List[Callable[..., Any]]] = {}
 
         self._ws: Any = None
@@ -448,10 +399,6 @@ class Plugin:
         self._counter = 0
         self._pending: Dict[str, asyncio.Future] = {}
         self._send_lock: Optional[asyncio.Lock] = None
-
-        self._state_snapshot: Dict[str, Any] = {}
-        self._state_dirty: set = set()
-        self._flush_task: Optional[asyncio.Task] = None
 
     # ── 声明 ────────────────────────────────────────────────────────────────
 
@@ -477,8 +424,8 @@ class Plugin:
 
         `namespace` 是工具名里的命名空间前缀，缺省取 `plugin_id`。只有当一条
         连接要同时提供多个命名空间（比如本地环境客户端既给 `fs.*` 又给
-        `web.*`）时才需要写 —— 命名空间只决定工具名，`plugin_id` 才是连接、
-        会话绑定和状态的键。
+        `web.*`）时才需要写 —— 命名空间只决定工具名，`plugin_id` 才是连接和
+        会话绑定的键。
 
         `group` 形如 `"文本编辑.插入"`，**只影响面板展示**：不进工具名、
         不进发给模型的请求、也不影响用户在角色里存的白名单。所以以后重新
@@ -513,39 +460,6 @@ class Plugin:
 
         return decorate
 
-    def state(
-        self,
-        key: str,
-        *,
-        description: str,
-        schema: Optional[Dict[str, Any]] = None,
-        chinese_name: str = "",
-        view_html: Optional[str] = None,
-    ) -> Callable[[Callable[[], Any]], Callable[[], Any]]:
-        """声明一个状态（系统每轮自动取）。
-
-        取值的函数**要快** —— 系统给 `state.get` 的超时是 500ms，而且每轮对话
-        都会调。读内存里的变量，别在这做 I/O。
-
-        返回 `None` 表示「此刻没有值」，系统会把它标成不可用（而不是当错误）。
-        """
-        _check_local_name("状态", key)
-        if not description:
-            raise ValueError(f"状态 {key!r} 缺少 description：模型靠它理解这个值意味着什么")
-
-        def decorate(fn: Callable[[], Any]) -> Callable[[], Any]:
-            self._states[key] = _State(
-                key=key,
-                description=description,
-                schema=schema or {},
-                chinese_name=chinese_name,
-                view_html=view_html,
-                getter=fn,
-            )
-            return fn
-
-        return decorate
-
     # ── 事件 ────────────────────────────────────────────────────────────────
 
     def on(self, event: str, callback: Callable[..., Any]) -> None:
@@ -565,32 +479,6 @@ class Plugin:
         """改展示名。`instance_id` 不变 —— 会话的绑定和勾选都不受影响。"""
         self.label = label
         self._notify("instance.update", {"label": label})
-
-    def push_state(self, values: Dict[str, Any]) -> None:
-        """主动推状态快照（`state.update`）。
-
-        推 `None` 表示删掉该 key。多次调用会合并，最多每 100ms 发一次。
-
-        **不推也能工作** —— 系统优先现调 `get()`，推上来的只在超时/离线时兜底，
-        外加让前端面板能显示实时值。
-        """
-        self._state_snapshot.update(values)
-        self._state_dirty.update(values.keys())
-        if self._loop is None:
-            return
-        if self._flush_task is None or self._flush_task.done():
-            self._flush_task = self._loop.create_task(self._flush_after(0.1))
-
-    async def _flush_after(self, delay: float) -> None:
-        await asyncio.sleep(delay)
-        if not self._state_dirty:
-            return
-        values = {k: self._state_snapshot.get(k) for k in self._state_dirty}
-        self._state_dirty.clear()
-        try:
-            await self._notify_async("state.update", {"values": values})
-        except Exception:  # noqa: BLE001 —— 推快照失败不值得断连接
-            log.debug("state.update 推送失败", exc_info=True)
 
     # ── 入口 ────────────────────────────────────────────────────────────────
 
@@ -716,7 +604,6 @@ class Plugin:
             "register",
             {
                 "tools": [t.payload() for t in self._tools.values()],
-                "states": [s.payload() for s in self._states.values()],
             },
             _HANDSHAKE_TIMEOUT,
         )
@@ -743,8 +630,7 @@ class Plugin:
                     self._settle(msg_id, msg)
                 elif msg_id is not None and "method" in msg:
                     # 系统发来的请求。**不 await** —— 系统会并发下发多个 invoke，
-                    # 一个慢 handler 不该堵住整条连接（后面的 state.get 会撞上
-                    # 它 500ms 的超时，表现为「插件好好的但状态全是不可用」）。
+                    # 一个慢 handler 不该堵住整条连接。
                     task = asyncio.create_task(self._serve_request(msg_id, msg))
                     task.add_done_callback(self._on_task_done)
                 elif "method" in msg:
@@ -784,8 +670,6 @@ class Plugin:
                 result = await self._handle_invoke(params)
             elif method == "preview":
                 result = await self._handle_preview(params)
-            elif method == "state.get":
-                result = await self._handle_state_get(params)
             else:
                 await self._send(
                     {
@@ -893,23 +777,6 @@ class Plugin:
             }
         return _normalize_result(out)
 
-    async def _handle_state_get(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        values: Dict[str, Any] = {}
-        for key in params.get("keys") or []:
-            state = self._states.get(key)
-            if state is None or state.getter is None:
-                continue
-            try:
-                value = await _call_getter(state.getter)
-            except Exception:  # noqa: BLE001 —— 单个 key 坏了不该拖垮整组
-                log.exception("状态 %s 取值失败", key)
-                continue
-            # 取不到值不要报 error —— 那是协议故障。省略该 key，
-            # 系统会把它标成「不可用」。
-            if value is not None:
-                values[key] = value
-        return {"ok": True, "values": values}
-
     # ── 帧收发 ──────────────────────────────────────────────────────────────
 
     async def _send(self, msg: Dict[str, Any]) -> None:
@@ -997,21 +864,13 @@ async def _null_async_context():
 async def _call_handler(handler: Optional[Callable[..., Any]], input_: Any, ctx: ToolContext) -> Any:
     """调用工具的 handler。
 
-    同步 handler **必须丢到线程里** —— 直接在 event loop 上跑会阻塞整条连接，
-    同一时刻的 `state.get`（只有 500ms 预算）就会超时。
+    同步 handler **必须丢到线程里** —— 直接在 event loop 上跑会阻塞整条连接。
     """
     if handler is None:
         return None
     if inspect.iscoroutinefunction(handler):
         return await handler(input_, ctx)
     return await asyncio.to_thread(handler, input_, ctx)
-
-
-async def _call_getter(getter: Callable[[], Any]) -> Any:
-    """调用状态的 getter。理由同 `_call_handler`。"""
-    if inspect.iscoroutinefunction(getter):
-        return await getter()
-    return await asyncio.to_thread(getter)
 
 
 def _error_payload(exc: ToolError) -> Dict[str, str]:

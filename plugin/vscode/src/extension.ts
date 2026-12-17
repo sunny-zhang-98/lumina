@@ -1,7 +1,7 @@
 import * as vscode from 'vscode'
-import { definePlugin, type Plugin } from '@agent/plugin-sdk'
+import { definePlugin, ToolError, type Plugin } from '@lumina-harness/plugin'
 import { nodeWebSocket } from './ws-shim'
-import { STATE, readSelection, readWorkspace } from './state'
+import { readSelection } from './state'
 import { runCommand, type RunCommandArgs } from './command'
 import {
   acceptPreview,
@@ -29,7 +29,7 @@ import type { ApprovalRequest } from './approval'
 /**
  * VSCode 侧的统一插件身份。
  *
- * 工具与状态都注册在这一个 `plugin_id` 下 —— 实例（窗口）由 WS 连接区分，
+ * 工具注册在这一个 `plugin_id` 下 —— 实例（窗口）由 WS 连接区分，
  * 不在这里体现。
  */
 export const PLUGIN_ID = 'vscode'
@@ -118,8 +118,6 @@ async function disconnect(): Promise<void> {
 
 /**
  * 插件定义。
- *
- * 状态在阶段 2 接入；工具在阶段 3、4 接入。
  */
 function createPlugin(): Plugin {
   return definePlugin({
@@ -127,6 +125,21 @@ function createPlugin(): Plugin {
     label: currentFileLabel(),
     version: '0.1.0',
     tools: {
+      read_selection: {
+        chineseName: '读取选区',
+        group: '工作区.查看',
+        description:
+          '用户此刻在编辑器里打开的文件、光标所在的行列，以及选中文本（若有）。' +
+          '行号是 0-based。用户说「这里」「这个函数」「我选中的」时，先用它看清指的是哪儿。' +
+          '选中的文本超过 2000 字符会被截断。没有打开的编辑器时会报错。',
+        parameters: { type: 'object', properties: {} },
+        paramsText: '读取当前选区',
+        run: () => {
+          const sel = readSelection()
+          if (!sel) throw new ToolError('当前没有打开的编辑器', 'NO_EDITOR')
+          return JSON.stringify(sel, null, 2)
+        },
+      },
       run_command: {
         chineseName: '执行命令',
         group: '工作区.终端',
@@ -296,22 +309,6 @@ function createPlugin(): Plugin {
         run: (args) => sedEdit(args as SedEditArgs),
       },
     },
-    states: {
-      [STATE.selection]: {
-        chineseName: '当前选区',
-        description:
-          '用户此刻在编辑器里打开的文件、光标所在的行列，以及选中文本（若有）。' +
-          '行号是 0-based。用户说「这里」「这个函数」时指的就是它。',
-        schema: { type: 'object' },
-        get: readSelection,
-      },
-      [STATE.workspace]: {
-        chineseName: '工作区',
-        description: '当前打开的文件夹根目录。执行命令时的工作目录、以及文件相对路径都相对它。',
-        schema: { type: 'object' },
-        get: readWorkspace,
-      },
-    },
   })
 }
 
@@ -323,24 +320,12 @@ function currentFileLabel(): string {
 }
 
 /**
- * 把编辑器里的变化推上去。
- *
- * 推的是**兜底快照**：系统每轮会先 `state.get` 现取，取不到才用这个。所以这里不是
- * 数据通路，只是让冷启动/超时的时候面板不至于空着 —— 节流由 SDK 负责（100ms）。
+ * 面板上显示当前文件名。
  */
 function watchEditor(context: vscode.ExtensionContext): void {
-  const push = (): void => {
-    plugin?.setLabel(currentFileLabel())
-    plugin?.pushState({
-      [STATE.selection]: readSelection() ?? null,
-      [STATE.workspace]: readWorkspace(),
-    })
-  }
+  const update = (): void => plugin?.setLabel(currentFileLabel())
 
-  context.subscriptions.push(
-    vscode.window.onDidChangeActiveTextEditor(push),
-    vscode.window.onDidChangeTextEditorSelection(push),
-  )
+  context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(update))
 }
 
 /**
@@ -374,7 +359,8 @@ export function startSession(base: string, token: string, sessionId: string): vo
 
 const sessions: { close: () => void }[] = []
 
-function setOnline(): void {  if (!statusItem) return
+function setOnline(): void {
+  if (!statusItem) return
   statusItem.text = '$(plug) Agent'
   statusItem.tooltip = '已连接到 Agent 服务端'
 }

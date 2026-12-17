@@ -1,5 +1,10 @@
 # 插件体系 v2 改造清单
 
+> ⚠️ **历史存档，部分内容已过时。** 下方记录的是 v2 实施时的样子；后来「状态」
+> 这一整块功能（`states` / `state.get` / `state.update` / 环境状态注入 /
+> `state-probe`）被**整体删除**了，看现状请读
+> [`plugin/protocol/plugin-protocol-v2.md`](plugin/protocol/plugin-protocol-v2.md)。
+
 配套规范：[`plugin/protocol/plugin-protocol-v2.md`](plugin/protocol/plugin-protocol-v2.md)
 
 目标：插件接入从 **HTTP 服务 + 系统回调** 改成 **WebSocket 长连接**；
@@ -33,7 +38,7 @@
 
 | SDK | 包名 | 版本 | 装法 |
 |---|---|---|---|
-| JS/TS | `@agent/plugin-sdk` | 0.2.0 | `pnpm add @agent/plugin-sdk` |
+| JS/TS | `@lumina-harness/plugin` | 0.2.0 | `pnpm add @lumina-harness/plugin` |
 | Python | `agent-plugin` | 0.1.0 | `pip install agent-plugin` |
 
 **文档已经和代码对齐**（⑧ 完成）：v2 规范是唯一入口、v1 归档、全仓链接校验通过。
@@ -291,7 +296,7 @@ WebSocket」，重启后那个实例已经不存在了，按「只有一个就�
 
 ### ⑥-a JS SDK —— ✅ 已完成
 
-- [x] 建在 `plugin/js/`（与 `plugin/python/` 对称），包名 **`@agent/plugin-sdk`**
+- [x] 建在 `plugin/js/`（与 `plugin/python/` 对称），包名 **`@lumina-harness/plugin`**
   - `definePlugin({ id, tools, states }).connect({ url, token })`
   - 开发者只写 `run(args, ctx)` / `get()` 回调，**完全不碰 WS**
   - SDK 内部负责：建立连接、握手、`register`、id 配对、**自动重连（退避）**、
@@ -409,7 +414,7 @@ await、响应由它自己写回。否则一个慢 `run()` 会堵住整条连接
 - [x] `pyproject.toml`（构建后端 `hatchling`）
   - 包名 **`agent-plugin`**，版本 `0.1.0`，`requires-python = ">=3.9"`
   - 用 `only-include = ["agent_plugin.py"]` 保住单模块形状
-- [x] 发布到 Nexus PyPI —— `twine upload -r nexus dist/*` 成功
+- [x] 发布到 PyPI —— `twine upload dist/*` 成功
 - [x] 本地开发用 `pip install -e .`
 - [x] `plugin/python/examples/plugin-echo/` 改写成 v2 示例（echo + reverse + uptime）
 - [x] **新增** `plugin/tests/e2e_py_sdk.py` —— `plugin/js/test/e2e.mjs` 的对等物，

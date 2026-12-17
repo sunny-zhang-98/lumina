@@ -64,12 +64,11 @@
 
 ```
 system_blocks[0] = sop_config.system_prompt   // 静态，来自 roles.system_prompt
-system_blocks[1] = injector.collect(...)       // 动态环境状态，恒在最后
 ```
 
-`SystemBlock`（`src/models/agent_types.rs`）注释已说明：静态块在前、状态块在后，是为将来开 prompt caching 时只需在静态块尾部打标记。**这是已有实现，本方案不动。**
+`SystemBlock`（`src/models/agent_types.rs`）注释已说明：静态块在前，是为将来开 prompt caching 时只需在静态块尾部打标记。**这是已有实现，本方案不动。**
 
-SOP 唯一要做的：`sop.yaml` 的 `prompt.layout` 提供原先 `roles.system_prompt` 的那段文本，送进现有的第一个 `SystemBlock`。动态状态块仍由 `injector.collect` 产出，与 SOP 无关。
+SOP 唯一要做的：`sop.yaml` 的 `prompt.layout` 提供原先 `roles.system_prompt` 的那段文本，送进现有的第一个 `SystemBlock`。
 
 字段映射：`roles.system_prompt` → `sop.yaml` 的 `prompt.layout`（单段文本，原样搬运）。
 
@@ -496,8 +495,6 @@ let prompt = override_prompt.unwrap_or(sop_config.system_prompt);
 system_blocks.push(SystemBlock::text(prompt));   // 仍是第一个（静态）块
 ```
 
-动态状态块（`injector.collect`）照旧跟在后面，顺序不变。
-
 ---
 
 ## 6. 乐观回落规则
@@ -577,7 +574,7 @@ roles
 └── created_at  timestamp not null
 ```
 
-删掉：`system_prompt` / `tools` / `default_model_id` / `default_mode_id` / `state_selection` / `meta_tools` / `start_step_id` / `name`。
+删掉：`system_prompt` / `tools` / `default_model_id` / `default_mode_id` / `meta_tools` / `start_step_id` / `name`。
 
 > 连带改动：`agent/hub.rs` 的 `role_cache` 改为从 `LoadedSop` 构造 `RoleConfig`；`api/roles.rs` 的 CRUD 改成 SOP 的读接口；seed 角色逻辑删除。
 

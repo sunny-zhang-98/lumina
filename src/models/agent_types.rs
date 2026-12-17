@@ -96,11 +96,11 @@ pub enum ImageSource {
 
 /// 系统提示的一个块。
 ///
-/// Anthropic 的 `system` 既接受字符串、也接受块数组。这里用数组是为了把**静态的
-/// 角色提示**与**每轮都变的环境状态**分成两个块：静态块在前、状态块在最后。
+/// Anthropic 的 `system` 既接受字符串、也接受块数组。这里用数组是为了以后能按块
+/// 拼接 —— 当前只有静态的角色提示一块。
 ///
 /// 顺序是有意的 —— 将来要开 prompt caching（`cache_control`）时，只需在静态块
-/// 尾部打标记，尾部那个每轮都变的状态块不会让前面的缓存整体失效。目前代码库里
+/// 尾部打标记，后面每轮变化的内容不会让前面的缓存整体失效。目前代码库里
 /// 还没有任何缓存标记，但把块切开是开缓存的前提，先切好不必再动调用方。
 #[derive(Debug, Clone, Serialize)]
 pub struct SystemBlock {
@@ -413,11 +413,6 @@ pub struct SopConfig {
     ///
     /// `None` = 没配 —— 那时路径 B（元工具间接调用）一律拒绝。
     pub mode_id: Option<uuid::Uuid>,
-    /// 角色默认勾选的插件状态，完整名 `<plugin_id>.<state_key>`。
-    ///
-    /// 类型级的，与实例无关（和工具白名单同一套规则）。会话可以在
-    /// `sessions.state_selection` 里覆盖它，见 [`crate::agent::state`]。
-    pub state_selection: Vec<String>,
     /// 是否下发元工具的基础对（`tool.list` / `tool.detail`）。
     ///
     /// `true` 时它们**不受白名单影响**一律下发，且本身固定放行

@@ -67,7 +67,7 @@
     "watch": "npm run build -- --watch"
   },
   "dependencies": {
-    "@agent/plugin-sdk": "^0.2.2",
+    "@lumina-harness/plugin": "^0.2.2",
     "ws": "^8.23.1"
   },
   "devDependencies": {

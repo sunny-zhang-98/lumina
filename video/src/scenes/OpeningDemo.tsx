@@ -211,7 +211,7 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   // 进渲染视图：只显示会进上下文的消息。窗口两端都是 0，此刻画面还不该变
   now({type: 'render', on: true}),
   now({type: 'scroll', to: 'u1'}),
-  hold(10),
+  hold(20),
   click('u1-summarize', {
     id: 'click-u1',
     hoverClass: 'ctx-chip--hover',
@@ -219,12 +219,13 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   }),
   beat(30, {type: 'markTurn', turnId: 't1', mark: 'summarize'}),
   now({type: 'scroll', to: 'u2'}),
-  hold(10),
+  hold(20),
   click('u2-exclude', {
     id: 'click-u2',
     hoverClass: 'ctx-chip--hover',
     pressClass: 'ctx-chip--pressed',
   }),
+  hold(20),
   beat(10, {type: 'markTurn', turnId: 't2', mark: 'exclude'}),
   beat(20, {type: 'send', id: 't4', no: 4, userId: 'u4', user: '按这个方案开始开发吧。'}, {
     // 不在这里停：下面几段消息会一直往上长，先恢复吸底跟上去

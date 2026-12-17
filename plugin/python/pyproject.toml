@@ -17,7 +17,7 @@ classifiers = [
 dependencies = ["websockets>=12"]
 
 [project.urls]
-Homepage = "http://nexus.zhunny.com"
+Homepage = "https://github.com/sunnyzhangcy/lumina"
 
 [tool.hatch.build.targets.wheel]
 # 单模块结构：故意不做成包目录。`import agent_plugin` 保持不变，

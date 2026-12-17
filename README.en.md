@@ -63,10 +63,6 @@ In other words, a tool has five parts, not just "parameters" and "execution":
 
 Unlike other agents, we do not hand "which scene to enter next" to the AI: model decisions are slow and error-prone, whereas for a human who already understands the situation, the decision takes an instant. So after writing code, it is you who chooses whether to enter the test scene or the communication scene; the model only does the work inside the scene you selected.
 
-### State interface
-
-Things like the current working directory, the current git branch, the currently selected text, or arbitrary states of your business system can all be defined and exposed to the agent.
-
 ### Lua tool macros
 
 The AI often repeats a set of standard actions. In this system you can consolidate them into a Lua script.

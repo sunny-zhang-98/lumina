@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""一个完整可跑的最小插件：echo（回声）与 reverse（反转），外加一个 uptime 状态。
+"""一个完整可跑的最小插件：echo（回声）、reverse（反转）与 uptime（运行时长）。
 
 同时也是这个 SDK 的活文档 —— 它刻意把三种东西并排放：
 
   * 工具 `echo`      —— 模型主动调，带**参数视图**（用户确认时展示将要传什么）
   * 工具 `reverse`   —— 模型主动调，带**结果视图**（沙箱 iframe 里渲染）
-  * 状态 `uptime`    —— 模型不调，系统每轮自动取回来注入上下文
-
-工具与状态的这个区别就是整个 v2 的核心：**工具是模型伸手去够，状态是我们递到它眼前。**
+  * 工具 `uptime`    —— 纯观察，也要写成工具：要模型知道的事，就得让它能问到
 
 跑起来：
 
@@ -119,18 +117,14 @@ def reverse(input, ctx):
     )
 
 
-@plugin.state(
+@plugin.tool(
     "uptime",
     chinese_name="运行时长",
-    description="本插件进程已运行的秒数。用户问「插件跑了多久」时用它，不必调用任何工具。",
-    schema={"type": "number"},
+    description="本插件进程已运行的秒数。用户问「插件跑了多久」时用它。",
+    parameters={"type": "object", "properties": {}},
 )
-def uptime():
-    """状态取值**要快** —— 系统给的超时是 500ms，而且每轮对话都会调。
-
-    这里读的是内存里的常量，所以没问题。返回 None 表示「此刻没有值」，
-    系统会把它标成「不可用」而不是当错误。
-    """
+def uptime(input, ctx):
+    """纯观察也得写成工具 —— 要模型知道的事，就得让它能问到。"""
     return round(time.time() - STARTED_AT, 1)
 
 

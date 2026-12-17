@@ -1,5 +1,5 @@
 import * as vscode from 'vscode'
-import { ToolError } from '@agent/plugin-sdk'
+import { ToolError } from '@lumina-harness/plugin'
 import {
   applyEditWith,
   resolvePath,

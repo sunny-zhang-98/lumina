@@ -1,11 +1,11 @@
 /**
- * `@agent/plugin-sdk` —— 用 JS/TS 给 agent 写外部插件。
+ * `@lumina-harness/plugin` —— 用 JS/TS 给 agent 写外部插件。
  *
- * 你只声明「有哪些工具、有哪些状态」以及它们的回调，连接、握手、报备、`id` 配对、
- * 掉线重连、`state.update` 节流全由 SDK 负责 —— **不用碰 WebSocket**。
+ * 你只声明「有哪些工具」以及它们的回调，连接、握手、报备、`id` 配对、
+ * 掉线重连全由 SDK 负责 —— **不用碰 WebSocket**。
  *
  * ```ts
- * import { definePlugin, ToolError } from '@agent/plugin-sdk'
+ * import { definePlugin, ToolError } from '@lumina-harness/plugin'
  *
  * const plugin = definePlugin({
  *   id: 'editor',
@@ -25,14 +25,6 @@
  *       },
  *     },
  *   },
- *   states: {
- *     cursor: {
- *       chineseName: '光标位置',
- *       description: '当前光标所在的行列。',
- *       schema: { type: 'object' },
- *       get: () => ({ line: 42, col: 8 }),
- *     },
- *   },
  * })
  *
  * plugin.connect({ url: 'ws://localhost:3000/api/plugin-ws', token })
@@ -46,7 +38,6 @@ export type {
   ConnectOptions,
   PluginConfig,
   PluginEvent,
-  StateDefinition,
   ToolContext,
   ToolDefinition,
   ToolReturn,

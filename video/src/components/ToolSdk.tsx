@@ -59,7 +59,7 @@ const NpmTerminal: React.FC<{t: number}> = ({t}) => {
 
   const fade = ease(clamp01((t - enter.from) / enter.dur));
   const typed = clamp01((t - type.from) / type.dur);
-  const cmd = 'npm i @agent/plugin-sdk';
+  const cmd = 'npm i @lumina-harness/plugin';
 
   return (
     <div
@@ -110,7 +110,7 @@ const NpmTerminal: React.FC<{t: number}> = ({t}) => {
               marginTop: 18,
             }}
           >
-            added 1 package · @agent/plugin-sdk
+            added 1 package · @lumina-harness/plugin
           </div>
         ) : null}
       </div>

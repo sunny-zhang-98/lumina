@@ -74,10 +74,8 @@ export const method = {
   HELLO: 'hello',
   REGISTER: 'register',
   BYE: 'bye',
-  STATE_UPDATE: 'state.update',
   INSTANCE_UPDATE: 'instance.update',
   INVOKE: 'invoke',
-  STATE_GET: 'state.get',
   PREVIEW: 'preview',
 } as const
 
@@ -158,20 +156,8 @@ export interface ToolPayload {
   invoke_timeout_ms?: number
 }
 
-/** 状态声明。`key` 同样只是局部名，完整名是 `<plugin_id>.<key>`。 */
-export interface StatePayload {
-  key: string
-  /** 给 LLM 看的 —— 决定模型能不能理解这个观察量意味着什么 */
-  description: string
-  /** 值的 JSON Schema；**只用于面板展示和排错**，系统不校验 */
-  schema: Record<string, unknown>
-  chinese_name?: string
-  view_html?: string
-}
-
 export interface RegisterParams {
   tools: ToolPayload[]
-  states: StatePayload[]
 }
 
 export interface RejectedItem {
@@ -238,31 +224,7 @@ export interface InvokeResult {
   error?: ProtocolError
 }
 
-// ── state.get（系统 → 插件） ──────────────────────────────────────────────
-
-/**
- * 状态取值请求。
- *
- * 注意**没有 `session_id`**：状态是**实例级**的，不是会话级的。同一个实例被两个
- * 会话共用时，看到的状态是同一份。
- */
-export interface StateGetParams {
-  keys: string[]
-}
-
-export interface StateGetResult {
-  ok: boolean
-  /** 缺 key（或值为 null）= 「此刻没有值」，呈现时会标成「不可用」 */
-  values: Record<string, unknown>
-  error?: ProtocolError
-}
-
-// ── state.update / instance.update（插件 → 系统，通知） ───────────────────
-
-export interface StateUpdateParams {
-  /** **只放本次变化的 key**，系统按 key 覆盖合并。推 `null` 表示删掉该 key */
-  values: Record<string, unknown>
-}
+// ── instance.update（插件 → 系统，通知） ──────────────────────────────────
 
 export interface InstanceUpdateParams {
   /** `instance_id` 不变 —— 它是身份，`label` 只是显示 */

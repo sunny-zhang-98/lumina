@@ -37,10 +37,34 @@ export const COMPARE_DEFS: Partial<Record<Action['type'], ActionDef<Action>>> = 
   go: {frames: 0, sfx: null},
 };
 
+// 每大段自己一张时间表：段内每个动画点是一条 step，帧数只写在这里。
+// 段长 = 段 story 的 frames（算出来的），组件靠 at(id) / progressOf 查，不手写帧数。
+
+export const BB_STORY = makeStory<State, Action>(EMPTY, reduce, COMPARE_DEFS, [
+  {id: 'bb-title', frames: 10, type: 'go', step: S.blackbox},
+  {id: 'bb-box', frames: 10, type: 'go', step: S.blackbox},
+  {id: 'bb-note', frames: 30, type: 'go', step: S.blackbox},
+  {id: 'bb-rows', frames: 90, type: 'go', step: S.blackbox},
+]);
+
+export const DSH_STORY = makeStory<State, Action>(EMPTY, reduce, COMPARE_DEFS, [
+  {id: 'dsh-title', frames: 18, type: 'go', step: S.dsh},
+  {id: 'dsh-rows', frames: 26, type: 'go', step: S.dsh},
+  {id: 'dsh-host', frames: 30, type: 'go', step: S.dsh},
+  {id: 'dsh-plugins', frames: 18, type: 'go', step: S.dsh},
+  {id: 'dsh-crack', frames: 20, type: 'go', step: S.dsh},
+]);
+
+export const LUMINA_STORY = makeStory<State, Action>(EMPTY, reduce, COMPARE_DEFS, [
+  {id: 'lum-title', frames: 18, type: 'go', step: S.lumina},
+  {id: 'lum-rows', frames: 342, type: 'go', step: S.lumina},
+]);
+
+/** 章级只排三段，段长一律取段 story 算出来的 frames，不手写 */
 export const COMPARE_STORY = makeStory<State, Action>(EMPTY, reduce, COMPARE_DEFS, [
-  {id: 'blackbox', frames: 300, type: 'go', step: S.blackbox},
-  {id: 'dsh', frames: 360, type: 'go', step: S.dsh},
-  {id: 'lumina', frames: 360, type: 'go', step: S.lumina},
+  {id: 'blackbox', frames: BB_STORY.frames, type: 'go', step: S.blackbox},
+  {id: 'dsh', frames: DSH_STORY.frames, type: 'go', step: S.dsh},
+  {id: 'lumina', frames: LUMINA_STORY.frames, type: 'go', step: S.lumina},
 ]);
 
 export const COMPARE_DEMO_FRAMES = COMPARE_STORY.frames;
@@ -62,7 +86,14 @@ const BROKEN = [
 ];
 
 const BlackboxStage: React.FC<{l: number}> = ({l}) => {
-  const p = ease(l, 0, 40);
+  const p = BB_STORY.progressOf(l, 'bb-box');
+  // 三条缺陷：整段一条 step，按行分摊
+  const rows = BB_STORY.at('bb-rows');
+  const rowFrames = rows.dur / BROKEN.length;
+  const rowEase = (i: number) => {
+    const from = rows.from + i * rowFrames;
+    return ease(l, from, from + rowFrames);
+  };
   return (
     <>
       <div
@@ -73,7 +104,7 @@ const BlackboxStage: React.FC<{l: number}> = ({l}) => {
           fontFamily: FONT.mono,
           fontSize: 30,
           color: COLOR.text,
-          opacity: ease(l, 0, 18),
+          opacity: ease(l, BB_STORY.at('bb-title').from, BB_STORY.at('bb-title').to),
         }}
       >
         {NAMES.claude}
@@ -92,7 +123,7 @@ const BlackboxStage: React.FC<{l: number}> = ({l}) => {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          opacity: ease(l, 6, 26),
+          opacity: ease(l, BB_STORY.at('bb-box').from, BB_STORY.at('bb-box').to),
         }}
       >
         {/* 黑盒本身：一个实心块，什么都没有 */}
@@ -129,7 +160,7 @@ const BlackboxStage: React.FC<{l: number}> = ({l}) => {
           fontFamily: FONT.mono,
           fontSize: 24,
           color: COLOR.textFaint,
-          opacity: ease(l, 40, 70),
+          opacity: ease(l, BB_STORY.at('bb-note').from, BB_STORY.at('bb-note').to),
         }}
       >
         能控制的点 → 太少
@@ -147,7 +178,7 @@ const BlackboxStage: React.FC<{l: number}> = ({l}) => {
         }}
       >
         {BROKEN.map((b, i) => {
-          const a = ease(l, 50 + i * 34, 74 + i * 34);
+          const a = rowEase(i);
           return (
             <div
               key={b.k}
@@ -187,7 +218,21 @@ const DSH_ROWS = [
 ];
 
 const DshStage: React.FC<{l: number}> = ({l}) => {
-  const crack = ease(l, 250, 300);
+  const crack = ease(l, DSH_STORY.at('dsh-crack').from, DSH_STORY.at('dsh-crack').to);
+  // 三行：整个出现过程一条 step，按行分摊
+  const rows = DSH_STORY.at('dsh-rows');
+  const rowFrames = rows.dur / DSH_ROWS.length;
+  const rowEase = (i: number) => {
+    const from = rows.from + i * rowFrames;
+    return ease(l, from, from + rowFrames);
+  };
+  // 四个插件：整段一条 step，按插件分摊
+  const plugs = DSH_STORY.at('dsh-plugins');
+  const plugFrames = plugs.dur / 4;
+  const plugEase = (i: number) => {
+    const from = plugs.from + i * plugFrames;
+    return ease(l, from, from + plugFrames);
+  };
   return (
     <>
       <div
@@ -198,7 +243,7 @@ const DshStage: React.FC<{l: number}> = ({l}) => {
           fontFamily: FONT.mono,
           fontSize: 30,
           color: COLOR.text,
-          opacity: ease(l, 0, 18),
+          opacity: ease(l, DSH_STORY.at('dsh-title').from, DSH_STORY.at('dsh-title').to),
         }}
       >
         {NAMES.dsh}
@@ -216,7 +261,7 @@ const DshStage: React.FC<{l: number}> = ({l}) => {
         }}
       >
         {DSH_ROWS.map((r, i) => {
-          const a = ease(l, 10 + i * 26, 34 + i * 26);
+          const a = rowEase(i);
           return (
             <div
               key={r.k}
@@ -254,7 +299,7 @@ const DshStage: React.FC<{l: number}> = ({l}) => {
           border: `2px solid ${crack > 0 ? COLOR.accentRed : COLOR.border}`,
           background: COLOR.panel,
           overflow: 'hidden',
-          opacity: ease(l, 30, 54),
+          opacity: ease(l, DSH_STORY.at('dsh-host').from, DSH_STORY.at('dsh-host').to),
         }}
       >
         <div
@@ -280,7 +325,7 @@ const DshStage: React.FC<{l: number}> = ({l}) => {
             'plugin-c',
             'plugin-d',
           ].map((p, i) => {
-            const a = ease(l, 60 + i * 14, 84 + i * 14);
+            const a = plugEase(i);
             return (
               <div
                 key={p}
@@ -351,7 +396,15 @@ const LUMINA_ROWS = [
   {k: '跑不崩', v: '工具是注册进来的，不是塞进宿主 —— 没有插件崩溃这回事'},
 ];
 
-const LuminaStage: React.FC<{l: number}> = ({l}) => (
+const LuminaStage: React.FC<{l: number}> = ({l}) => {
+  // 八行：整段一条 step，按行分摊
+  const rows = LUMINA_STORY.at('lum-rows');
+  const rowFrames = rows.dur / LUMINA_ROWS.length;
+  const rowEase = (i: number) => {
+    const from = rows.from + i * rowFrames;
+    return ease(l, from, from + rowFrames);
+  };
+  return (
   <>
     <div
       style={{
@@ -361,7 +414,7 @@ const LuminaStage: React.FC<{l: number}> = ({l}) => (
         fontFamily: FONT.mono,
         fontSize: 30,
         color: COLOR.accent,
-        opacity: ease(l, 0, 18),
+        opacity: ease(l, LUMINA_STORY.at('lum-title').from, LUMINA_STORY.at('lum-title').to),
       }}
     >
       {NAMES.lumina}
@@ -379,15 +432,15 @@ const LuminaStage: React.FC<{l: number}> = ({l}) => (
       }}
     >
       {LUMINA_ROWS.map((r, i) => {
-        const a = ease(l, 8 + i * 16, 30 + i * 16);
+        const a = rowEase(i);
         return (
           <div
             key={r.k}
             style={{
-              height: 104,
+              height: 84,
               display: 'flex',
               alignItems: 'center',
-              gap: 28,
+              gap: 20,
               padding: '0 34px',
               opacity: a,
               transform: rise(a),
@@ -400,6 +453,7 @@ const LuminaStage: React.FC<{l: number}> = ({l}) => (
       })}
     </div>
   </>);
+  };
 
 // ---------------------------------------------------------------- 组件
 

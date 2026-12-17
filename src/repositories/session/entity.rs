@@ -18,8 +18,6 @@ pub struct Model {
     pub trust_level: Option<i16>,
     /// 会话级工作模式（放行策略）；NULL = 跟随角色默认。
     pub mode_id: Option<Uuid>,
-    /// 会话级状态勾选覆盖；NULL = 跟随角色默认。
-    pub state_selection: Option<Json>,
     /// 当前看哪条分支；NULL = 根分支。
     pub active_branch_id: Option<Uuid>,
     /// 窗口起点：这一轮（1-based）以及更早的整轮排除；0 = 不排除。

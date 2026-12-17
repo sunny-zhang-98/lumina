@@ -1,5 +1,5 @@
 {
-  "name": "@agent/plugin-sdk",
+  "name": "@lumina-harness/plugin",
   "version": "0.2.2",
   "description": "用 JS/TS 给 agent 写外部插件：只写 run() / get() 回调，不用碰 WebSocket",
   "type": "module",
@@ -28,7 +28,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && vite build --config vite.global.config.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.example.json",
     "prepublishOnly": "pnpm typecheck && pnpm build"
   },

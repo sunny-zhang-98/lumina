@@ -402,7 +402,7 @@ pub fn validate(cfg: &ProvidersConfig) -> Result<(), String> {
 pub struct RuntimeConfig {
     /// 监听地址。默认 127.0.0.1。
     pub host: String,
-    /// 监听端口。默认 3000。
+    /// 监听端口。默认 2663。
     pub port: u16,
     /// 外部插件接入鉴权令牌。空 = 插件接入禁用。
     pub plugin_register_token: String,
@@ -412,7 +412,7 @@ impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
             host: "127.0.0.1".to_string(),
-            port: 3000,
+            port: 2663,
             plugin_register_token: String::new(),
         }
     }

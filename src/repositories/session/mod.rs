@@ -315,44 +315,6 @@ impl SessionRepository {
         Ok(())
     }
 
-    /// 会话级的插件状态勾选覆盖。
-    ///
-    /// `Ok(None)` 表示**跟随角色默认**，与 `Ok(Some(空数组))`（明确一个都不要）
-    /// 是两回事 —— 所以列可空，且这里不能用 `unwrap_or_default` 抹平。
-    /// 会话不存在时同样返回 `None`。
-    pub async fn state_selection(
-        db: &DatabaseConnection,
-        id: Uuid,
-    ) -> Result<Option<Vec<String>>, sea_orm::DbErr> {
-        let Some(m) = entity::Entity::find_by_id(id).one(db).await? else {
-            return Ok(None);
-        };
-        Ok(m.state_selection
-            .and_then(|v| serde_json::from_value(v).ok()))
-    }
-
-    /// 设置会话级的勾选。传 `None` 即「恢复跟随角色默认」。
-    pub async fn set_state_selection(
-        db: &DatabaseConnection,
-        id: Uuid,
-        selection: Option<&[String]>,
-    ) -> Result<(), sea_orm::DbErr> {
-        let value = selection.map(|s| serde_json::to_value(s).unwrap_or(serde_json::json!([])));
-        entity::Entity::update_many()
-            .col_expr(
-                entity::Column::StateSelection,
-                sea_orm::sea_query::Expr::value(value).into(),
-            )
-            .col_expr(
-                entity::Column::UpdatedAt,
-                sea_orm::sea_query::Expr::value(chrono::Utc::now()),
-            )
-            .filter(entity::Column::Id.eq(id))
-            .exec(db)
-            .await?;
-        Ok(())
-    }
-
     /// 设置会话级的工作模式。传 `None` 即「恢复跟随角色默认」。
     pub async fn set_mode(
         db: &DatabaseConnection,

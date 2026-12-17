@@ -1,27 +1,26 @@
 #!/usr/bin/env node
 /**
- * `@agent/plugin-sdk` 的端到端验证 —— 对着**真**的 agent 跑。
+ * `@lumina-harness/plugin` 的端到端验证 —— 对着**真**的 agent 跑。
  *
  * 单测证明不了这个 SDK 有用：它的全部价值在于「和真服务端讲话讲得对不对」。
- * 所以这里起一个真的插件连接，走真的握手、真的注册、真的工具调用、真的状态注入。
+ * 所以这里起一个真的插件连接，走真的握手、真的注册、真的工具调用。
  *
  * 前置：
  *   1. `pnpm build`（脚本用的是包的自身引用，解析到 `dist/`）
- *   2. agent 跑在 AGENT_PORT（默认 3100）
- *   3. 假 LLM 跑在 9099（`/tmp/e2e/fake_llm.py`）——只有「工具调用 + 状态注入」
+ *   2. agent 跑在 AGENT_PORT（默认 2663）
+ *   3. 假 LLM 跑在 9099（`/tmp/e2e/fake_llm.py`）——只有「工具调用」
  *      那一段需要它，因为那一段必须有模型参与
  *
  *   node test/e2e.mjs
  */
 
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
-import { definePlugin } from '@agent/plugin-sdk'
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { definePlugin } from '@lumina-harness/plugin'
 
-const PORT = process.env.AGENT_PORT ?? '3100'
+const PORT = process.env.AGENT_PORT ?? '2663'
 const BASE = `http://127.0.0.1:${PORT}`
 const WS_URL = `ws://127.0.0.1:${PORT}/api/plugin-ws`
 const E2E_DIR = '/tmp/e2e'
-const REQUEST_LOG = `${E2E_DIR}/requests.jsonl`
 const TOOL_MODE = `${E2E_DIR}/tool_mode`
 const TOOL_NAME_FILE = `${E2E_DIR}/tool_name`
 
@@ -155,20 +154,6 @@ function makePlugin(token) {
         },
       },
     },
-    states: {
-      counter: {
-        chineseName: '计数器',
-        description: '用于验证状态注入的一个数字。',
-        schema: { type: 'integer' },
-        get: () => 42,
-      },
-      absent: {
-        chineseName: '永远没有的值',
-        description: '用来验证「返回 undefined = 此刻没有值」。',
-        schema: { type: 'string' },
-        get: () => undefined,
-      },
-    },
   })
 
   plugin.on('registered', (r) => calls.registered.push(r))
@@ -199,7 +184,6 @@ async function main() {
   const reg = calls.registered[0]
   check('register 被接受', reg.ok === true, reg)
   check('工具已注册', reg.registered.includes(`${PLUGIN_ID}.${TOOL_LOCAL}`), reg.registered)
-  check('状态已注册', reg.registered.includes(`${PLUGIN_ID}.counter`), reg.registered)
   check('没有被拒的条目', reg.rejected.length === 0, reg.rejected)
   check('SDK 认为已在线', plugin.online === true)
 
@@ -211,18 +195,8 @@ async function main() {
     { 服务端: listed?.instances, 本地: plugin.instance },
   )
   check('实例 id 形状合法', /^[a-zA-Z0-9_-]{1,64}$/.test(plugin.instance), plugin.instance)
-  check('状态清单出现在服务端', listed?.states?.map((s) => s.key).sort().join() === 'absent,counter',
-    listed?.states?.map((s) => s.key))
 
-  console.log('2. 主动推状态（state.update 节流合并）')
-  plugin.pushState({ counter: 41 })
-  plugin.pushState({ counter: 42 })   // 同一次窗口内应当被合并掉，只发最后一个
-  await sleep(400)
-  const afterPush = (await get('/api/plugins')).plugins.find((p) => p.plugin_id === PLUGIN_ID)
-  check('快照收到的是最后一次的值', afterPush?.instances?.[0]?.state_values?.counter === 42,
-    afterPush?.instances?.[0]?.state_values)
-
-  console.log('3. 真的跑一轮对话：工具调用 + 状态注入')
+  console.log('3. 真的跑一轮对话：工具调用')
   const role = (await get('/api/roles'))[0]
   const originalTools = role.tools
   const session = await send('/api/sessions', {})
@@ -232,11 +206,7 @@ async function main() {
   await send(`/api/roles/${role.id}`, {
     tools: [...originalTools, { name: `${PLUGIN_ID}.${TOOL_LOCAL}`, auto_run: true }],
   }, 'PUT')
-  await send(`/api/sessions/${session.id}/state-selection`, {
-    states: [`${PLUGIN_ID}.counter`, `${PLUGIN_ID}.absent`],
-  }, 'PUT')
 
-  const before = existsSync(REQUEST_LOG) ? readFileSync(REQUEST_LOG, 'utf8').split('\n').length : 0
   let events
   try {
     events = await runChat(session.id, role.id)
@@ -258,21 +228,6 @@ async function main() {
     check('ctx.instanceId 正确', ctx.instanceId === plugin.instance, ctx)
     check('ctx.pluginId 正确', ctx.pluginId === PLUGIN_ID, ctx)
     check('ctx.toolUseId 非空', Boolean(ctx.toolUseId), ctx)
-  }
-
-  // 证据在**发出去的请求体**里：状态块是 system 的第二个 block
-  const requests = readFileSync(REQUEST_LOG, 'utf8').trim().split('\n').slice(before)
-  const first = JSON.parse(requests[0])
-  const blocks = first.system ?? []
-  const stateBlock = blocks.map((b) => b.text).find((t) => t?.includes('<环境状态>'))
-
-  check('system 是块数组且有两块', blocks.length === 2, blocks.length)
-  check('注入了状态块', Boolean(stateBlock))
-  if (stateBlock) {
-    console.log('  ── 注入的状态块 ──')
-    for (const line of stateBlock.split('\n')) console.log(`  │ ${line}`)
-    check('实时值被取到（走 SDK 的 get()）', stateBlock.includes('计数器（counter）: 42'), stateBlock)
-    check('返回 undefined 的 key 标「不可用」', stateBlock.includes('永远没有的值（absent）: 不可用'), stateBlock)
   }
 
   console.log('4. 被同身份的连接顶替 → 换 instance_id 重连')
@@ -298,7 +253,7 @@ async function main() {
   })
 
   console.log('5. 令牌不对：要报错、不能假装在线')
-  const bad = definePlugin({ id: `${PLUGIN_ID}bad`, tools: {}, states: {} })
+  const bad = definePlugin({ id: `${PLUGIN_ID}bad`, tools: {} })
   const badErrors = []
   bad.on('error', (e) => badErrors.push(e.message))
   bad.connect({ url: WS_URL, token: 'definitely-wrong', backoffBaseMs: 100, backoffMaxMs: 200 })

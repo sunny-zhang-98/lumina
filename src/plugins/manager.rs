@@ -15,7 +15,6 @@ use crate::plugins::connection::{Outgoing, PluginConnection};
 use crate::plugins::protocol::{
     self, is_valid_group, is_valid_instance_id, is_valid_local_name, is_valid_plugin_id,
     HelloParams, PluginToolDef, ProtocolErrorCode, RegisterParams, RegisterResult, RejectedItem,
-    StateDef,
 };
 use crate::plugins::tool::PluginTool;
 use crate::repositories::plugin::PluginRepository;
@@ -58,14 +57,12 @@ pub enum PluginStatusEvent {
 pub struct PluginManifest {
     #[serde(default)]
     pub tools: Vec<PluginToolDef>,
-    #[serde(default)]
-    pub states: Vec<StateDef>,
 }
 
 impl PluginManifest {
     /// 落库用的 JSON 形式
     pub fn to_json(&self) -> serde_json::Value {
-        json!({ "tools": self.tools, "states": self.states })
+        json!({ "tools": self.tools })
     }
 }
 
@@ -350,7 +347,6 @@ impl PluginManager {
         // 只收**真正被接受**的条目。清单是「这个插件提供了什么」的答案，
         // 把被拒的条目也记进去，面板和 DB 缓存就会谎报一个不存在的工具。
         let mut tools = Vec::new();
-        let mut states = Vec::new();
 
         // 先摘旧的，再按新清单重建。按**提供者**摘，不按名字前缀 ——
         // 前缀只对「一个插件一个命名空间」成立，而这里恰恰不是。
@@ -402,24 +398,7 @@ impl PluginManager {
             }
         }
 
-        for state in params.states {
-            if !is_valid_local_name(&state.key) {
-                rejected.push(RejectedItem {
-                    name: format!("{plugin_id}.{}", state.key),
-                    reason: "状态 key 非法：须匹配 ^[a-zA-Z0-9_-]+$（禁 `.`）".to_string(),
-                });
-                continue;
-            }
-            // 状态也要进 `registered`：协议里它是「工具与状态混在一起的完整名」，
-            // 插件作者靠它确认自己声明的东西被收下了。只回工具的话，一个状态
-            // 声明得好好的插件从应答里看不出任何迹象 —— 而这正是
-            // 「状态为什么没生效」最容易卡住的地方。
-            registered.push(format!("{plugin_id}.{}", state.key));
-            states.push(state);
-        }
-
-        let (tool_count, state_count) = (tools.len(), states.len());
-        let manifest = PluginManifest { tools, states };
+        let manifest = PluginManifest { tools };
         self.manifests
             .write()
             .unwrap()
@@ -438,10 +417,7 @@ impl PluginManager {
             eprintln!("⚠️ 保存插件 `{plugin_id}` 清单失败: {e}");
         }
 
-        println!(
-            "↻ 插件 `{}` 注册：{} 个工具、{} 个状态",
-            plugin_id, tool_count, state_count
-        );
+        println!("↻ 插件 `{}` 注册：{} 个工具", plugin_id, manifest.tools.len());
         for r in &rejected {
             eprintln!("  ✗ `{}` 被拒绝: {}", r.name, r.reason);
         }

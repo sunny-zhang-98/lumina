@@ -7,15 +7,15 @@
  * AGENT_PLUGIN_TOKEN=… node --experimental-strip-types example/editor-plugin.ts
  * ```
  *
- * 它做两件互相对照的事：
+ * 它演示两件事：
  *
- * * 一个**工具** `insert_text` —— 模型主动调，有入参、有结果
- * * 一个**状态** `cursor` —— 模型不调，系统每轮自动取回来注入上下文
+ * * 一个**动作工具** `insert_text` —— 模型主动调，会改动编辑器
+ * * 一个**观察工具** `get_value` —— 同样是模型主动调，只读、返回值
  *
- * 这两者的区别就是整个 v2 的核心：**工具是模型伸手去够，状态是我们递到它眼前。**
+ * v2 没有「状态」这个概念了：要看得见什么，就写一个工具让模型去问。
  */
 
-import { ToolError, definePlugin } from '@agent/plugin-sdk'
+import { ToolError, definePlugin } from '@lumina-harness/plugin'
 
 // 假装这些是编辑器里的真实状态
 let cursor = { line: 1, col: 1 }
@@ -59,9 +59,6 @@ const plugin = definePlugin({
         lines.splice(cursor.line, 0, String(text))
         cursor = { line: cursor.line + 1, col: 1 }
 
-        // 状态变了就推一把，让系统那边有一份兜底快照（`get()` 超时时还能显示）
-        plugin.pushState({ cursor })
-
         // 回给模型的话。带上 `ctx.sessionId` 只是为了演示它可用 ——
         // 真实的插件可以用它区分「哪个会话在操作我」。
         return `已在第 ${insertedAt} 行插入。当前光标在第 ${cursor.line} 行。（会话 ${ctx.sessionId.slice(0, 8)}）`
@@ -89,36 +86,21 @@ const plugin = definePlugin({
         }
       },
     },
-  },
 
-  states: {
     /**
-     * 光标位置。
+     * 读当前光标位置。
      *
-     * **要快** —— 系统给 `state.get` 的超时是 500ms，而且每一轮对话都会调用它。
-     * 读内存里的变量，别在这里做 I/O。
-     *
-     * `description` 同样是给模型看的：它决定模型能不能理解「42」这个数字意味着什么。
+     * v2 没有「状态」，要观察什么就写一个工具让模型自己问 —— 这样它有明确的入参
+     * 和返回值，也走同一套放行与审计，不用另开一条通道。
      */
-    cursor: {
-      chineseName: '光标位置',
-      description: '编辑器里当前光标的行列位置。插入内容前应当先确认它。',
-      schema: {
-        type: 'object',
-        properties: {
-          line: { type: 'integer', description: '行号，从 1 开始' },
-          col: { type: 'integer', description: '列号，从 1 开始' },
-        },
+    get_cursor: {
+      chineseName: '读取光标',
+      group: '文本编辑.查看',
+      description: '读取编辑器当前光标的行列位置。插入内容前可以先调用它确认位置。',
+      parameters: { type: 'object', properties: {} },
+      run() {
+        return { result: JSON.stringify(cursor) }
       },
-      get: () => cursor,
-    },
-
-    /** 返回 `undefined` = 此刻没有值。系统会把它标成「不可用」，而不是当成错误。 */
-    selection: {
-      chineseName: '选中内容',
-      description: '用户当前选中的文本。没有选中任何东西时这个状态没有值。',
-      schema: { type: 'string' },
-      get: () => undefined,
     },
   },
 })

@@ -1,15 +1,14 @@
 /**
  * 一条插件连接的生命周期：连接 → `hello` → `register` → 收发 → 断开 → 重连。
  *
- * 这一层只认帧，不认工具和状态 —— 业务派发由 `plugin.ts` 通过 `handleRequest`
+ * 这一层只认帧，不认工具 —— 业务派发由 `plugin.ts` 通过 `handleRequest`
  * 回调接过去。
  *
  * # 为什么读循环不 await 处理器
  *
  * 系统可以**并发**下发多个 `invoke`（协议明确要求支持）。如果读循环 await 处理器
- * 的完成，一个慢 `run()` 就会堵住整条连接，后面的 `state.get` 必然撞上它 500ms
- * 的超时 —— 表现为「插件好好的，但状态全是不可用」。所以派发出去的 Promise
- * 一律不 await，响应由它自己写回。
+ * 的完成，一个慢 `run()` 就会堵住整条连接，后面的请求只能排队。所以派发出去的
+ * Promise 一律不 await，响应由它自己写回。
  */
 
 import {
@@ -89,7 +88,7 @@ export class Connection {
 
   constructor(private readonly opts: ConnectionOptions) {}
 
-  /** 握手完成、连接可用。`state.update` 之类的东西该不该发就看它。 */
+  /** 握手完成、连接可用。`instance.update` 之类的东西该不该发就看它。 */
   get online(): boolean {
     return this.ready && this.socket?.readyState === OPEN
   }
@@ -158,7 +157,7 @@ export class Connection {
     })
   }
 
-  /** 发一条通知（`state.update` / `instance.update`）。没连上就丢掉，返回是否发出。 */
+  /** 发一条通知（`instance.update`）。没连上就丢掉，返回是否发出。 */
   notify(method: string, params: unknown): boolean {
     const socket = this.socket
     if (!socket || socket.readyState !== OPEN) return false

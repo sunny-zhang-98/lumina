@@ -11,7 +11,6 @@ use uuid::Uuid;
 use super::context::apply_actions;
 use super::env::RunEnv;
 use super::round_policy::{tool_list, RoundPolicy};
-use super::state;
 use super::stream::collect_stream;
 
 // ── Agent Loop ───────────────────────────────────────────────────────────────
@@ -24,17 +23,11 @@ pub async fn run_agent_loop(env: &RunEnv) -> Result<(), String> {
 /// 一次对话的执行器。
 ///
 /// 一轮 = 一次 `stream_round` + 一次 `execute_tools`，产物经 [`RoundOutcome`]
-/// 传递，不靠共享局部变量。`self` 上只留跨轮存活的几样：消息历史、注入器、
-/// 轮次计数。
+/// 传递，不靠共享局部变量。`self` 上只留跨轮存活的几样：消息历史、轮次计数。
 pub struct AgentLoop<'a> {
     env: &'a RunEnv,
     /// 滚动上下文。resume 时从 DB 载入，之后每轮追加 assistant / tool_result。
     messages: Vec<AnthropicMessage>,
-    /// 状态注入器。**有内部节流窗口**（见 `agent::state`），所以必须跨轮存活，
-    /// 不能每轮新建 —— 新建等于把节流窗口丢掉，快循环时会反复打插件。
-    injector: state::StateInjector,
-    /// 会话 id 的字符串形态，注入器按它分组取状态。
-    session_id_str: String,
     /// 已执行的轮次。用于 `max_iterations` 上限检查。
     iterations: u32,
     /// 载入历史时记下的「最后一条 assistant 消息的 DB id」。
@@ -59,8 +52,6 @@ impl<'a> AgentLoop<'a> {
         Self {
             env,
             messages: Vec::new(),
-            injector: state::StateInjector::new((*env.state.plugins).clone()),
-            session_id_str: env.spec.session_id.to_string(),
             iterations: 0,
             last_assistant_id: None,
         }
@@ -234,7 +225,6 @@ impl<'a> AgentLoop<'a> {
         // 下发只看角色层（不合并工作模式）—— 模式里的工具靠 `tool.list` 被发现、
         // 按名字直接调用，放行由 `policy.effective` 兜住。
         let tools = tool_list(&env.state.registry, policy.role);
-        let selection = super::round_policy::state_selection(&env.live, policy.role);
 
         // 预生成 message_id，先通知前端创建消息气泡。
         let message_id = Uuid::new_v4();
@@ -248,19 +238,10 @@ impl<'a> AgentLoop<'a> {
         let mut all_content: Vec<ContentBlock> = Vec::new();
         let mut current_text = String::new();
 
-        // 状态注入：每轮 LLM 调用前重取，而不是每次用户发言前 —— 工具调用本身
-        // 会改变状态（模型刚写完文件，下一轮就该看到新内容）。
-        // 静态角色提示与动态环境状态分成两个 block，状态块在最末（见 `SystemBlock`）。
+        // 静态角色提示单独成 block（见 `SystemBlock`）。
         let mut system_blocks: Vec<SystemBlock> = Vec::new();
         if let Some(p) = policy.role.as_ref().map(|c| c.system_prompt.as_str()) {
             system_blocks.push(SystemBlock::text(p));
-        }
-        if let Some(block) = self
-            .injector
-            .collect(&self.session_id_str, &selection)
-            .await
-        {
-            system_blocks.push(SystemBlock::text(block));
         }
         let system = if system_blocks.is_empty() {
             None

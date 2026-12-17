@@ -1,11 +1,10 @@
 /**
- * 开发者面对的那一层：声明工具和状态，然后 `connect()`。**完全不碰 WebSocket。**
+ * 开发者面对的那一层：声明工具，然后 `connect()`。**完全不碰 WebSocket。**
  *
  * ```ts
  * const plugin = definePlugin({
  *   id: 'editor',
  *   tools: { insert_text: { description: '…', parameters: {…}, run: (args) => '…' } },
- *   states: { cursor: { description: '…', get: () => ({ line: 42 }) } },
  * })
  * plugin.connect({ url: 'ws://localhost:3000/api/plugin-ws', token: '…' })
  * ```
@@ -21,13 +20,8 @@ import {
   type RegisterParams,
   type RegisterResult,
   type Render,
-  type StateGetParams,
-  type StateGetResult,
   method,
 } from './protocol'
-
-/** `state.update` 的推送节流窗口。 */
-const PUSH_THROTTLE_MS = 100
 
 /**
  * 业务失败。
@@ -133,24 +127,6 @@ export interface ToolDefinition<Args = Record<string, unknown>> {
   run: (args: Args, ctx: ToolContext) => ToolReturn | Promise<ToolReturn>
 }
 
-export interface StateDefinition<Value = unknown> {
-  /** **给 LLM 看的**，决定模型能不能理解这个观察量意味着什么 */
-  description: string
-  /** 值的 JSON Schema；只用于面板展示和排错，系统不校验 */
-  schema?: Record<string, unknown>
-  chineseName?: string
-  viewHtml?: string
-  /**
-   * 取当前值。同步或异步都行。
-   *
-   * 返回 `undefined` = 「此刻没有值」，该 key 不会出现在应答里，呈现时标「不可用」。
-   *
-   * **要快**：系统给 `state.get` 的超时是 500ms，而且这个方法每轮对话都会被调用。
-   * 读内存里的东西，别在这算。
-   */
-  get?: () => Value | undefined | Promise<Value | undefined>
-}
-
 export interface PluginConfig {
   /** `^[a-z0-9][a-z0-9-]*$`（禁 `.`、禁 `_`、禁大写）。`fs` / `web` 是**普通**命名空间 */
   id: string
@@ -158,7 +134,6 @@ export interface PluginConfig {
   label?: string
   version?: string
   tools?: Record<string, ToolDefinition<any>>
-  states?: Record<string, StateDefinition<any>>
 }
 
 export interface ConnectOptions {
@@ -187,17 +162,6 @@ export class Plugin {
   private label: string
   private connection: Connection | null = null
   private readonly listeners = new Map<PluginEvent, Set<Listener>>()
-
-  /** 攒着还没发出去的 `state.update` */
-  private readonly pendingState = new Map<string, unknown>()
-  /**
-   * 见过的全部值（含 `null` 墓碑）。
-   *
-   * 用处是**重连后补推一次**：服务端的快照缓存是挂在「那条连接」上的，重连等于
-   * 换了一条新连接，不补推就等于这些状态凭空消失了。
-   */
-  private readonly lastPushed = new Map<string, unknown>()
-  private flushTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(readonly config: PluginConfig) {
     validate(config)
@@ -254,8 +218,6 @@ export class Plugin {
 
   /** 主动下线：发 `bye`、关闭，并且不再重连。 */
   async disconnect(): Promise<void> {
-    clearTimeout(this.flushTimer)
-    this.flushTimer = undefined
     await this.connection?.stop()
     this.connection = null
   }
@@ -270,23 +232,6 @@ export class Plugin {
     if (this.connection?.online) {
       this.connection.notify(method.INSTANCE_UPDATE, { label })
     }
-  }
-
-  /**
-   * 主动推一组状态值。
-   *
-   * 推上去的是**兜底快照**：系统优先用 `state.get` 现取，取不到时才用它。所以不推
-   * 也能工作，推了更稳（冷启动、`get()` 超时的时候有东西可显示）。
-   *
-   * 只有变化的 key 需要推；推 `null` 表示删掉该 key。多次调用会合并，最多每
-   * 100ms 发一次。
-   */
-  pushState(values: Record<string, unknown>): void {
-    for (const [key, value] of Object.entries(values)) {
-      this.pendingState.set(key, value)
-      this.lastPushed.set(key, value)
-    }
-    this.scheduleFlush()
   }
 
   on(event: PluginEvent, listener: Listener): () => void {
@@ -314,32 +259,7 @@ export class Plugin {
   }
 
   private onRegistered(result: RegisterResult): void {
-    // 重连之后补推一次：服务端的快照挂在连接上，换了连接就等于没了
-    if (this.lastPushed.size > 0 && this.connection?.online) {
-      this.connection.notify(method.STATE_UPDATE, {
-        values: Object.fromEntries(this.lastPushed),
-      })
-      // 攒着的那些已经包含在上面这次里了
-      this.pendingState.clear()
-    }
     this.emit('registered', result)
-  }
-
-  private scheduleFlush(): void {
-    if (this.flushTimer !== undefined) return
-    this.flushTimer = setTimeout(() => {
-      this.flushTimer = undefined
-      this.flushState()
-    }, PUSH_THROTTLE_MS)
-  }
-
-  private flushState(): void {
-    if (this.pendingState.size === 0) return
-    // 没连上就先攒着 —— 连上时 onRegistered 会补推
-    if (!this.connection?.online) return
-    const values = Object.fromEntries(this.pendingState)
-    this.pendingState.clear()
-    this.connection.notify(method.STATE_UPDATE, { values })
   }
 
   private helloParams(): HelloParams {
@@ -368,13 +288,6 @@ export class Plugin {
         approval: tool.approval,
         invoke_timeout_ms: tool.invokeTimeoutMs,
       })),
-      states: Object.entries(this.config.states ?? {}).map(([key, state]) => ({
-        key,
-        description: state.description,
-        schema: state.schema ?? { type: 'object' },
-        chinese_name: state.chineseName,
-        view_html: state.viewHtml,
-      })),
     }
   }
 
@@ -384,8 +297,6 @@ export class Plugin {
         return this.handleInvoke(params as InvokeParams)
       case method.PREVIEW:
         return this.handlePreview(params as InvokeParams)
-      case method.STATE_GET:
-        return this.handleStateGet(params as StateGetParams)
       default:
         // 交给连接层回一个 UNKNOWN_METHOD，而不是静默丢弃
         return undefined
@@ -439,28 +350,6 @@ export class Plugin {
       pluginId: wire.plugin_id ?? this.config.id,
       instanceId: wire.instance_id ?? this.instanceId,
     }
-  }
-
-  private async handleStateGet(params: StateGetParams): Promise<StateGetResult> {
-    const keys = Array.isArray(params?.keys) ? params.keys : []
-    const values: Record<string, unknown> = {}
-
-    await Promise.all(
-      keys.map(async (key) => {
-        const state = this.config.states?.[key]
-        if (!state?.get) return
-        try {
-          const value = await state.get()
-          // `undefined` = 此刻没有值。**不放进 values** —— 协议里「缺 key」正是
-          // 这个语义，呈现时会标成「不可用」。
-          if (value !== undefined) values[key] = value
-        } catch {
-          // 单个 key 取不到，不该让整组状态都变成不可用
-        }
-      }),
-    )
-
-    return { ok: true, values }
   }
 }
 
@@ -530,15 +419,6 @@ function validate(config: PluginConfig): void {
     if (!LOCAL_NAME_RE.test(name)) {
       throw new Error(
         `工具名 \`${name}\` 不合法：须匹配 /^[a-zA-Z0-9_-]+$/（不能包含 \`.\`，` +
-          '命名空间由插件 id 自动加上）',
-      )
-    }
-  }
-
-  for (const key of Object.keys(config.states ?? {})) {
-    if (!LOCAL_NAME_RE.test(key)) {
-      throw new Error(
-        `状态名 \`${key}\` 不合法：须匹配 /^[a-zA-Z0-9_-]+$/（不能包含 \`.\`，` +
           '命名空间由插件 id 自动加上）',
       )
     }

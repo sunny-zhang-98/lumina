@@ -239,7 +239,6 @@ end"#;
             global_danger: Vec::new(),
             default_model_id: None,
             mode_id: None,
-            state_selection: Vec::new(),
             meta_tools: false,
             enable_invoke: false,
             enable_request: false,
