@@ -1,11 +1,11 @@
-//! 外部插件体系（自定义协议 v2）。
+//! 外部插件体系。
 //!
 //! 插件通过一条 **WebSocket 长连接**接入本系统：连上 → `hello` 报明身份 →
-//! `register` 报备工具与状态。系统随后可以在**这条连接上**反向调用它的工具、
-//! 取它的状态 —— 插件不必是可被访问的服务，只要能连出去。
+//! `register` 报备工具。系统随后可以在**这条连接上**反向调用它的工具、
+//! 插件不必是可被访问的服务，只要能连出去。
 //!
-//! 对外文档：`plugin/protocol/plugin-protocol-v2.md`；机器可读契约：
-//! `plugin/protocol/schema/v2/messages.json`。
+//! 对外文档：`plugin/protocol/plugin-protocol.md`；机器可读契约：
+//! `plugin/protocol/schema/messages.json`。
 //!
 //! # 模块分工
 //!

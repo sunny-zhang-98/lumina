@@ -1,8 +1,7 @@
 //! 一条活的插件 WebSocket 连接。
 //!
-//! 这是 v1 里 `client` 模块（`PluginEndpoint`）的替代品。区别在于：v1 的 `PluginEndpoint` 只是
-//! 一串 `base_url` + `token`，每次调用现开一条 HTTP；而 `PluginConnection` 是一个
-//! **已经连上、且只属于某个 `(plugin_id, instance_id)`** 的 socket。
+//! `PluginConnection` 是一个**已经连上、且只属于某个 `(plugin_id, instance_id)`**
+//! 的 socket。
 //!
 //! # 谁拥有 socket
 //!

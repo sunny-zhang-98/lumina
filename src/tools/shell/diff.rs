@@ -18,7 +18,7 @@
 //! 前端把这段 HTML 塞进 `sandbox="allow-scripts"`（**没有** `allow-same-origin`）
 //! 的 iframe，CSP 是 `default-src 'none'`。所以：外链样式、外链脚本、外链字体、
 //! 外链图片**全部拉不到**，`fetch` 也被 `connect-src 'none'` 挡死。
-//! 这不是可以绕过的限制，是协议作者约束 —— 见 `plugin-protocol-v2.md`。
+//! 这不是可以绕过的限制，是协议作者约束 —— 见 `plugin-protocol.md`。
 //! 样式一律内联在 `<style>` 里（CSP 放行了 `style-src 'unsafe-inline'`）。
 
 /// 一行 diff 的角色。

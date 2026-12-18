@@ -20,7 +20,7 @@
  * 两个方向的 id 空间互不相干，撞了也没关系。
  */
 
-export const PROTOCOL_VERSION = '2'
+export const PROTOCOL_VERSION = '1'
 
 /** 协议层失败。**与业务失败不是一回事** —— 见 [`InvokeResult`]。 */
 export interface ProtocolError {

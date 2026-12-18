@@ -267,7 +267,7 @@ export class Plugin {
 
   private helloParams(): HelloParams {
     return {
-      protocol_version: '2',
+      protocol_version: '1',
       plugin_id: this.config.id,
       instance_id: this.instanceId,
       label: this.label || undefined,

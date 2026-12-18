@@ -1,12 +1,8 @@
 //! `plugins` 表的读写（SeaORM）。
 //!
-//! v2 里这张表**不是**运行时状态的来源 —— 工具和状态都来自活的 WebSocket 连接。
+//! 这张表**不是**运行时状态的来源 —— 工具来自活的 WebSocket 连接。
 //! 它只是一份「曾经接入过谁」的缓存：插件连上时写清单，断开时更新 `last_seen_at`。
-//! 进程重启后不会据此重建任何东西（v1 会，见 `PluginManager::restore_from_db`，
-//! v2 已删除），插件重连即恢复。
-//!
-//! 表由早期迁移创建，列比这里映射的多（`label` / `base_url` / `token` /
-//! `status` / `last_error`）—— 那些是 v1 的遗留，v2 不再写，实体里也不映射。
+//! 进程重启后不会据此重建任何东西，插件重连即恢复。
 
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::OnConflict;
@@ -22,7 +18,7 @@ pub struct Model {
     pub plugin_id: String,
     pub version: String,
     pub protocol_version: String,
-    /// 上次见到时的清单（工具 + 状态），供离线插件在面板上展示
+    /// 上次见到时的清单（工具），供离线插件在面板上展示
     pub manifest: Json,
     pub last_seen_at: Option<DateTimeUtc>,
     pub updated_at: DateTimeUtc,

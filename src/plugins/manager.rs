@@ -3,8 +3,7 @@
 //! * **活跃连接表**：谁现在连着、是哪个插件的哪个实例 —— 这是运行时事实，不进 DB
 //! * **工具注册/摘除**：跟着连接的生死走（最后一个实例断开 → 摘掉该插件的全部工具）
 //!
-//! 「插件在线」就等于「有一条活着的 WebSocket」，不再有 v1 那种滞后的
-//! `status` 字段（「上次调用失败了」）。
+//! 「插件在线」就等于「有一条活着的 WebSocket」。
 //! 没有可恢复的东西，插件重连即恢复。
 
 use crate::plugins::binding::BindingTable;
@@ -48,7 +47,7 @@ pub enum PluginStatusEvent {
 /// 一个插件**类型**的清单。类型级：同一 `plugin_id` 的所有实例共用同一份声明，
 /// 工具与状态都**不按实例展开**。
 ///
-/// 这也是 v2 能保持 `ToolDef` / LLM 工具列表完全不变的原因 —— 实例是运行时概念，
+/// 这也是 `ToolDef` / LLM 工具列表完全不必变的原因 —— 实例是运行时概念，
 /// 不进工具命名空间。
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PluginManifest {

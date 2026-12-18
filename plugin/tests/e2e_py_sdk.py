@@ -185,7 +185,7 @@ async def raw_hello(instance_id, token):
                 "id": "r-1",
                 "method": "hello",
                 "params": {
-                    "protocol_version": "2",
+                    "protocol_version": "1",
                     "plugin_id": PLUGIN_ID,
                     "instance_id": instance_id,
                     "label": "冒牌连接",

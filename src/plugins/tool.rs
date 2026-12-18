@@ -4,8 +4,7 @@
 //! 找该会话应该操作的那个实例，因此插件换实例、断线重连都不需要重新注册工具。
 //!
 //! 工具的**定义**（名字、描述、参数 schema）仍然是类型级的、不随实例变化 ——
-//! 这是实例不进入工具命名空间这个决定的直接结果，也是 v2 没有动 `ToolDef`、
-//! 没有动 LLM 工具列表、没有动角色白名单的原因。
+//! 实例不进工具命名空间，于是 `ToolDef`、LLM 工具列表、角色白名单都不必改。
 
 use crate::plugins::binding::BindingTable;
 use crate::plugins::manager::ConnectionTable;

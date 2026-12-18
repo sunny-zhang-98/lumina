@@ -1,16 +1,13 @@
-//! 外部插件协议的类型定义（自定义协议 v2）。
+//! 外部插件协议的类型定义。
 //!
-//! 协议的对外说明见 `plugin/protocol/plugin-protocol-v2.md`，机器可读版本见
-//! `plugin/protocol/schema/v2/messages.json`。本文件是协议的唯一权威实现，文档与它不一致时
+//! 协议的对外说明见 `plugin/protocol/plugin-protocol.md`，机器可读版本见
+//! `plugin/protocol/schema/messages.json`。本文件是协议的唯一权威实现，文档与它不一致时
 //! 以本文件为准。
 //!
-//! # v2 与 v1 的差别
+//! # 一条 WebSocket 长连接
 //!
-//! v1 是「插件起 HTTP 服务 + 系统回调」，类型分两组：注册请求/响应（插件 → 系统，
-//! 走 HTTP body）和调用请求/响应（系统 → 插件，走 HTTP body）。
-//!
-//! v2 是一条 WebSocket 长连接，两个方向共用同一个消息信封，[`Incoming`] 的
-//! `method` 决定 `params` 的形状。因此类型按「方法」组织，而不是按 HTTP 端点。
+//! 插件主动连上系统，两个方向共用同一个消息信封：[`Incoming`] 的 `method` 决定
+//! `params` 的形状。因此类型按「方法」组织。
 
 // 本文件是协议的**词汇表**：常量、错误码、方法名一起定义，好让两侧对不上时
 // 一眼能看出来。其中一部分（INVALID_LOCAL_NAME、4401）要等
@@ -27,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// 本系统实现的协议主版本。插件 `hello` 里报备的 `protocol_version` 必须与之相等。
-pub const PROTOCOL_VERSION: &str = "2";
+pub const PROTOCOL_VERSION: &str = "1";
 
 /// `invoke` 的默认超时（毫秒）。随每次调用下发，不再是注册时声明一次。
 pub const DEFAULT_INVOKE_TIMEOUT_MS: u64 = 30_000;
@@ -259,7 +256,7 @@ pub enum ProtocolErrorCode {
 // ── 插件 → 系统：参数 ─────────────────────────────────────────────────────
 //
 // 全部使用**owned** 类型（`String` 而非 `&str`）：下行请求要被塞进 mpsc 队列
-// 异步发送，必须 `'static`，借用型参数到那时会很难受。这点与 v1 不同。
+// 异步发送，必须 `'static`，借用型参数到那时会很难受。
 
 /// `hello`（每连接一次，必须是首条消息）。
 #[derive(Debug, Clone, Deserialize)]
@@ -280,7 +277,7 @@ pub struct HelloParams {
 /// `register`（幂等，可重复调用）。
 ///
 /// **不携带 `plugin_id`** —— 身份来自连接的 `hello`，因此不存在「请求体里的 id
-/// 与连接对不上」这种歧义（v1 的注册请求里要带 `plugin_id`）。
+/// 与连接对不上」这种歧义。
 #[derive(Debug, Clone, Deserialize)]
 pub struct RegisterParams {
     #[serde(default)]
@@ -414,7 +411,7 @@ pub struct ApprovalDecisionParams {
 
 /// `invoke` 的响应。
 ///
-/// 语义约定（与 v1 一致）：**业务失败用 `{ok: false}`**（LLM 会看到 message 并可
+/// 语义约定：**业务失败用 `{ok: false}`**（LLM 会看到 message 并可
 /// 据此重试），协议/内部异常才用 [`Failure`]。
 #[derive(Debug, Clone, Deserialize)]
 pub struct InvokeResult {
@@ -464,7 +461,7 @@ pub struct InvokeParams {
     pub tool: String,
     pub input: Value,
     pub context: InvokeContext,
-    /// 单次调用超时（毫秒）。v2 里随每次调用下发，不再是注册时声明一次。
+    /// 单次调用超时（毫秒）。随每次调用下发。
     pub timeout_ms: u64,
 }
 
@@ -596,7 +593,7 @@ mod tests {
     #[test]
     fn hello_deserializes_with_optional_fields_defaulted() {
         let p: HelloParams = serde_json::from_value(serde_json::json!({
-            "protocol_version": "2",
+            "protocol_version": "1",
             "plugin_id": "editor",
             "instance_id": "tab-1"
         }))
@@ -617,7 +614,7 @@ mod tests {
         assert_eq!(v["ok"], true);
         assert_eq!(v["registered"][0], "editor.insert_text");
         assert_eq!(v["rejected"][0]["name"], "editor.bad.name");
-        // v2 的注册响应不再回带 plugin_id（身份来自连接）
+        // 注册响应不回带 plugin_id（身份来自连接）
         assert!(v.get("plugin_id").is_none());
     }
 

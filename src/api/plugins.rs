@@ -17,9 +17,8 @@ use tokio::sync::mpsc;
 
 // ── 插件接入（WebSocket） ─────────────────────────────────────────────────
 //
-// v1 的接入方式是两个 HTTP 端点：插件 `POST /api/plugins/register` 报备，
-// 系统再回调 `POST {base_url}/invoke` 执行。v2 换成一条长连接
-// （`GET /api/plugin-ws`）：同一个 socket 上双向走消息，插件不必是可被访问的服务。
+// 一条长连接（`GET /api/plugin-ws`）：同一个 socket 上双向走消息，插件不必是
+// 可被访问的服务。
 //
 // 下面这一节只负责 **socket 的收发与分派**；「谁在线」「工具怎么注册」都在
 // `plugins::manager`，协议类型在 `plugins::protocol`。
@@ -45,8 +44,7 @@ pub(crate) struct PluginWsQuery {
 
 /// 校验插件接入的令牌：优先 `Authorization: Bearer`，回退 `?token=`。
 ///
-/// 这是全项目唯一一处鉴权，也是 v2 里**唯一**一处 —— v1 需要它两次（注册一次、
-/// 回调一次），现在一条连接握手一次就够。
+/// 这是全项目唯一一处鉴权 —— 一条连接握手一次就够。
 pub(crate) fn check_plugin_ws_auth(
     state: &AppState,
     headers: &axum::http::HeaderMap,

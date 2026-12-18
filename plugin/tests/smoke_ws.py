@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""插件 v2 接入的手工冒烟测试。
+"""插件接入的手工冒烟测试。
 
 不是自动化测试套件的一部分 —— 它需要跑起来的服务端和一份 .env。用途是在
 改动 `plugins::manager` / `main.rs` 的 WS 分派后，快速确认整条链路还通：
@@ -72,7 +72,7 @@ async def main():
     async with websockets.connect(f"{WS}?token={TOKEN}") as ws:
         await ws.send(json.dumps({
             "id": "c-1", "method": "hello",
-            "params": {"protocol_version": "1", "plugin_id": "editor", "instance_id": "tab-1"},
+            "params": {"protocol_version": "9", "plugin_id": "editor", "instance_id": "tab-1"},
         }))
         msg = await recv_json(ws, "c-1")
         check("version 不符回错误码", msg.get("error", {}).get("code") == "PROTOCOL_VERSION_MISMATCH", msg)
@@ -84,7 +84,7 @@ async def main():
     async with websockets.connect(f"{WS}?token={TOKEN}") as ws:
         await ws.send(json.dumps({
             "id": "c-1", "method": "hello",
-            "params": {"protocol_version": "2", "plugin_id": "fs", "instance_id": "tab-1"},
+            "params": {"protocol_version": "1", "plugin_id": "fs", "instance_id": "tab-1"},
         }))
         msg = await recv_json(ws, "c-1")
         check("fs 被接受", msg.get("result", {}).get("ok") is True, msg)
@@ -97,7 +97,7 @@ async def main():
     async with websockets.connect(f"{WS}?token={TOKEN}") as ws:
         await ws.send(json.dumps({
             "id": "c-1", "method": "hello",
-            "params": {"protocol_version": "2", "plugin_id": "host",
+            "params": {"protocol_version": "1", "plugin_id": "host",
                        "instance_id": "host-1", "label": "本机"},
         }))
         await recv_json(ws, "c-1")
@@ -127,7 +127,7 @@ async def main():
         async with websockets.connect(f"{WS}?token={TOKEN}") as ws2:
             await ws2.send(json.dumps({
                 "id": "c-1", "method": "hello",
-                "params": {"protocol_version": "2", "plugin_id": "host",
+                "params": {"protocol_version": "1", "plugin_id": "host",
                            "instance_id": "host-2", "label": "本机（第二个）"},
             }))
             await recv_json(ws2, "c-1")
@@ -159,7 +159,7 @@ async def main():
     async with websockets.connect(f"{WS}?token={TOKEN}") as ws:
         await ws.send(json.dumps({
             "id": "c-1", "method": "hello",
-            "params": {"protocol_version": "2", "plugin_id": "editor",
+            "params": {"protocol_version": "1", "plugin_id": "editor",
                        "instance_id": "tab-1", "label": "a.ts", "version": "0.1.0"},
         }))
         msg = await recv_json(ws, "c-1")
@@ -233,7 +233,7 @@ async def main():
         async with websockets.connect(f"{WS}?token={TOKEN}") as ws2:
             await ws2.send(json.dumps({
                 "id": "c-1", "method": "hello",
-                "params": {"protocol_version": "2", "plugin_id": "editor",
+                "params": {"protocol_version": "1", "plugin_id": "editor",
                            "instance_id": "tab-1", "label": "a.ts"},
             }))
             await recv_json(ws2, "c-1")
@@ -260,7 +260,7 @@ async def main():
     async with websockets.connect(f"{WS}?token={TOKEN}") as ws3:
         await ws3.send(json.dumps({
             "id": "c-1", "method": "hello",
-            "params": {"protocol_version": "2", "plugin_id": "editor", "instance_id": "tab-9"},
+            "params": {"protocol_version": "1", "plugin_id": "editor", "instance_id": "tab-9"},
         }))
         await recv_json(ws3, "c-1")
         await ws3.send(json.dumps({"id": "c-2", "method": "bye"}))
@@ -276,7 +276,7 @@ async def main():
     async with websockets.connect(f"{WS}?token={TOKEN}") as ws4:
         await ws4.send(json.dumps({
             "id": "c-1", "method": "hello",
-            "params": {"protocol_version": "2", "plugin_id": "editor", "instance_id": "tab-x"},
+            "params": {"protocol_version": "1", "plugin_id": "editor", "instance_id": "tab-x"},
         }))
         await recv_json(ws4, "c-1")
         await ws4.send(json.dumps({"id": "c-2", "method": "some.future.method", "params": {}}))

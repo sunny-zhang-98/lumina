@@ -30,7 +30,7 @@
  * plugin.connect({ url: 'ws://localhost:3000/api/plugin-ws', token })
  * ```
  *
- * 协议细节见 `plugin/protocol/plugin-protocol-v2.md`。
+ * 协议细节见 `plugin/protocol/plugin-protocol.md`。
  */
 
 export { definePlugin, Plugin, ToolError } from './plugin'

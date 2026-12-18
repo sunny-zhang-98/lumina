@@ -20,10 +20,6 @@
           │────────► {ok, result, render?}                    │
 ```
 
-v1 的形态（插件是一个独立部署的 HTTP 服务，系统按 `base_url` 回调）**已经删除**，
-服务端不再有那条路径。存档的规范在 [`protocol/plugin-protocol-v1.md`](protocol/plugin-protocol-v1.md)，
-读它不会帮你在今天接入系统。
-
 ---
 
 ## 从哪开始
@@ -81,7 +77,7 @@ plugin/
 
 ---
 
-## 先记住四条
+## 先记住三条
 
 1. **握手要鉴权。** 系统侧必须先设 `PLUGIN_REGISTER_TOKEN`，否则 `/api/plugin-ws`
    返回 `503`（**默认关闭，而非默认开放**）。token 不匹配则是 `401`。

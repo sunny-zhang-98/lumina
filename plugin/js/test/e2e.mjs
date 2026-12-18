@@ -108,7 +108,7 @@ function rawHello(instanceId, token) {
           id: 'r-1',
           method: 'hello',
           params: {
-            protocol_version: '2',
+            protocol_version: '1',
             plugin_id: PLUGIN_ID,
             instance_id: instanceId,
             label: '冒牌标签页',

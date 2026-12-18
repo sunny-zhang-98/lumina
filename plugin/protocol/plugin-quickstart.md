@@ -1,10 +1,9 @@
 # 插件快速上手：5 分钟跑通一个插件
 
-完整规范见 [`plugin-protocol-v2.md`](./plugin-protocol-v2.md)。这里只走最短路径。
+完整规范见 [`plugin-protocol.md`](./plugin-protocol.md)。这里只走最短路径。
 
 下面的例子用 **JS/TS SDK**（`@lumina-harness/plugin`，已发布）。它是目前唯一封装好的
 客户端 —— 连接、握手、`id` 配对、掉线重连都由它负责，你只写回调。
-**别的语言**（含 Python，见文末）请看规范手写 WebSocket 客户端。
 
 ---
 
@@ -34,8 +33,7 @@ curl -s localhost:3000/api/health
 ## 1. 跑起来现成的示例插件
 
 [`../js/example/editor-plugin.ts`](../js/example/editor-plugin.ts) 是一个最小插件，
-同时演示了一个**工具**（`insert_text`，模型主动调）和一个**状态**（`cursor`，
-系统每轮自动取）—— 这两者的区别就是 v2 的核心。
+演示一个**工具**（`insert_text`，模型主动调）。
 
 ```bash
 cd plugin/js && pnpm install && pnpm build
@@ -123,7 +121,7 @@ plugin.connect({ url: 'ws://127.0.0.1:3000/api/plugin-ws', token })
    `EACCES: permission denied, open '/a.ts'` —— 前者模型能换个做法，后者只能让它困惑。
    内部异常（`throw new Error`）会变成 `PLUGIN_INTERNAL`，也兜得住，但信息没用。
 3. **`parameters` 是标准 JSON Schema**，每个字段都要写 `description`。
-4. **命名**：`id` 禁下划线（原因见规范第 0 节），工具 `name` / 状态 `key` 禁点号。
+4. **命名**：`id` 禁下划线，工具 `name` 禁点号。
    这两个在 `definePlugin` 那一刻就会抛 —— 名字里带个点这种错不该等到服务端拒绝。
 
 ### `group` 只是分组，不是命名空间
@@ -149,15 +147,14 @@ plugin.connect({ url: 'ws://127.0.0.1:3000/api/plugin-ws', token })
 | 连不上、一直重连 | 地址/端口不对，或系统没起。**SDK 分不出这三种情况**，只能看日志 |
 | `close 4400` | `protocol_version` 不符，或消息不合法 |
 | `close 4409` | `(plugin_id, instance_id)` 被另一条连接顶替 —— SDK 会换 `instance_id` 自动重连 |
-| 工具在 `rejected` 里 | 工具名/状态 key 含点号、与已有工具撞名、或 `group` 非法 |
-| 状态取值为「不可用」 | `get()` 超时了 —— 超时是 **500ms**，别在里面做 I/O |
+| 工具在 `rejected` 里 | 工具名含点号、与已有工具撞名、或 `group` 非法 |
 | 注册成功但 LLM 不调用 | 没加进角色白名单（第 2 步） |
 
 ---
 
 ## 5. 下一步
 
-- 完整的字段语义、错误语义、沙箱视图契约 → [`plugin-protocol-v2.md`](./plugin-protocol.md)
+- 完整的字段语义、错误语义、沙箱视图契约 → [`plugin-protocol.md`](./plugin-protocol.md)
 - 校验你的消息是否符合协议 → [`schema/messages.json`](./schema/messages.json)
 - SDK 的完整 API（实例模型、重连策略、事件）→ [`../js/README.md`](../js/README.md)
 - 带沙箱结果视图的完整例子 → [`../js/example/editor-plugin.ts`](../js/example/editor-plugin.ts)

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.local/schema/messages.json",
   "title": "外部插件协议 — 消息",
-  "description": "WebSocket 长连接上的全部消息。两个方向共用一套信封，顶层分四类：插件请求、插件通知、系统请求、响应（另有协议层错误响应）。与 v1 不同，这里把消息集中在一个文件里用 $defs 描述（v1 是每个 HTTP 端点一个文件）—— 因为 v2 所有消息共享同一个信封，拆开反而不好对照。\n\n两条使用注意：\n1. 各 params 对象**未**声明 additionalProperties:false，因为实现（serde）会忽略未知字段以保持前向兼容；校验器不应要求属性闭合。\n2. **响应帧不带 method**，其 payload 类型无法静态判定，只能靠 id 与发起方的待决请求关联。见 $defs/Response。",
+  "description": "WebSocket 长连接上的全部消息。两个方向共用一套信封，顶层分四类：插件请求、插件通知、系统请求、响应（另有协议层错误响应）。所有消息共享同一个信封，所以集中在一个文件里用 $defs 描述，方便对照。\n\n两条使用注意：\n1. 各 params 对象**未**声明 additionalProperties:false，因为实现（serde）会忽略未知字段以保持前向兼容；校验器不应要求属性闭合。\n2. **响应帧不带 method**，其 payload 类型无法静态判定，只能靠 id 与发起方的待决请求关联。见 $defs/Response。",
   "oneOf": [
     {
       "$ref": "#/$defs/PluginRequest"
@@ -107,7 +107,7 @@
           "web"
         ]
       },
-      "description": "插件命名空间。只能小写字母、数字、连字符，禁点号和下划线 —— 下划线会让内部名到 API 名的转换失去单射性（与 v1 同一理由）。fs 与 web 是普通命名空间：内置工具已全部下沉到客户端（它的 plugin_id 是 host，提供的正是 fs.* 与 web.*）。一个命名空间同一时刻只能属于一个插件，冲突由注册时的归属检查裁决。",
+      "description": "插件命名空间。只能小写字母、数字、连字符，禁点号和下划线 —— 下划线会让内部名到 API 名的转换失去单射性。fs 与 web 是普通命名空间：内置工具已全部下沉到客户端（它的 plugin_id 是 host，提供的正是 fs.* 与 web.*）。一个命名空间同一时刻只能属于一个插件，冲突由注册时的归属检查裁决。",
       "examples": [
         "editor",
         "gitlab",
@@ -251,8 +251,8 @@
       ],
       "properties": {
         "protocol_version": {
-          "const": "2",
-          "description": "必须严格等于 \"2\"，否则连接以 4400 关闭。"
+          "const": "1",
+          "description": "必须严格等于 \"1\"，否则连接以 4400 关闭。"
         },
         "plugin_id": {
           "$ref": "#/$defs/pluginId"
@@ -404,7 +404,7 @@
         "timeout_ms": {
           "type": "integer",
           "minimum": 1,
-          "description": "单次调用超时（毫秒），缺省 30000。v2 里随每次调用下发，不再是注册时声明一次。超时后系统放弃等待，忽略迟到的响应。"
+          "description": "单次调用超时（毫秒），缺省 30000。随每次调用下发。超时后系统放弃等待，忽略迟到的响应。"
         }
       }
     },

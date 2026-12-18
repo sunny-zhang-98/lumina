@@ -17,8 +17,7 @@
   插件是 push 接入的：你主动连上去报备自己。系统**不需要**能连上你 ——
   所以插件在 NAT 后面、在容器里都能工作，不需要开放任何入站端口。
 
-  与 v1 最大的区别：调用方向反了。v1 要你自己起一个 HTTP 服务、声明 base_url，
-  系统回调 /invoke；v2 是同一条连接上的一问一答，没有 base_url、没有回调 token。
+  调用方向是系统在**同一条连接上**下发：没有 base_url、没有回调 token。
 
 
 硬约束（违反会被系统拒绝）
@@ -26,7 +25,7 @@
 
   plugin_id        ^[a-z0-9][a-z0-9-]*$  —— 禁大写、禁 `.`、禁 `_`
   工具 name        ^[a-zA-Z0-9_-]+$      —— 禁 `.`
-  protocol_version 必须等于 "2"
+  protocol_version 必须等于 "1"
   鉴权             握手需要 PLUGIN_REGISTER_TOKEN；未配置时系统返回 HTTP 503
 
   为什么 plugin_id 不能有下划线：系统内部用点号命名（editor.insert_text），
@@ -81,7 +80,7 @@
     if __name__ == "__main__":
         plugin.run()          # 读 AGENT_PLUGIN_URL / AGENT_PLUGIN_TOKEN
 
-完整规范见 plugin/protocol/plugin-protocol-v2.md。
+完整规范见 plugin/protocol/plugin-protocol.md。
 """
 
 from __future__ import annotations
@@ -108,7 +107,7 @@ __all__ = [
     "ok",
 ]
 
-PROTOCOL_VERSION = "2"
+PROTOCOL_VERSION = "1"
 
 DEFAULT_URL = "ws://127.0.0.1:3000/api/plugin-ws"
 
