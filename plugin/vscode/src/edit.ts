@@ -251,38 +251,46 @@ function lookupPending(uriStr: string): [string, PendingPreview] | undefined {
   return undefined
 }
 
-function settle(key: string, entry: PendingPreview, accept: boolean): void {
+/**
+ * 审批定论后收界面：先等页签关完，再发决定。
+ *
+ * `tabGroups.close()` 是异步的；不等它就去 `onDecide`，宿主会立刻 `run`
+ * → `applyEditWith` → `openTextDocument(真实文件)`，撞上正在 dispose 的
+ * diff 页签，抛 `Document has been closed`。
+ */
+async function settle(key: string, entry: PendingPreview, accept: boolean): Promise<void> {
   pending.delete(key)
   void vscode.commands.executeCommand('setContext', 'lumina.previewPending', pending.size > 0)
-  closePreviewTabs(entry)
+  await closePreviewTabs(entry)
   entry.onDecide(accept)
 }
 
 /**
- * 关掉这条预览的标签页（审批定了就收界面）。
+ * 关掉这条预览的标签页。只按 pending 的 key（右侧虚拟文档 URI）找 tab ——
+ * 不比对 left（真实文件 URI），否则会误关用户的同名真实文件。
  *
- * 只按 **pending 的 key**（右侧虚拟文档 URI，含 `tool=`，唯一）找 tab。
- * 不比对 left —— 那是真实文件 URI，会把用户或 agent 开着的同名真实文件标签页
- * 一起关掉（`Document has been closed` 就是这么来的）。
+ * 返回 Promise：`settle` 要等关完再发决定。
  */
-function closePreviewTabs(entry: PendingPreview): void {
+async function closePreviewTabs(entry: PendingPreview): Promise<void> {
+  const closing: Thenable<boolean>[] = []
   for (const group of vscode.window.tabGroups.all) {
     for (const tab of group.tabs) {
-      if (urisOfTab(tab).includes(entry.right)) void vscode.window.tabGroups.close(tab)
+      if (urisOfTab(tab).includes(entry.right)) closing.push(vscode.window.tabGroups.close(tab))
     }
   }
+  await Promise.all(closing)
 }
 
 /** 标题栏「接受」命令。 */
 export function acceptPreview(): void {
   const hit = findPendingFromTabs()
-  if (hit) settle(hit[0], hit[1], true)
+  if (hit) void settle(hit[0], hit[1], true)
 }
 
 /** 标题栏「拒绝」命令。 */
 export function rejectPreview(): void {
   const hit = findPendingFromTabs()
-  if (hit) settle(hit[0], hit[1], false)
+  if (hit) void settle(hit[0], hit[1], false)
 }
 
 /**
@@ -296,7 +304,7 @@ export function closePreviewBy(toolUseId: string): void {
   if (!hit) return
   pending.delete(hit[0])
   void vscode.commands.executeCommand('setContext', 'lumina.previewPending', pending.size > 0)
-  closePreviewTabs(hit[1])
+  void closePreviewTabs(hit[1])
 }
 
 function findPendingByToolUseId(toolUseId: string): [string, PendingPreview] | undefined {
@@ -353,7 +361,7 @@ export function registerCloseWatcher(context: vscode.ExtensionContext): void {
       const uriStr = doc.uri.toString()
       beforeDocs.delete(uriStr)
       const hit = lookupPending(uriStr)
-      if (hit) settle(hit[0], hit[1], false)
+      if (hit) void settle(hit[0], hit[1], false)
     }),
   )
 }
