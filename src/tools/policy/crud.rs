@@ -6,7 +6,7 @@
 use super::{opt_str_arg, str_arg, PolicyCtx};
 use crate::sop::spec::PolicyDef;
 use crate::tools::sopctx::{check_policy_key, kind_ok, valid_expect, SopTarget};
-use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
+use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolTpl};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -26,10 +26,13 @@ fn list_def() -> ToolDef {
 删改都按它定位。"
             .into(),
         parameters: serde_json::json!({"type": "object", "properties": {}}),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">范围</span><span>当前 SOP 的全部策略</span></div>"#
-            .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">范围</span><span>当前 SOP 的全部策略</span></div>"#
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 
@@ -130,14 +133,17 @@ fn create_def() -> ToolDef {
             },
             "required": ["key", "kind", "tool", "script"]
         }),
-        params_html: r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem">
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem">
   <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">工具</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ tool }}</code><span style="font-size:.7rem;color:var(--ds-accent);margin-left:auto">{{ kind }}</span></div>
   <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">key</span><span>{{ key }}</span></div>
   {% if script %}<pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ script }}</pre>{% endif %}
 </div>"#
-        .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 
@@ -239,16 +245,19 @@ fn update_def() -> ToolDef {
             },
             "required": ["key"]
         }),
-        params_html: r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem">
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem">
   <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">策略</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code>{% if new_key %}<span style="font-size:.7rem;color:var(--ds-text-soft);margin-left:auto">→ {{ new_key }}</span>{% endif %}</div>
   {% if name %}<div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">改名</span><span>{{ name }}</span></div>{% endif %}
   {% if tool %}<div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">归属</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ tool }}</code></div>{% endif %}
   {% if kind %}<div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">类型</span><span style="font-size:.7rem;color:var(--ds-accent)">{{ kind }}</span></div>{% endif %}
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ script }}</pre>
 </div>"#
-        .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 
@@ -396,10 +405,13 @@ danger 类型不需要挂载，定义即生效。"
             },
             "required": ["key"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">挂载</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code>{% if mode_id %}<span style="font-size:.7rem;color:var(--ds-text-soft);margin-left:auto">{{ mode_id }}</span>{% endif %}</div>"#
-            .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">挂载</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code>{% if mode_id %}<span style="font-size:.7rem;color:var(--ds-text-soft);margin-left:auto">{{ mode_id }}</span>{% endif %}</div>"#
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 
@@ -478,10 +490,13 @@ fn unbind_def() -> ToolDef {
             "properties": {"key": {"type": "string", "description": "策略 key"}},
             "required": ["key"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">卸载</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
-            .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">卸载</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 
@@ -541,10 +556,13 @@ fn delete_def() -> ToolDef {
             "properties": {"key": {"type": "string", "description": "要删除的策略 key（policy.list_policies 可查）"}},
             "required": ["key"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">删除</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
-            .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">删除</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 

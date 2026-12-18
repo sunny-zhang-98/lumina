@@ -30,9 +30,7 @@ fn def() -> ToolDef {
             "type": "object",
             "properties": {}
         }),
-        params_html: String::new(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: Default::default(),
     }
 }
 

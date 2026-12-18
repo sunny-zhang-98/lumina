@@ -30,20 +30,17 @@ plugin = Plugin(
     # url= / token= 缺省时读 AGENT_PLUGIN_URL / AGENT_PLUGIN_TOKEN
 )
 
-# 参数视图：用户在对话里点「确认执行」时，这段 HTML 会在沙箱 iframe 内渲染，
-# 让他看清**将要传什么**。数据经 window.__AGENT_DATA 注入，所以在模板里写个
-# 占位节点，再用一小段脚本填进去。
+# 参数视图（`tpl["args"]`）：用户在对话里点「确认执行」时，这段 HTML 会在沙箱
+# iframe 内渲染，让他看清**将要传什么**。数据经 window.__AGENT_DATA 注入，
+# 也可以在模板里用 jinja2 插值（`{{ text }}`，会自动转义）。
 #
 # 沙箱内连不了网（CSP connect-src 'none'），也不能碰主文档 —— 只当它是一张
-# 静态卡片来做。不写这个字段的话，前端会回退到通用的 JSON 展示。
+# 静态卡片来做。不写 `tpl` 的话，前端会回退到通用的 JSON 展示。
 ECHO_PARAMS_VIEW = """
 <div style="font:13px ui-monospace,monospace;padding:8px">
   <div style="opacity:.6;margin-bottom:4px">将要回显</div>
-  <div id="t" style="font-weight:600"></div>
+  <div id="t" style="font-weight:600">{{ text }}</div>
 </div>
-<script>
-  document.getElementById('t').textContent = (window.__AGENT_DATA || {}).text || '（空）';
-</script>
 """
 
 
@@ -59,7 +56,7 @@ ECHO_PARAMS_VIEW = """
         },
         "required": ["text"],
     },
-    view_html=ECHO_PARAMS_VIEW,
+    tpl={"args": ECHO_PARAMS_VIEW},
 )
 def echo(input, ctx):
     """最简单的工具：一个参数，一句返回值。

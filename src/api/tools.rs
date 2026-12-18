@@ -25,21 +25,12 @@ pub(crate) async fn list_tools(State(state): State<Arc<AppState>>) -> Json<Vec<s
             let plugin_id = state.registry.plugin_id_of(&def.name);
             Some(serde_json::json!({
                 "name": def.name,
-                // 同一工具在 LLM 侧的称呼（点号换成下划线）。落库的 tool_use 块里
-                // 存的就是它 —— 前端重建历史时靠这个字段把 API 名翻回内部名。
-                // 不做反向还原：`gitlab.create_issue` → `gitlab_create_issue`，
-                // 把 `_` 换回 `.` 会拼成 `gitlab.create.issue`。
                 "api_name": tools::to_api_name(&def.name),
                 "chinese_name": def.chinese_name,
-                // 面板分组（形如 "文件.读取"），空串 = 未声明，前端回落到命名空间
                 "group": def.group,
                 "description": def.description,
                 "parameters": def.parameters,
-                "params_html": def.params_html,
-                "params_text": def.params_text,
-                "result_html": def.result_html,
-                // 插件提供的参数视图模板，前端在沙箱 iframe 内渲染
-                "view_html": tool.view_html(),
+                "tpl": def.tpl,
                 "source": if plugin_id.is_some() {
                     "plugin"
                 } else if def.name.starts_with("lua.") {

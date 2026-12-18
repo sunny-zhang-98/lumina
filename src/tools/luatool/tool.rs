@@ -41,12 +41,10 @@ pub struct ScriptDef {
     pub parameters: Value,
     #[serde(default)]
     pub script: String,
+    /// 渲染模板组（jinja2）。早先的 `params_html` / `params_text` / `result_html`
+    /// 已并入这里（`args` / `args_label` / `result`）。
     #[serde(default)]
-    pub params_html: Option<String>,
-    #[serde(default)]
-    pub params_text: Option<String>,
-    #[serde(default)]
-    pub result_html: Option<String>,
+    pub tpl: Option<crate::tools::ToolTpl>,
 }
 
 impl ScriptDef {
@@ -80,9 +78,7 @@ impl LuaTool {
             group: def.group.clone(),
             description: def.description.clone(),
             parameters,
-            params_html: def.params_html.clone().unwrap_or_default(),
-            params_text: def.params_text.clone().unwrap_or_default(),
-            result_html: def.result_html.clone().unwrap_or_default(),
+            tpl: def.tpl.clone().unwrap_or_default(),
         };
         Self {
             def: tool_def,

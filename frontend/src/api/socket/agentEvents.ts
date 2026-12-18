@@ -43,10 +43,18 @@ export function toRunEvent(event: WsEvent): RunEvent | null {
         ? {
             type: 'tool_approval_required',
             toolUseId: event.id,
-            summary: event.summary,
-            render: event.render,
+            previewData: event.preview_data,
             policy_note: event.policy_note,
             danger: event.danger,
+          }
+        : null
+    case 'tool_approval_settled':
+      return event.tool_use_id
+        ? {
+            type: 'tool_approval_settled',
+            toolUseId: event.tool_use_id,
+            approved: event.approved === true,
+            by: event.by ?? 'host',
           }
         : null
     case 'usage':

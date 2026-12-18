@@ -47,17 +47,20 @@ Besides the standard `invoke` implementation, a tool also provides the following
 
 - an HTML template that renders its parameters in the UI
 - a `preview` method returning HTML that renders a post-execution result preview inside the agent
-- where approval happens — the client can do its own previewing and approval, so you do not need to build a chat window for every business system
+- where approval happens — the host shows an approval card, and the client can run its own approval UI in parallel (`tool.approval`); whoever answers first wins
 
-In other words, a tool has five parts, not just "parameters" and "execution":
+In other words, a tool has several parts, not just "parameters" and "execution":
 
 ```json
 {
-  "preview":       "pre-execution result: preview only, no side effects",
-  "params_html":   "render the parameters into human-readable content in the conversation",
-  "params_text":   "compress the key parameters into a one-line summary",
-  "result_html":   "render the execution result",
-  "approval_mode": "whether approval happens inside the agent or is handled by the tool provider"
+  "preview": "pre-execution result (plain JSON data): preview only, no side effects",
+  "tpl": {
+    "preview": "template rendering the preview data (source, supports {{ }} interpolation)",
+    "args": "template rendering the call arguments (source)",
+    "result": "template rendering the execution result (source)",
+    "args_label": "single-line plain-text form of the arguments (for lists / collapsed rows)",
+    "result_label": "single-line plain-text form of the result"
+  }
 }
 ```
 

@@ -776,9 +776,7 @@ mod tests {
                 group: String::new(),
                 description: String::new(),
                 parameters: serde_json::json!({"type": "object"}),
-                params_html: String::new(),
-                params_text: String::new(),
-                result_html: String::new(),
+                tpl: Default::default(),
             })
         }
         async fn execute(&self, _input: Value) -> Result<String, String> {

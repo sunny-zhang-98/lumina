@@ -1,19 +1,9 @@
-# 外部插件协议 v2
+# 外部插件协议
 
 > **状态：已实现，是当前唯一有效的协议。** 相关代码在 `src/plugins/`，
 > 回归测试是 `plugin/tests/smoke_ws.py`。
 >
-> 服务端的接入方式已经**只有 v2** —— v1 的两个 HTTP 端点
-> （`POST /api/plugins/register` 与系统回调 `{base_url}/invoke`）连同
-> `src/plugins/client.rs` 一并删除了。[`plugin-protocol-v1.md`](./plugin-protocol-v1.md)
-> 保留下来只是**历史存档**，读它不会帮你在今天接入系统。
-> JS 与 Python 两个 SDK 都已按 v2 实现并发布。
-
-v2 把插件接入从「HTTP 服务 + 系统回调」改成**一条 WebSocket 长连接**。
-
-- v1 规范（存档）：[`plugin-protocol-v1.md`](./plugin-protocol-v1.md)
-- 机器可读定义：[`schema/v2/messages.json`](./schema/v2/messages.json)
-  —— 全部消息收在这一个文件里，按 `$defs` 分节
+> JS 已按协议实现并发布。
 
 ---
 
@@ -26,7 +16,6 @@ v2 把插件接入从「HTTP 服务 + 系统回调」改成**一条 WebSocket �
 
 1. 装 SDK，不要手写连接：
    - **JS/TS**：`npm i @lumina-harness/plugin`，用 `definePlugin({…}).connect({…})`
-   - **Python**：`pip install agent-plugin`，用 `@plugin.tool` 装饰器
 
    两者都把连接、握手、`id` 配对、自动重连、被顶替后换实例全部封装好了，
    你只写 `run` 回调。文档见 [`../js/README.md`](../js/README.md) 与
@@ -38,7 +27,7 @@ v2 把插件接入从「HTTP 服务 + 系统回调」改成**一条 WebSocket �
 | 约束 | 规则 | 违反后果 |
 |---|---|---|
 | `plugin_id` | `^[a-z0-9][a-z0-9-]*$` —— **禁 `.`、禁 `_`、禁大写** | `hello` 直接失败，连接被关 |
-| `instance_id` | `^[a-zA-Z0-9_-]{1,64}$` | 同上 |
+| `instance_id` | 非空、≤ 512 字节、无首尾空白、无控制字符（**允许路径 / 点号 / 冒号 / 内部空格 / Unicode**） | 同上 |
 | 工具 `name` | `^[a-zA-Z0-9_-]+$` —— **禁 `.`** | 该工具进 `rejected`，其余照常注册 |
 | 工具 `group`（可选） | 自由文本，按 `.` 分段后每段非空、无控制字符、≤ 64 字符 | **该工具整条**进 `rejected`（不是丢掉 `group` 照收） |
 | 工具 `namespace`（可选） | `^[a-z0-9][a-z0-9-]*$`，且未被**别的**插件占用 | 该工具进 `rejected`，其余照常注册 |
@@ -88,7 +77,10 @@ v2 把插件接入从「HTTP 服务 + 系统回调」改成**一条 WebSocket �
           │  → {ok, result, render?}                          │
           │                                                   │
           │  ← preview     {tool, input, context}              │  审批前算「假如执行」
-          │  → {ok, result, render?}   （ok:false = 没预览）    │  仅声明了 preview 的工具
+          │  → {data}                          （无 data = 没预览）│  仅声明了 preview 的工具
+          │                                                   │
+          │  ← tool.approval {tool, input, context, preview?}  │  插件侧审批（与宿主并行
+          │  → {approved, reason?}             （不回 = 不参与）│  、先到先得）
           │                                                   │
           │  ④ → bye / 直接断开                                 │  下线
           ├──────────────────────────────────────────────────►│
@@ -229,7 +221,7 @@ Token 不匹配时握手返回 **HTTP 401**。
         "group": "文本编辑.插入",
         "description": "在当前光标处插入文本。",
         "parameters": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] },
-        "view_html": "<div id=\"out\"></div>"
+        "tpl": { "args": "<div>插入 {{ text }}</div>" }
       }
     ]
   }
@@ -269,8 +261,8 @@ Token 不匹配时握手返回 **HTTP 401**。
 | `chinese_name` | | 面板上的展示名，缺省用 `name` |
 | `group` | | 面板分组，形如 `"文本编辑.插入"`。**见下方说明** |
 | `namespace` | | 可选。工具名里的命名空间前缀，**缺省取 `plugin_id`**。见下方说明 |
-| `view_html` | | 可选。参数视图 HTML 模板，**走沙箱 iframe**（见「自定义视图」） |
 | `preview` | | 可选。声明支持 `preview` 方法（见 6.3），即「执行前先算出会发生什么」 |
+| `tpl` | | 可选。**渲染模板组（jinja2）—— 本工具自定义展示的唯一入口**：`preview` / `args` / `result` / `args_label` / `result_label`（见 6.3、6.4）。早先的 `view_html` / `params_text` / `result_html` 已并入 `args` / `args_label` / `result` |
 
 > **`namespace` 与 `plugin_id` 是两个独立的键。** 一条连接可以拥有**多个**命名空间：
 > 一个本地环境客户端既要提供 `fs.*` 又要提供 `web.*`，而它的 `plugin_id` 只能有一个。
@@ -378,26 +370,22 @@ Token 不匹配时握手返回 **HTTP 401**。
 所以**插件必须支持并发处理** —— 系统可能同时发多个 `invoke`（不同会话），
 插件不能假设「处理完一个才来下一个」。
 
-### `preview` — 执行前预览
+### `preview` — 只有数据、没有 HTML
 
 问工具「假如执行会怎样」，但**不执行**。参数形状与 `invoke` 完全相同（复用
-`InvokeParams`），应答也复用 `InvokeResult`，只是含义不同：`result` 是给审批卡片看的一行
-摘要，`render` 是给沙箱 iframe 渲染的 HTML 视图（典型用法：渲染一个 diff）。
+`InvokeParams`），应答是 **`PreviewResult`：只有一份纯 JSON 数据**：
 
 ```json
-{ "id": "s-9", "method": "preview", "params": { "tool": "write_file", "input": {…}, "context": {…}, "timeout_ms": 10000 } }
+{ "id": "s-9", "method": "preview", "params": { "tool": "write_file", "input": {…}, "context": {…}, "timeout_ms": 30000 } }
 ```
 
 ```json
-{
-  "id": "s-9",
-  "result": {
-    "ok": true,
-    "result": "覆盖 src/main.rs：+12 −3",
-    "render": { "kind": "view", "html": "<div>…diff…</div>" }
-  }
-}
+{ "id": "s-9", "result": { "data": { "kind": "change", "path": "src/main.rs", "ins": 12, "del": 3, "lines": [ … ] } } }
 ```
+
+**怎么渲染不再由预览回答** —— 渲染由工具声明的 `tpl.preview` 决定（见下）。没有模板时
+宿主把这份 JSON 直接展示。**`PreviewResult` 没有 `ok` 字段**：失败 / 离线 / 超时在
+调用方那里就已经压成「没有预览」了，所以它不是一种需要表达的状态。
 
 四条规则：
 
@@ -405,14 +393,60 @@ Token 不匹配时握手返回 **HTTP 401**。
    预览调用过而 `invoke` 没来是**正常情况**，不是故障。
 2. **只有声明了 `preview: true` 的工具才会被问。** 而且只有需要审批
    （`auto_run: false`）的工具才有意义 —— 自动运行的工具不生成预览。
-3. **「算不出预览」用 `{ok: false}`，不要用协议错误。** 系统把 `ok: false` 和
-   超时、离线一视同仁地当作「没有预览」，卡片退回显示原始参数，**审批完全不受影响**。
-   协议错误只会让插件显得有问题。
-4. **超时默认 10000ms，比 `invoke` 的 30000 短得多。** 它挡在审批卡片出现的
-   关键路径上，而它有干净降级，所以宁可早点放弃。**不要在这里做重活。**
+3. **算不出就返回 `{}`（或 `{"data": null}`），不要报协议错误。** 系统把「没有 data」、
+   超时、离线、没实现一视同仁地当作「没有预览」，卡片退回显示原始参数，
+   **审批完全不受影响**。协议错误只会让插件显得有问题。
+4. **超时与 `invoke` 共用 `invoke_timeout_ms`（默认 30000）** —— 不再有单独的预览超时。
 
-> 预览**不进对话历史**，也不落库。用户刷新页面时系统会重新问你一次 ——
-> 所以同一个 `tool_use_id` 的 `preview` 可能被调用多次，保持幂等即可。
+> 预览**不进对话历史**，也不落库（落库的是本次事件里的 `preview_data`）。
+> 用户刷新页面时系统会重新问你一次 —— 所以同一个 `tool_use_id` 的 `preview`
+> 可能被调用多次，保持幂等即可。
+
+### `tool.approval` — 插件侧审批（可选）
+
+**双通道并行、先到先得**。审批有两条通道，同时发出：
+
+- **宿主**：弹审批卡片（用户点确认 / 拒绝）—— 默认行为，永远在。
+- **插件**：收到本方法 —— 你可以自己弹界面、用工具自身的 UI 让用户决定。
+
+谁先决定谁生效，另一条通道的结果被丢弃，前端会把另一侧的卡片收起来。
+**插件不响应（不认识这个方法）完全没问题**：那只是这条通道没结果，宿主照常弹卡片。
+
+```json
+{ "id": "s-10", "method": "tool.approval", "params": {
+    "tool": "insert_text", "input": {…}, "context": {…},
+    "timeout_ms": 30000, "preview": {…} } }
+```
+
+```json
+{ "id": "s-10", "result": { "approved": false, "reason": "用户取消" } }
+```
+
+| 字段 | 说明 |
+|---|---|
+| `preview` | ① 步的预览数据，可复用或忽略 |
+
+> 策略链（`danger` 等）永远是第一道闸：`deny` 的调用不会走到这里。
+> 插件也**不能**批准一条策略已判定 `deny` 的调用。
+
+### `tpl` — 渲染模板组（jinja2）
+
+工具注册时可声明 `tpl`：`{ preview, args, result, args_label, result_label }`，全部可选。
+
+| 字段 | 渲染对象 |
+|---|---|
+| `preview` | `preview` 的 `data` |
+| `args` | 调用 `input` |
+| `result` | `invoke` 的结果 |
+| `args_label` / `result_label` | 各自的**单行纯文本**版（上下文简写 / 用户速览） |
+
+模板语法是 jinja2 的一个子集，只有三样：`{% if x %}`、`{% for row in lines %}`、
+`{{ a.b }}`（点号取字段）。**产物一律进沙箱 iframe** —— 模板来自插件，不可信。
+没声明的字段各有回落（通用 JSON 展示 / 不显示摘要行）。
+
+`tpl` 是插件能声明的**唯一**自定义展示入口：v1 的 `view_html`、以及早期的
+`params_text` / `result_html`，都并进了 `args` / `args_label` / `result`。
+老插件若还发那三个字段，会被静默忽略（`serde` 不认未知字段）。
 
 ---
 
@@ -459,7 +493,7 @@ Token 不匹配时握手返回 **HTTP 401**。
 
 ## 工具
 
-除以下两点外，工具的一切语义与 v1 相同（命名约束、`view_html`、`render`、
+除以下两点外，工具的一切语义与 v1 相同（命名约束、`render`、
 `description` 是给 LLM 看的、错误信息要可操作）：
 
 1. **每次调用下发 `timeout_ms`**，不再是注册时声明一次。

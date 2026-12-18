@@ -20,17 +20,40 @@ pub fn db_file() -> String {
 /// 定位数据目录的环境变量名（容器 / 便携部署 / 测试用）。
 pub const DATA_DIR_ENV: &str = "LUMINA_DATA_DIR";
 
+/// 开发模式（`cargo run`）下把数据目录整个挪到这里，不污染真实用户数据。
+///
+/// 这是**项目内**的目录（相对仓库根），只用于本地开发。
+pub const DEV_ROOT: &str = ".lumina-dev";
+
+/// 当前是不是开发构建。
+///
+/// `debug_assertions` 才对应「`cargo run` / `cargo build`」，`cfg!(debug)` 不是
+/// —— 后者只是「有没有调试信息」，release 带 debuginfo 时也为真。
+pub fn is_dev() -> bool {
+    cfg!(debug_assertions)
+}
+
+/// 仓库根目录（编译期常量）。
+///
+/// 只在开发模式下用：`cargo run` 时它就是项目的绝对路径，`.lumina-dev` 落在
+/// 仓库里，加进 `.gitignore` 即可。
+fn dev_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DEV_ROOT)
+}
+
 /// 解析顺序：
 ///
-/// 1. `LUMINA_DATA_DIR` 环境变量（便携部署 / 测试用）
-/// 2. 系统约定目录（Linux `~/.local/share/lumina`、macOS `~/Library/Application Support/lumina`、
+/// 1. `LUMINA_DATA_DIR` 环境变量（便携部署 / 测试用）——**优先级最高**，开发模式也尊重它
+/// 2. 开发构建 → `<仓库根>/.lumina-dev`（见 [`DEV_ROOT`]）
+/// 3. 系统约定目录（Linux `~/.local/share/lumina`、macOS `~/Library/Application Support/lumina`、
 ///    Windows `%APPDATA%\lumina`）
-/// 3. 都没有 → 退回当前目录，并打一条警告
+/// 4. 都没有 → 退回当前目录，并打一条警告
 ///
 /// 目录不存在时会建出来。
 pub fn data_dir() -> PathBuf {
     let dir = match std::env::var(DATA_DIR_ENV) {
         Ok(p) if !p.trim().is_empty() => PathBuf::from(p),
+        _ if is_dev() => dev_dir(),
         _ => system_data_dir(),
     };
 
@@ -39,6 +62,28 @@ pub fn data_dir() -> PathBuf {
         return PathBuf::from(".");
     }
     dir
+}
+
+/// SOP 根目录。
+///
+/// **它是独立的一套规则，不跟着数据目录走**：release 下固定是 `~/.lumina/sops`。
+/// 开发构建下才落到 `<仓库根>/.lumina-dev/sops`，免得调试时读写用户真实 SOP。
+pub fn sops_dir() -> PathBuf {
+    if is_dev() {
+        dev_dir().join("sops")
+    } else {
+        home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".lumina")
+            .join("sops")
+    }
+}
+
+/// 家目录。取不到返回 `None`（调用方各自决定怎么退化）。
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
 }
 
 /// 各平台约定目录。拿不到就退回当前目录（只有极端情况会走到）。

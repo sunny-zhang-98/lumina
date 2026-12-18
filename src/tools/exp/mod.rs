@@ -58,9 +58,7 @@ impl Tool for SearchTool {
                 },
                 "required": ["keyword"]
             }),
-            params_html: String::new(),
-            params_text: String::new(),
-            result_html: String::new(),
+            tpl: Default::default(),
         });
         &DEF
     }
@@ -131,9 +129,7 @@ impl Tool for AddConclusionTool {
                 },
                 "required": ["title"]
             }),
-            params_html: String::new(),
-            params_text: String::new(),
-            result_html: String::new(),
+            tpl: Default::default(),
         });
         &DEF
     }

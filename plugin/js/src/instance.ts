@@ -22,7 +22,7 @@
 /** 生成出来的 id 形状：`tab-8f3a1c9d`。合法字符集见协议 `^[a-zA-Z0-9_-]{1,64}$`。 */
 const PREFIX = 'tab-'
 
-const STORAGE_KEY_PREFIX = 'agent-plugin-instance:'
+const STORAGE_KEY_PREFIX = 'lumina-plugin-instance:'
 
 /**
  * `sessionStorage` 不可用时的退路（Node、部分隐私模式、被 CSP 限制的 iframe）。

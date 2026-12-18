@@ -2,7 +2,7 @@
 
 外部程序可以把自己注册进 Agent 系统，提供**工具**供模型使用。
 
-接入方式是**一条 WebSocket 长连接**（协议 v2）：插件启动时主动连上系统，在同一条
+接入方式是**一条 WebSocket 长连接**（协议）：插件启动时主动连上系统，在同一条
 连接上声明自己的能力、接收调用。系统不去扫描或发现插件，也**不需要插件
 自己能被人连上**。
 
@@ -48,9 +48,9 @@ pip install agent-plugin        # @plugin.tool 装饰器
 
 **用别的语言写**（Go / Rust / …）：
 
-读 [`protocol/plugin-protocol-v2.md`](protocol/plugin-protocol-v2.md) 手写一个 WebSocket
+读 [`protocol/plugin-protocol.md`](protocol/plugin-protocol.md) 手写一个 WebSocket
 客户端。机器可读的 JSON Schema 在
-[`protocol/schema/v2/messages.json`](protocol/schema/v2/messages.json)。
+[`protocol/schema/messages.json`](protocol/schema/messages.json)。
 两个 SDK 都只是其中一种实现，不含任何该语言独有的东西。
 
 先跑通最短路径的话，看 [`protocol/plugin-quickstart.md`](protocol/plugin-quickstart.md)。
@@ -63,12 +63,9 @@ pip install agent-plugin        # @plugin.tool 装饰器
 plugin/
 ├── README.md                  # 本文件
 ├── protocol/                  # 语言无关
-│   ├── plugin-protocol-v2.md  #   ✅ 完整规范：当前有效的协议
-│   ├── plugin-protocol-v1.md  #   📦 存档：已废弃的 HTTP 形态
+│   ├── plugin-protocol.md  #   ✅ 完整规范：当前有效的协议
 │   ├── plugin-quickstart.md   #   5 分钟跑通
-│   └── schema/
-│       ├── v2/messages.json   #   机器可读定义（2020-12），全部消息按 $defs 分节
-│       └── v1/                #   存档
+│   └── schema/messages.json   #   机器可读定义（2020-12），全部消息按 $defs 分节
 ├── js/                        # JS/TS SDK（已发布为 @lumina-harness/plugin）
 │   ├── README.md              #   SDK 文档
 │   ├── example/               #   可运行示例
@@ -94,7 +91,7 @@ plugin/
 2. **命名有硬约束。** `plugin_id` 只能 `^[a-z0-9][a-z0-9-]*$`（**禁下划线、禁点号**），
    工具 `name` 只能 `^[a-zA-Z0-9_-]+$`（**禁点号**）。
    禁下划线不是洁癖：系统内部用点号命名、发给 LLM 时转下划线，命名空间含下划线会让
-   这个转换不再唯一。理由与反例见[协议规范](protocol/plugin-protocol-v2.md)。
+   这个转换不再唯一。理由与反例见[协议规范](protocol/plugin-protocol.md)。
 
 3. **插件提供的 HTML 只能在沙箱 iframe 里渲染。**
    协议里没有「把 HTML 注入主文档」的通道 —— 那是 XSS。视图数据经

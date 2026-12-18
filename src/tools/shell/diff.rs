@@ -21,8 +21,6 @@
 //! 这不是可以绕过的限制，是协议作者约束 —— 见 `plugin-protocol-v2.md`。
 //! 样式一律内联在 `<style>` 里（CSP 放行了 `style-src 'unsafe-inline'`）。
 
-use std::fmt::Write as _;
-
 /// 一行 diff 的角色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tag {
@@ -254,18 +252,43 @@ pub fn stat(l: &[Line]) -> (usize, usize) {
     (ins, del)
 }
 
-/// 把 diff 渲染成一个自包含的 HTML 片段。
+/// 预览数据里的一行 —— 就是 `tpl.preview` 模板要遍历的东西。
 ///
-/// `note` 是显示在顶部的补充说明（比如「预览已失效，以下按当前文件重算」）。
-pub fn render_html(path: &str, all: &[Line], note: Option<&str>) -> String {
-    let (ins, del) = stat(all);
+/// `cls` 直接就是 CSS 类名（`ctx` / `del` / `ins` / `gap`）：模板里只做
+/// `{{ row.cls }}` 插值，不做比较运算 —— 前端那套模板引擎只认 `{% if %}` /
+/// `{% for %}`，撑不起 `==`。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PreviewRow {
+    pub cls: &'static str,
+    /// 旧文件行号（没有则空串）
+    pub ln1: String,
+    /// 新文件行号（没有则空串）
+    pub ln2: String,
+    /// `+` / `-` / 空格
+    pub mk: &'static str,
+    pub text: String,
+}
+
+fn gap_row(text: String) -> PreviewRow {
+    PreviewRow {
+        cls: "gap",
+        ln1: String::new(),
+        ln2: String::new(),
+        mk: "",
+        text,
+    }
+}
+
+/// 把全量 diff 压成**渲染用**的行序列：只留「改动 ± 上下文」的段，
+/// 段间 / 首尾的省略与截断都折成 `gap` 行。
+///
+/// 这与 [`render_html`] 的主体是同一条逻辑 —— 只是它产出数据、模板产出 HTML。
+pub fn preview_rows(all: &[Line]) -> Vec<PreviewRow> {
     let hunks = hunks(all);
-    let mut body = String::new();
+    let mut rows = Vec::new();
     let mut budget = MAX_ROWS;
     let mut truncated = false;
 
-    // 段与段之间的空档要标出来 —— 包括**第一段之前**和**最后一段之后**。
-    // 只处理段间的话，唯一一段改动在文件末尾时，卡片上会看起来像文件就到那里为止。
     for (hi, hunk) in hunks.iter().enumerate() {
         let before = match hi {
             0 => 0,
@@ -273,32 +296,27 @@ pub fn render_html(path: &str, all: &[Line], note: Option<&str>) -> String {
         };
         if let Some(start) = hunk.first().and_then(pos) {
             if start > before + 1 {
-                let _ = write!(
-                    body,
-                    "<div class='gap'>⋯ 省略 {} 行 ⋯</div>",
-                    start - before - 1
-                );
+                rows.push(gap_row(format!("⋯ 省略 {} 行 ⋯", start - before - 1)));
             }
         }
-
         for l in hunk.iter() {
             if budget == 0 {
                 truncated = true;
                 break;
             }
             budget -= 1;
-            let (cls, mark) = match l.tag {
+            let (cls, mk) = match l.tag {
                 Tag::Context => ("ctx", " "),
                 Tag::Del => ("del", "-"),
                 Tag::Ins => ("ins", "+"),
             };
-            let _ = write!(
-                body,
-                "<div class='row {cls}'><span class='ln'>{}</span><span class='ln'>{}</span><span class='mk'>{mark}</span><span class='tx'>{}</span></div>",
-                l.old_no.map(|n| n.to_string()).unwrap_or_default(),
-                l.new_no.map(|n| n.to_string()).unwrap_or_default(),
-                esc(visible(&l.text)),
-            );
+            rows.push(PreviewRow {
+                cls,
+                ln1: l.old_no.map(|n| n.to_string()).unwrap_or_default(),
+                ln2: l.new_no.map(|n| n.to_string()).unwrap_or_default(),
+                mk,
+                text: visible(&l.text).to_string(),
+            });
         }
         if truncated {
             break;
@@ -306,75 +324,31 @@ pub fn render_html(path: &str, all: &[Line], note: Option<&str>) -> String {
     }
 
     if truncated {
-        let _ = write!(
-            body,
-            "<div class='gap'>⋯ 已截断，还有更多改动未显示 ⋯</div>"
-        );
+        rows.push(gap_row("⋯ 已截断，还有更多改动未显示 ⋯".to_string()));
     } else if let Some(tail) = all.last().and_then(pos) {
-        let last_shown = hunks
-            .last()
-            .and_then(|h| h.last())
-            .and_then(pos)
-            .unwrap_or(0);
+        let last_shown = hunks.last().and_then(|h| h.last()).and_then(pos).unwrap_or(0);
         if tail > last_shown {
-            let _ = write!(
-                body,
-                "<div class='gap'>⋯ 省略 {} 行 ⋯</div>",
-                tail - last_shown
-            );
+            rows.push(gap_row(format!("⋯ 省略 {} 行 ⋯", tail - last_shown)));
         }
     }
-
-    let note_html = match note {
-        Some(n) if !n.is_empty() => format!("<div class='note'>{}</div>", esc(n)),
-        _ => String::new(),
-    };
-
-    format!(
-        r#"<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-:root {{ color-scheme: light dark; }}
-body {{ margin:0; font:13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        background:#fff; color:#1f2328; }}
-.hd {{ padding:8px 12px; border-bottom:1px solid #d0d7de; background:#f6f8fa;
-       display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }}
-.path {{ font-weight:600; word-break:break-all; }}
-.add {{ color:#1a7f37; }} .rm {{ color:#cf222e; }}
-.note {{ padding:6px 12px; background:#fff8c5; border-bottom:1px solid #d0d7de; }}
-/* width:max-content 让容器长到「最宽那行的内容宽度」，行盒随之变宽，
-   否则行背景只画到可视宽度 —— 横向滚出去的部分没有底色。
-   min-width:100% 保证内容比视口窄时仍铺满，背景不留白。 */
-.diff {{ padding:6px 0 10px; width:max-content; min-width:100%; }}
-.row {{ display:flex; white-space:pre; }}
-.row .ln {{ flex:0 0 3.2em; text-align:right; padding-right:.6em; color:#8c959f;
-           user-select:none; }}
-.row .mk {{ flex:0 0 1.4em; text-align:center; color:#8c959f; user-select:none; }}
-.row .tx {{ flex:1 1 auto; padding-right:12px; }}
-.row.del {{ background:#ffebe9; }} .row.del .tx {{ color:#82071e; }}
-.row.ins {{ background:#e6ffec; }} .row.ins .tx {{ color:#0a3622; }}
-.row.del .mk {{ color:#cf222e; }} .row.ins .mk {{ color:#1a7f37; }}
-.gap {{ padding:2px 12px; color:#8c959f; background:#f6f8fa; font-style:italic; }}
-@media (prefers-color-scheme: dark) {{
-  body {{ background:#0d1117; color:#e6edf3; }}
-  .hd {{ background:#161b22; border-color:#30363d; }}
-  .note {{ background:#3a2d00; border-color:#30363d; }}
-  .row.del {{ background:#4c1d1d; }} .row.del .tx {{ color:#ffdcd7; }}
-  .row.ins {{ background:#12261e; }} .row.ins .tx {{ color:#aff5b4; }}
-  .gap {{ background:#161b22; }}
-}}
-</style></head>
-<body>
-<div class="hd"><span class="path">{path}</span><span class="add">+{ins}</span><span class="rm">-{del}</span></div>
-{note_html}
-<div class="diff">{body}</div>
-</body></html>"#,
-        path = esc(path),
-        ins = ins,
-        del = del,
-        note_html = note_html,
-        body = body,
-    )
+    rows
 }
+
+/// 整文件新建 / 删除的行序列：没有对照，全铺成「全加」或「全减」。
+pub fn preview_whole_rows(text: &str, inserted: bool) -> Vec<PreviewRow> {
+    split_lines(text)
+        .iter()
+        .enumerate()
+        .map(|(i, t)| PreviewRow {
+            cls: if inserted { "ins" } else { "del" },
+            ln1: if inserted { String::new() } else { (i + 1).to_string() },
+            ln2: if inserted { (i + 1).to_string() } else { String::new() },
+            mk: if inserted { "+" } else { "-" },
+            text: visible(t).to_string(),
+        })
+        .collect()
+}
+
 
 /// 一行在「文件里的位置」。旧行号优先（`Ins` 行没有旧行号，用新行号顶上）。
 ///
@@ -384,35 +358,7 @@ fn pos(l: &Line) -> Option<usize> {
     l.old_no.or(l.new_no)
 }
 
-/// 整文件新建 / 删除时的专用视图：没有对照，直接把内容按「全加」或「全减」铺开。
-pub fn render_whole(path: &str, text: &str, inserted: bool) -> String {
-    let lines: Vec<Line> = split_lines(text)
-        .iter()
-        .enumerate()
-        .map(|(i, t)| Line {
-            tag: if inserted { Tag::Ins } else { Tag::Del },
-            old_no: if inserted { None } else { Some(i + 1) },
-            new_no: if inserted { Some(i + 1) } else { None },
-            text: (*t).into(),
-        })
-        .collect();
-    render_html(path, &lines, None)
-}
 
-fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 8);
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
 
 #[cfg(test)]
 mod tests {
@@ -585,62 +531,6 @@ mod tests {
         assert_eq!(hunks(&l).len(), 1, "挨得近的改动应合并成一段");
     }
 
-    #[test]
-    fn html_escapes_file_content() {
-        let html = render_html("x.txt", &lines("", "<script>alert(1)</script>\n"), None);
-        assert!(
-            !html.contains("<script>alert"),
-            "文件内容里的标签必须被转义"
-        );
-        assert!(html.contains("&lt;script&gt;"));
-    }
-
-    /// 渲染出来的东西要能被塞进 `default-src 'none'` 的沙箱：
-    /// 不许有任何外链 —— 图片、样式、脚本、字体一个都不行。
-    #[test]
-    fn html_is_self_contained() {
-        let html = render_html("x.txt", &lines("a\n", "b\n"), Some("备注"));
-        for bad in ["src=\"http", "href=\"http", "//cdn", "<link", "<script"] {
-            assert!(
-                !html.contains(bad),
-                "HTML 里不该出现 `{bad}`（沙箱拉不到外链）"
-            );
-        }
-        assert!(html.contains("<style>"), "样式必须内联");
-        assert!(html.contains("备注"));
-    }
-
-    /// diff 的行背景必须覆盖**内容完整宽度**。`.row` 是 block（宽=容器宽），
-    /// 而 `.tx` 是 `white-space:pre` 会溢出但不改变行盒宽度 —— 不给容器加
-    /// `width:max-content` 的话，横向滚出去的部分就没有底色。
-    #[test]
-    fn row_background_spans_full_content_width() {
-        let html = render_html("x.txt", &lines("a\n", "b\n"), None);
-        assert!(html.contains("width:max-content"), "容器要按内容撑宽");
-        assert!(html.contains("min-width:100%"), "内容窄于视口时也要铺满");
-    }
-
-    /// 大文件里的一处小改动：渲染要**只显示那一段**，而且改动本身必须在里面。
-    /// （截断按段走，不是从头砍 —— 从头砍的话第 4000 行的改动永远看不见。）
-    #[test]
-    fn change_far_into_a_large_file_is_still_rendered() {
-        let before: String = (0..3000).map(|i| format!("line {i}\n")).collect();
-        let mut v: Vec<String> = (0..3000).map(|i| format!("line {i}\n")).collect();
-        v[2900] = "THE ACTUAL CHANGE\n".into();
-        let after: String = v.concat();
-
-        let l = lines(&before, &after);
-        assert_eq!(stat(&l), (1, 1));
-        let html = render_html("big.txt", &l, None);
-        assert!(
-            html.contains("THE ACTUAL CHANGE"),
-            "深处的改动必须被渲染出来"
-        );
-        assert!(html.contains("省略"), "跳过的部分要标出来");
-        // 只渲染了一删一加 + 前后各 3 行上下文，不该有 3000 行
-        assert_eq!(html.matches("class='row").count(), 8);
-    }
-
     /// 超大改动退化成「整段替换」，而不是把 LCS 拖成 O(n·m) 卡住审批。
     #[test]
     fn huge_change_degrades_to_whole_block() {
@@ -650,13 +540,5 @@ mod tests {
         assert_eq!(stat(&l), (2500, 2500));
         assert!(l.iter().all(|x| x.tag != Tag::Context));
         assert_alignment(&big_a, &big_b);
-    }
-
-    #[test]
-    fn whole_file_views() {
-        let added = render_whole("new.txt", "x\ny\n", true);
-        assert!(added.contains("+2"));
-        let removed = render_whole("old.txt", "x\ny\n", false);
-        assert!(removed.contains("-2"));
     }
 }

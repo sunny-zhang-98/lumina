@@ -8,9 +8,9 @@ importers:
 
   .:
     dependencies:
-      '@agent/plugin-sdk':
-        specifier: ^0.2.2
-        version: 0.2.2
+      '@lumina-harness/plugin':
+        specifier: file:../js
+        version: file:../js
       ws:
         specifier: ^8.23.1
         version: 8.23.1
@@ -32,10 +32,6 @@ importers:
         version: 5.9.3
 
 packages:
-
-  '@agent/plugin-sdk@0.2.2':
-    resolution: {integrity: sha512-yeH11s9brq+ebf7YMEfvOcBo77X4VLy1M1GHgDU18ueBG32MfJNJEUfe+qi5NincWvd9LQzaUCOuT9XLL+S6sA==}
-    engines: {node: '>=18'}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -193,6 +189,10 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@lumina-harness/plugin@file:../js':
+    resolution: {directory: ../js, type: directory}
+    engines: {node: '>=18'}
+
   '@types/node@20.19.43':
     resolution: {integrity: sha512-6oYBAi5ikg4Pl+kGsoYtawUMBT2zZMCvPNF7pVLnHZfd1zf38DRiWn/gT01RYCdUqkv7Fhr+C9ot4/tb+2sVvA==}
 
@@ -228,8 +228,6 @@ packages:
         optional: true
 
 snapshots:
-
-  '@agent/plugin-sdk@0.2.2': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
@@ -308,6 +306,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@lumina-harness/plugin@file:../js': {}
 
   '@types/node@20.19.43':
     dependencies:

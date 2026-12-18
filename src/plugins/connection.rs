@@ -14,7 +14,7 @@
 //! 管理它的生命周期 —— 关闭、超时、顶替都只是「让那个循环退出」一件事。
 
 use crate::plugins::protocol::{
-    method, InvokeContext, InvokeParams, InvokeResult, PluginError,
+    method, InvokeContext, InvokeParams, InvokeResult, PluginError, PreviewResult,
 };
 use crate::tools::{ToolContext, ToolOutcome, ToolRender};
 use serde_json::Value;
@@ -33,6 +33,11 @@ pub enum Outgoing {
     /// 一个下行请求。`id` 已由 [`PluginConnection::request`] 分配好。
     Request {
         id: String,
+        method: &'static str,
+        params: Value,
+    },
+    /// 一条**通知**（无 `id`，不等应答）。由 socket 事件循环发成 `{method, params}`。
+    Notify {
         method: &'static str,
         params: Value,
     },
@@ -168,6 +173,12 @@ impl PluginConnection {
         }
     }
 
+    /// 发一条**通知**（无 `id`，不等应答）。只入队不等待，队列满 / 已关闭都静默丢弃
+    /// —— 通知丢了对系统没有任何影响（插件界面最多是没人替它关）。
+    pub fn notify(&self, method: &'static str, params: Value) {
+        let _ = self.outbound.try_send(Outgoing::Notify { method, params });
+    }
+
     /// 成功响应帧的分发：按 `id` 唤醒等待者。
     ///
     /// 找不到待决项是**正常**的 —— 请求可能刚超时。不是错误，不打日志刷屏。
@@ -261,14 +272,17 @@ impl PluginConnection {
     /// `invoke` 把业务失败（`ok: false`）翻成 `Err`，因为失败就是真失败；而预览的
     /// 每一条失败路径 —— 插件离线、超时、没实现、算不出来 —— 对调用方都是同一件事
     /// **「这次没有预览」**。卡片退回显示原始参数，审批照常走。所以这里把 `Err`
-    /// 连同 `ok: false` 一起压成 `None`，不留任何让调用方「顺手 `?` 一下」的机会。
+    /// 压成 `None`，不留任何让调用方「顺手 `?` 一下」的机会。
+    ///
+    /// 拿到的是 [`PreviewResult::data`] —— 纯 JSON 预览数据，怎么渲染由
+    /// `tpl.preview` 决定。
     pub async fn preview(
         &self,
         tool: &str,
         input: Value,
         ctx: &ToolContext,
         timeout_ms: u64,
-    ) -> Option<ToolOutcome> {
+    ) -> Option<Value> {
         let params = InvokeParams {
             tool: tool.to_string(),
             input,
@@ -289,18 +303,12 @@ impl PluginConnection {
             .await
             .ok()?;
 
-        let parsed: InvokeResult = serde_json::from_value(value).ok()?;
-        if !parsed.ok {
+        let parsed: PreviewResult = serde_json::from_value(value).ok()?;
+        if parsed.data.is_null() {
+            // 没有数据（含旧插件回的 `{ok, result, render}` 形状）→ 当作「没有预览」
             return None;
         }
-
-        Some(ToolOutcome {
-            content: parsed.result.unwrap_or_default(),
-            // 预览是「假如执行会怎样」，插件协议只给文本 —— 预览不返回图片。
-            images: Vec::new(),
-            render: parsed.render.and_then(parse_render),
-            display_name: None,
-        })
+        Some(parsed.data)
     }
 
 }
@@ -449,9 +457,9 @@ mod tests {
     // 这几个用例守的是同一条不变量：预览是锦上添花，它**不能**变成新的故障点。
     // 所以这里断言的都不是「报了什么错」，而是「安静地返回 None」。
 
-    /// 成功：`ok: true` + render 原样穿过来。
+    /// 成功：`data` 原样穿过来（预览只给数据，模板由工具声明提供）。
     #[tokio::test]
-    async fn preview_returns_render_on_success() {
+    async fn preview_returns_data_on_success() {
         let (conn, mut rx) = conn();
         let c = conn.clone();
         let pending = tokio::spawn(async move {
@@ -467,16 +475,30 @@ mod tests {
         let id = take_id(&mut rx).await;
         conn.resolve_response(
             &id,
-            json!({
-                "ok": true,
-                "result": "将写入 3 行",
-                "render": { "kind": "view", "html": "<pre>diff</pre>" },
-            }),
+            json!({ "data": { "kind": "change", "path": "a.ts", "lines": [] } }),
         );
 
-        let got = pending.await.unwrap().expect("成功预览应当有结果");
-        assert_eq!(got.content, "将写入 3 行");
-        assert!(matches!(got.render, Some(ToolRender::View { .. })));
+        let got = pending.await.unwrap().expect("成功预览应当有数据");
+        assert_eq!(got["path"], "a.ts");
+    }
+
+    /// 旧插件回的还是 `{ok, result, render}` 形状 → `data` 取不到 → 「没有预览」。
+    #[tokio::test]
+    async fn legacy_preview_shape_is_just_no_preview() {
+        let (conn, mut rx) = conn();
+        let c = conn.clone();
+        let pending = tokio::spawn(async move {
+            c.preview("write_file", json!({}), &ToolContext::default(), 5_000)
+                .await
+        });
+
+        let id = take_id(&mut rx).await;
+        conn.resolve_response(
+            &id,
+            json!({ "ok": true, "result": "将写入 3 行", "render": { "kind": "view", "html": "<pre>x</pre>" } }),
+        );
+
+        assert!(pending.await.unwrap().is_none());
     }
 
     /// `ok: false` = 插件说「算不出来」。**不能**像 `invoke` 那样翻成 `Err` ——
@@ -549,4 +571,5 @@ mod tests {
         conn.on_closed();
         assert!(pending.await.unwrap().is_none());
     }
+
 }

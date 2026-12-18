@@ -1,21 +1,22 @@
 import * as vscode from 'vscode'
-import { askInEditor, sendDecision, type ApprovalRequest, type Decision } from './approval'
 
 /**
- * 监听会话的 SSE 流，把 `tool_approval_required` 事件变成编辑器里的弹窗。
+ * 监听会话的 SSE 流。
  *
- * 和网页那边是**同一条流、两套前端**：谁先点到，谁的决定生效。`approve_tool` 有
- * 幂等守卫（第二个请求拿到 `duplicated: true`），所以两边同时点不会写出两条结果。
+ * 只有一件事可做：`tool_approval_settled`（宿主卡片先点了确认/拒绝）→ 把插件
+ * 这边还开着的 diff 收掉。审批本身由 `preview` 弹出来的 diff 完成 ——
+ * 不再在编辑器里弹模态框，否则和 diff 重复。
  */
 
 interface SseHandlers {
-  onApproval: (req: ApprovalRequest) => void | Promise<void>
+  /** 审批已被决定（宿主卡片先点了）→ 插件把这个 diff 界面收起来 */
+  onSettled?: (toolUseId: string) => void
 }
 
 /** 手写 SSE 解析：Node 的 fetch 返回的是 ReadableStream，没有 EventSource。 */
 export function subscribe(
   base: string,
-  token: string,
+  token: string | undefined,
   sessionId: string,
   handlers: SseHandlers,
 ): { close: () => void } {
@@ -26,7 +27,10 @@ export function subscribe(
       const res = await fetch(
         `${base}/api/chat/stream?session_id=${encodeURIComponent(sessionId)}`,
         {
-          headers: { accept: 'text/event-stream', authorization: `Bearer ${token}` },
+          headers: {
+            accept: 'text/event-stream',
+            ...(token ? { authorization: `Bearer ${token}` } : {}),
+          },
           signal: controller.signal,
         },
       )
@@ -71,30 +75,9 @@ function dispatch(raw: string, sessionId: string, handlers: SseHandlers): void {
     return
   }
 
-  if (event.type !== 'tool_approval_required') return
-
-  void handlers.onApproval({
-    sessionId,
-    messageId: String(event.message_id ?? ''),
-    toolUseId: String(event.id ?? ''),
-    name: String(event.name ?? ''),
-    summary: typeof event.summary === 'string' ? event.summary : undefined,
-  })
-}
-
-/** 弹窗 → 回传。串行执行，避免一屏堆出好几个模态框。 */
-export async function handleApprovals(
-  base: string,
-  token: string,
-  queue: AsyncQueue<ApprovalRequest>,
-): Promise<void> {
-  for await (const req of queue) {
-    const decision: Decision = await askInEditor(req)
-    try {
-      await sendDecision(base, token, req, decision)
-    } catch (e) {
-      void vscode.window.showErrorMessage(String(e))
-    }
+  // 宿主卡片先点了确认/拒绝 → 插件把还开着的 diff 收掉
+  if (event.type === 'tool_approval_settled' && event.tool_use_id) {
+    void handlers.onSettled?.(String(event.tool_use_id))
   }
 }
 

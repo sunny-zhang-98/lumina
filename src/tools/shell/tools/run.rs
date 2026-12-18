@@ -9,7 +9,8 @@
 //! - 真正的控制手段是**审批**：角色里把这个工具设成 `auto_run: false`，
 //!   每一次执行都要人点确认。预览会原样展示将要执行的命令。
 
-use super::{require_str, Note, Preview};
+use super::require_str;
+use crate::plugins::protocol::ToolTpl;
 use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -53,9 +54,15 @@ impl Tool for RunCommand {
                 },
                 "required": ["command"]
             }),
-            params_html: r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem"><div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">执行</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ command }}</code></div>{% if cwd %}<div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">目录</span><span>{{ cwd }}</span></div>{% endif %}</div>"#.into(),
-            params_text: "$ {{ command }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                preview: Some(COMMAND_PREVIEW_TPL.to_string()),
+                args: Some(
+                    r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem"><div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">执行</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ command }}</code></div>{% if cwd %}<div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">目录</span><span>{{ cwd }}</span></div>{% endif %}</div>"#
+                        .into(),
+                ),
+                args_label: Some("$ {{ command }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -105,7 +112,7 @@ impl Tool for RunCommand {
     /// 预览**不执行**命令，只把「将要跑什么、在哪跑」摆出来。
     ///
     /// 执行一下就为看输出的话，那就不是预览了 —— 审批的意义正是「还没发生」。
-    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<ToolOutcome> {
+    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<Value> {
         let sandbox = match super::sandbox_of(ctx) {
             Ok(s) => s,
             Err(_) => return None,
@@ -114,44 +121,37 @@ impl Tool for RunCommand {
         let cwd = Self::cwd(sandbox.root(), &input);
         let shown_cwd = sandbox.display(&cwd);
 
-        let html = format!(
-            r#"<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-:root {{ color-scheme: light dark; }}
-body {{ margin:0; font:13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        background:#fff; color:#1f2328; }}
-.hd {{ padding:8px 12px; border-bottom:1px solid #d0d7de; background:#f6f8fa; color:#57606a; }}
-.cmd {{ padding:12px; white-space:pre-wrap; word-break:break-all; font-size:14px; }}
-.cmd::before {{ content:"$ "; color:#8c959f; }}
-.warn {{ padding:8px 12px; background:#fff8c5; border-top:1px solid #d0d7de; color:#57606a; }}
-@media (prefers-color-scheme: dark) {{
-  body {{ background:#0d1117; color:#e6edf3; }}
-  .hd {{ background:#161b22; border-color:#30363d; }}
-  .warn {{ background:#3a2d00; border-color:#30363d; }}
-}}
-</style></head>
-<body>
-<div class="hd">工作目录：{cwd}</div>
-<div class="cmd">{cmd}</div>
-<div class="warn">预览不执行命令。批准后在本机运行。</div>
-</body></html>"#,
-            cwd = esc(&shown_cwd),
-            cmd = esc(cmd),
-        );
-
-        Some(crate::tools::shell::preview_outcome(Preview::Note(Note {
-            summary: format!("将执行：{cmd}（工作目录 {shown_cwd}）"),
-            html,
-        })))
+        let summary = format!("将执行：{cmd}（工作目录 {shown_cwd}）");
+        Some(json!({
+            "kind": "command",
+            "summary": summary,
+            "command": cmd,
+            "cwd": shown_cwd,
+        }))
     }
 }
 
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+/// `run_command` 的预览模板：只展示「要跑什么、在哪跑」，不执行。
+const COMMAND_PREVIEW_TPL: &str = r#"<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+:root { color-scheme: light dark; }
+body { margin:0; font:13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        background:#fff; color:#1f2328; }
+.hd { padding:8px 12px; border-bottom:1px solid #d0d7de; background:#f6f8fa; color:#57606a; }
+.cmd { padding:12px; white-space:pre-wrap; word-break:break-all; font-size:14px; }
+.cmd::before { content:"$ "; color:#8c959f; }
+.warn { padding:8px 12px; background:#fff8c5; border-top:1px solid #d0d7de; color:#57606a; }
+@media (prefers-color-scheme: dark) {
+  body { background:#0d1117; color:#e6edf3; }
+  .hd { background:#161b22; border-color:#30363d; }
+  .warn { background:#3a2d00; border-color:#30363d; }
 }
+</style></head>
+<body>
+<div class="hd">工作目录：{{ cwd }}</div>
+<div class="cmd">{{ command }}</div>
+<div class="warn">预览不执行命令。批准后在本机运行。</div>
+</body></html>"#;
 
 #[cfg(test)]
 mod tests {
@@ -237,9 +237,8 @@ mod tests {
             .await
             .expect("run_command 必须有预览");
         assert!(
-            pv.content.contains("touch"),
-            "预览要说明将执行什么: {}",
-            pv.content
+            pv["command"].as_str().unwrap_or_default().contains("touch"),
+            "预览要说明将执行什么: {pv}"
         );
         assert!(
             !d.join("created-by-preview.txt").exists(),
@@ -247,22 +246,15 @@ mod tests {
         );
     }
 
-    /// 预览的 HTML 要能塞进沙箱：不许外链，而且命令内容要转义。
-    #[tokio::test]
-    async fn preview_html_is_self_contained_and_escaped() {
-        let (c, _d) = ctx("preview-html");
-        let pv = RunCommand
-            .preview(json!({"command":"echo <script>alert(1)</script>"}), &c)
-            .await
-            .unwrap();
-        let html = match pv.render {
-            Some(crate::tools::ToolRender::View { html, .. }) => html,
-            _ => panic!("预览必须是 View 渲染"),
-        };
-        assert!(html.contains("<style>"), "样式必须内联");
-        assert!(!html.contains("<script>alert"), "命令内容必须被转义");
-        for bad in ["src=\"http", "href=\"http"] {
-            assert!(!html.contains(bad), "不该有外链: {bad}");
+    /// 预览模板要能塞进沙箱：不许外链、样式内联；命令内容由模板插值
+    /// （插值时会被转义，模板里不预先拼 HTML）。
+    #[test]
+    fn preview_template_is_self_contained() {
+        let t = RunCommand.tpl().preview.expect("必须有命令预览模板");
+        assert!(t.contains("<style>"), "样式必须内联");
+        assert!(t.contains("{{ command }}"), "命令走插值，不预先拼 HTML");
+        for bad in ["src=\"http", "href=\"http", "<script"] {
+            assert!(!t.contains(bad), "不该有外链或脚本: {bad}");
         }
     }
 

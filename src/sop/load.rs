@@ -1,4 +1,4 @@
-//! 从 `~/.lumina/sops/` 加载全部 SOP。
+//! 从 `<data_dir>/sops/` 加载全部 SOP。
 //!
 //! 只负责「扫目录 → 读 yaml → 校验 → 建内存结构」。
 //! 不写文件、不热重载、不碰 DB、不注册脚本工具。
@@ -98,20 +98,12 @@ impl SopEntry {
 /// 部分失败不影响其他：能加载的都加载，坏的作为 `Failed` 项并列出现。
 pub type LoadReport = Vec<SopEntry>;
 
-/// 默认 SOP 根目录：`~/.lumina/sops/`。
+/// 默认 SOP 根目录：`<数据目录>/sops`。
 ///
-/// 取不到 home 就退回 `./.lumina/sops`，不 panic。
+/// 跟着 [`crate::config::data_dir`] 走 —— 开发模式自动落到 `.lumina-dev/sops`，
+/// release 落到 `~/.lumina/sops`（见那边的 `sops_dir`），不再自己拼 HOME。
 pub fn default_root() -> PathBuf {
-    home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".lumina")
-        .join("sops")
-}
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
+    crate::config::sops_dir()
 }
 
 /// 扫一个根目录，加载里面所有 SOP。

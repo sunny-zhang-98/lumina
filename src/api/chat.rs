@@ -1,20 +1,14 @@
-use crate::models::agent_types::SseEvent;
 use crate::repositories::session::{MessageRepository, SessionRepository};
 use crate::AppState;
 use axum::{
     extract::{Query, State},
     http::StatusCode,
-    response::sse::{Event, Sse},
     Json,
 };
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
 /// 流式和非流式聊天的公共查询参数
@@ -48,7 +42,8 @@ pub(crate) struct PreviewQuery {
     tool_use_id: String,
 }
 
-/// GET /api/preview — 重新取一次工具预览
+/// GET /api/preview — 重新取一次工具预览 
+/// TODO 不应该存在
 ///
 /// 存在的理由是「预览不进 DB」：工具历史里存的是**原始参数**，预览是运行时的、
 /// 可随时重新问插件要的效果。所以刷新页面后卡片上那块就没了，前端在加载会话时
@@ -125,14 +120,11 @@ pub(crate) async fn tool_preview(
     state.runs.live(&sid, &state).await;
     // 只算预览，不执行元工具 —— 不需要真工具表和授权表。
     let ctx = state.tool_context(sid, &q.tool_use_id);
-    let Some(outcome) = tool.preview(input, &ctx).await else {
+    let Some(data) = tool.preview(input, &ctx).await else {
         return Ok(none);
     };
 
-    Ok(Json(serde_json::json!({
-        "summary": outcome.content,
-        "render": outcome.render,
-    })))
+    Ok(Json(serde_json::json!({ "preview_data": data })))
 }
 
 /// POST /api/chat/approve — 审批工具调用
@@ -146,43 +138,22 @@ pub(crate) async fn approve_tool(
     // 审批**只给决定、不执行**。决定写进内存表，唤醒 agent loop 里等着的
     // `resolve_tool_uses`；执行统一发生在那里（带 runner 的标准执行段），
     // 顶层与内层一致 —— 不再有 `execute_rich` 这类审批专用的执行路径。
+    //
+    // 这是宿主通道的入口；插件通道（`tool.approval`）走的是同一个函数 ——
+    // 两条通道并行、先到先得，`Ok(false)` 表示已经有人决定过了。
+    let applied = crate::agent::submit_approval(
+        &state,
+        &body.tool_use_id,
+        body.approved,
+        body.reason.clone(),
+        "host",
+    )?;
 
-    // 顶层审批有 message_id、内层没有，但两者都落到同一张决定表。
-    // 校验：这条调用确实在等着被审批（pending_notifies 里有它的 key）。
-    let waiting = {
-        let map = state.pending_notifies.lock().unwrap();
-        map.contains_key(&body.tool_use_id)
-    };
-    if !waiting {
-        return Err("这条审批已经不在了（可能已处理完或已过期）".to_string());
+    if applied {
+        Ok(Json(serde_json::json!({ "ok": true })))
+    } else {
+        Ok(Json(serde_json::json!({ "ok": true, "duplicated": true })))
     }
-
-    // 幂等：同一条 tool_use 只接受一次决定。重复审批（双击、刷新后仍显示待确认、
-    // 会话重放）用 approvals 里是否已有记录来挡。
-    {
-        let mut decisions = state.approvals.lock().unwrap();
-        if decisions.contains_key(&body.tool_use_id) {
-            return Ok(Json(serde_json::json!({ "ok": true, "duplicated": true })));
-        }
-        decisions.insert(
-            body.tool_use_id.clone(),
-            crate::agent::ApprovalDecision {
-                approved: body.approved,
-                reason: body.reason.clone(),
-            },
-        );
-    }
-
-    if let Some(notify) = state
-        .pending_notifies
-        .lock()
-        .unwrap()
-        .get(&body.tool_use_id)
-    {
-        notify.notify_one();
-    }
-
-    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 /// `POST /api/chat/abort` 的请求体。
@@ -378,14 +349,14 @@ pub(crate) fn sea_internal(e: sea_orm::DbErr) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
 }
 
-/// GET /api/chat/stream — Streaming chat via SSE
+/// GET /api/chat/stream — 启动一轮 agent loop（事件走 WS）
 ///
 /// 只负责「跑」：会话和用户消息都由 `POST /api/chat/message` 备好。
 /// query 里只允许出现短参数（id、开关），消息本体必须走 body。
 pub(crate) async fn chat_stream(
     State(state): State<Arc<AppState>>,
     Query(query): Query<ChatQuery>,
-) -> Result<Sse<impl futures::Stream<Item = Result<Event, Infallible>>>, (StatusCode, String)> {
+) -> Result<StatusCode, (StatusCode, String)> {
     // session_id 必填。以前缺省时会静默新建一个空会话再跑 —— 但既然消息已经
     // 由 POST 落库，这里再建会话就只会得到一个没人说过的空会话。
     let Some(sid) = query.session_id.as_deref() else {
@@ -425,7 +396,7 @@ pub(crate) async fn chat_stream(
         Ok(_handle) => {}
         Err(e) if e == "run-conflict" => {
             return match state.runs.get(&session_id) {
-                Some(_) => Ok(empty_sse()),
+                Some(_) => Ok(StatusCode::ACCEPTED),
                 None => Err((
                     StatusCode::SERVICE_UNAVAILABLE,
                     "上一轮刚结束，请重试".to_string(),
@@ -437,62 +408,5 @@ pub(crate) async fn chat_stream(
         }
     }
 
-    Ok(empty_sse())
-}
-
-/// 一条立刻结束的 SSE 流。
-///
-/// 事件已经改走 ws 了，这个接口现在只剩「把 run 启动起来」的作用。但返回类型
-/// 必须还是 `Sse<…>`（前端 `startRun` 不读响应体，只要请求到达），所以给一条
-/// 空流而不是干脆不返回。
-fn empty_sse() -> Sse<impl futures::Stream<Item = Result<Event, Infallible>>> {
-    let (_events_tx, events) = mpsc::channel::<(u64, SseEvent)>(1);
-    let (_status_tx, status) = mpsc::channel::<SseEvent>(1);
-    sse_response(events, status)
-}
-
-/// 事件名。前端按这个名字 `addEventListener`，改一个字都是破坏性变更。
-fn event_name(event: &SseEvent) -> &'static str {
-    match event {
-        SseEvent::Session { .. } => "session",
-        SseEvent::MessageStart { .. } => "message_start",
-        SseEvent::Thinking { .. } => "thinking",
-        SseEvent::TextDelta { .. } => "text_delta",
-        SseEvent::ToolCall { .. } => "tool_call",
-        SseEvent::ToolResult { .. } => "tool_result",
-        SseEvent::ToolApprovalRequired { .. } => "tool_approval_required",
-        SseEvent::PluginStatus { .. } => "plugin_status",
-        SseEvent::Truncated { .. } => "truncated",
-        SseEvent::Usage { .. } => "usage",
-        SseEvent::Done => "done",
-        SseEvent::Error { .. } => "error",
-    }
-}
-
-/// 两路来源合成一条 SSE：run 事件（带 `seq`）+ 插件状态（连接级的，不属于任何 run）。
-///
-/// `seq` 写进 SSE 的 `id:` 字段 —— `EventSource` 重连时会自动带 `Last-Event-ID`，
-/// 这是「刷新不丢」在传输层唯一的抓手。插件状态没有 seq，`id` 留空。
-pub(crate) fn sse_response(
-    events: mpsc::Receiver<(u64, SseEvent)>,
-    status: mpsc::Receiver<SseEvent>,
-) -> Sse<impl futures::Stream<Item = Result<Event, Infallible>>> {
-    use futures::stream::{select, StreamExt as _};
-
-    let from_run = ReceiverStream::new(events).map(|(seq, event)| (Some(seq), event));
-    let from_status = ReceiverStream::new(status).map(|event| (None, event));
-
-    let stream = select(from_run, from_status).map(|(seq, event)| {
-        let mut out = Event::default().event(event_name(&event));
-        if let Some(seq) = seq {
-            out = out.id(seq.to_string());
-        }
-        Ok(out.data(serde_json::to_string(&event).unwrap_or_default()))
-    });
-
-    Sse::new(stream).keep_alive(
-        axum::response::sse::KeepAlive::new()
-            .interval(Duration::from_secs(15))
-            .text("keep-alive"),
-    )
+    Ok(StatusCode::ACCEPTED)
 }

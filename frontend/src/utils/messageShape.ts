@@ -1,5 +1,5 @@
 import { splitToolResultContent } from '@/api/chat'
-import type { ContentBlock, DbMessage, Message, ToolDef, ToolRender, ToolUseBlock } from '@/api/chat'
+import type { ContentBlock, DbMessage, Message, ToolDef, ToolUseBlock } from '@/api/chat'
 import { plainBlock, textBlock } from '@/utils/markdown'
 
 /**
@@ -147,13 +147,11 @@ export function toUiMessages(rows: DbMessage[], tools: ToolDef[]): Message[] {
             // 驼峰字段上，与实时流产出的形状对齐 —— 实时流的预览走 SSE 事件，
             // 键本就是驼峰（见 `useChatStream.onToolApprovalRequired`）。
             const raw = block as {
-              preview_render?: ToolRender
-              preview_summary?: string
+              preview_data?: unknown
               danger?: boolean
               policy_note?: string
             }
-            if (raw.preview_render) next.previewRender = raw.preview_render
-            if (raw.preview_summary) next.previewSummary = raw.preview_summary
+            if (raw.preview_data !== undefined) next.previewData = raw.preview_data
             if (raw.danger) next.danger = true
             if (raw.policy_note) next.policyNote = raw.policy_note
             return next

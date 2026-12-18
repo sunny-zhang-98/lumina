@@ -62,6 +62,7 @@
 | 工具调用 | `tool_use` | `tool_call` |
 | 工具结果 | `tool_result` | `tool_result` |
 | 审批请求 | — | `tool_approval_required` |
+| 审批已定 | — | `tool_approval_settled` |
 
 ### 会话
 
@@ -142,7 +143,7 @@ src/
 │   ├── default/             # default.* 无固定分类的内置工具
 │   ├── policy/              # policy.* 工具策略
 │   └── luatool/             # lua.* 软工具 + luamgr.* 管理工具
-├── plugins/                 # 外部插件协议（自定义 v2，WebSocket 长连接）
+├── plugins/                 # 外部插件协议（自定义，WebSocket 长连接）
 │   ├── protocol.rs          # 协议类型的权威定义（消息信封、hello/register/invoke/preview）
 │   ├── connection.rs        # 一条活的插件连接：握手鉴权、读写循环、待决请求配对
 │   ├── tool.rs              # PluginTool：把插件工具包装成本系统的 Tool
@@ -154,7 +155,7 @@ migrations/
 ├── 20250706000001_create_sessions_messages.sql
 └── 20261001000001_add_plugins.sql
 plugin/                      # 外部插件：协议规范 + schema + SDK + 示例
-├── protocol/                # 语言无关：v2 规范与机器可读 schema（v1 存档）
+├── protocol/                # 语言无关：规范与机器可读 schema
 ├── js/                      # JS/TS SDK（已发布为 @lumina-harness/plugin）
 └── python/                  # Python SDK（已发布为 agent-plugin）
 frontend/
@@ -249,6 +250,8 @@ Content-Type: application/json
 ```
 
 审批 API 执行/拒绝后写 DB 并唤醒 agent loop，SSE 不间断继续流式输出。
+（`agent::submit_approval`），谁先写进决定表谁生效，另一方收到
+`tool_approval_settled` 后收起卡片。插件不响应也没关系 —— 宿主那条照常。
 
 ## 角色
 
@@ -284,8 +287,7 @@ fn def() -> ToolDef {
         chinese_name: "我的工具".into(),
         description: "工具描述".into(),
         parameters: serde_json::json!({"type":"object","properties":{}}),
-        params_html: "".into(),
-        result_html: "".into(),
+        tpl: Default::default(),
     }
 }
 
@@ -344,8 +346,8 @@ pip install agent-plugin && python3 plugin/python/examples/plugin-echo/echo_plug
 |---|---|
 | [`plugin/README.md`](plugin/README.md) | 插件总览：从哪开始 |
 | [`plugin/protocol/plugin-quickstart.md`](plugin/protocol/plugin-quickstart.md) | 5 分钟跑通一个插件 |
-| [`plugin/protocol/plugin-protocol-v2.md`](plugin/protocol/plugin-protocol-v2.md) | 完整协议规范（字段、错误语义、沙箱视图契约） |
-| [`plugin/protocol/schema/v2/messages.json`](plugin/protocol/schema/v2/messages.json) | 机器可读的 JSON Schema |
+| [`plugin/protocol/plugin-protocol.md`](plugin/protocol/plugin-protocol.md) | 完整协议规范（字段、错误语义、沙箱视图契约） |
+| [`plugin/protocol/schema/messages.json`](plugin/protocol/schema/messages.json) | 机器可读的 JSON Schema |
 | [`plugin/js/README.md`](plugin/js/README.md) | JS/TS SDK 的 API 与设计说明 |
 | [`plugin/python/README.md`](plugin/python/README.md) | Python SDK 的 API 与设计说明 |
 | [`plugin/tests/smoke_ws.py`](plugin/tests/smoke_ws.py) | 协议回归测试（对着真服务端跑） |

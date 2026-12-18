@@ -53,6 +53,8 @@ export interface ConnectionOptions {
   registerParams: () => RegisterParams
   /** 系统发来的请求。返回 `undefined` 表示不认识这个方法（会被回 `UNKNOWN_METHOD`） */
   handleRequest: (method: string, params: unknown) => Promise<unknown | undefined>
+  /** 系统发来的通知（无 `id`，不期待响应）。不实现就当作意外帧报错 */
+  handleNotification?: (method: string, params: unknown) => void
   /** 被同身份的新连接顶替（`4409`）：调用方应当换一个 `instance_id` */
   onSuperseded: () => void
   onRegistered?: (result: RegisterResult) => void
@@ -311,8 +313,13 @@ export class Connection {
         return
       }
       case 'notification': {
-        // 协议 v2 里系统不向插件发通知。收到就记一笔，别静默吞掉 ——
-        // 多半意味着协议版本对不上，而那种事越早知道越好。
+        const f = frame as { method: string; params?: unknown }
+        if (this.opts.handleNotification) {
+          this.opts.handleNotification(f.method, f.params)
+          return
+        }
+        // 没实现通知处理：别静默吞掉 —— 多半意味着协议版本对不上，
+        // 而那种事越早知道越好。
         this.opts.onError?.(
           new Error(`收到意料之外的通知帧：${JSON.stringify(frame).slice(0, 200)}`),
         )

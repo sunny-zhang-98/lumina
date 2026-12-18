@@ -54,9 +54,7 @@ function blankForm(): LuaToolBody {
     description: '',
     parameters: { type: 'object', properties: {} },
     script: 'function run(input)\n  -- local r = tool["fs.list_dir"]({ path = input.path })\n  return "ok"\nend\n',
-    params_html: null,
-    params_text: null,
-    result_html: null,
+    tpl: null,
   }
 }
 
@@ -95,14 +93,13 @@ function startEdit(row: LuaTool): void {
     description: row.description,
     parameters: row.parameters,
     script: row.script,
-    params_html: row.params_html,
-    result_html: row.result_html,
+    tpl: row.tpl,
   }
   paramsText.value = JSON.stringify(row.parameters ?? {}, null, 2)
   paramsError.value = ''
-  paramHtmlText.value = row.params_html ?? ''
-  paramsTextTpl.value = row.params_text ?? ''
-  resultHtmlText.value = row.result_html ?? ''
+  paramHtmlText.value = row.tpl?.args ?? ''
+  paramsTextTpl.value = row.tpl?.args_label ?? ''
+  resultHtmlText.value = row.tpl?.result ?? ''
 }
 
 /** 校验并回写 parameters JSON */
@@ -132,10 +129,12 @@ async function save(): Promise<void> {
     ElMessage.warning('请先选择要写进哪份 SOP')
     return
   }
-  // 空串归一成 null，避免存一堆空模板
-  form.value.params_html = paramHtmlText.value.trim() || null
-  form.value.params_text = paramsTextTpl.value.trim() || null
-  form.value.result_html = resultHtmlText.value.trim() || null
+  // 空串归一成 null / 不写，避免存一堆空模板
+  form.value.tpl = {
+    args: paramHtmlText.value.trim() || null,
+    args_label: paramsTextTpl.value.trim() || null,
+    result: resultHtmlText.value.trim() || null,
+  }
   try {
     if (editingKey.value) {
       // 路径上是**旧名**，body 里的 name 是新名 —— 改名也走这条。

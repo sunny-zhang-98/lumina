@@ -157,8 +157,8 @@ plugin.connect({ url: 'ws://127.0.0.1:3000/api/plugin-ws', token })
 
 ## 5. 下一步
 
-- 完整的字段语义、错误语义、沙箱视图契约 → [`plugin-protocol-v2.md`](./plugin-protocol-v2.md)
-- 校验你的消息是否符合协议 → [`schema/v2/messages.json`](./schema/v2/messages.json)
+- 完整的字段语义、错误语义、沙箱视图契约 → [`plugin-protocol-v2.md`](./plugin-protocol.md)
+- 校验你的消息是否符合协议 → [`schema/messages.json`](./schema/messages.json)
 - SDK 的完整 API（实例模型、重连策略、事件）→ [`../js/README.md`](../js/README.md)
 - 带沙箱结果视图的完整例子 → [`../js/example/editor-plugin.ts`](../js/example/editor-plugin.ts)
 - 对着真服务端跑的协议回归测试 → [`../tests/smoke_ws.py`](../tests/smoke_ws.py)

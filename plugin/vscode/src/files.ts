@@ -2,6 +2,7 @@ import * as vscode from 'vscode'
 import { ToolError } from '@lumina-harness/plugin'
 import {
   applyEditWith,
+  previewWith,
   resolvePath,
   type Transform,
 } from './edit'
@@ -153,13 +154,31 @@ export interface CreateFileArgs {
 }
 
 /**
+ * 新建文件 —— **preview 阶段**：把「若创建会是什么样」摆出来。
+ *
+ * 有内容 → 开 diff（左边是空的虚拟文档）；空文件没 diff 可看 → 返回一份纯数据
+ * （前端按 JSON 展示）。
+ */
+export async function previewCreate(args: CreateFileArgs): Promise<unknown> {
+  const path = requirePath(args.path)
+  const uri = resolvePath(path)
+  if (await exists(uri)) {
+    throw new ToolError(`文件 \`${path}\` 已存在，不能重复创建`, 'ALREADY_EXISTS')
+  }
+  const content = args.content ?? ''
+  if (content === '') return { path, content: '', empty: true }
+
+  await previewWith(path, () => content, undefined, undefined, 'Create')
+  return { path, content }
+}
+
+/**
  * 新建文件。
  *
  * 已存在就报错 —— 这是 `create_file` 和 `append_file`/`apply_edit` 的全部区别，
  * 也是唯一能防住「以为在新建、其实在覆盖」的地方。
  *
- * 带内容时走 diff 审批（用户能先看到写进去的是什么）；建空文件没有可预览的内容，
- * 直接建。
+ * 审批在 preview 阶段完成（diff / 空文件确认），这里只管落盘。
  */
 export async function createFile(args: CreateFileArgs): Promise<string> {
   const path = requirePath(args.path)
@@ -176,21 +195,12 @@ export async function createFile(args: CreateFileArgs): Promise<string> {
   }
 
   if (content !== '') {
-    // 先建空的，再走「改写」这条审批链 —— 预览里左侧就是空文件，diff 一目了然。
+    // 先建空的，再走「改写」这条落盘链 —— 预览阶段已经在左边摆过 diff 了。
     await createEmpty(uri, path)
     const transform: Transform = () => content
     return applyEditWith(path, transform)
   }
 
-  // 空文件没有 diff 可看，用模态确认代替 —— `approval: 'plugin'` 要求插件自己问。
-  const pick = await vscode.window.showWarningMessage(
-    `Agent 请求新建空文件 \`${path}\``,
-    { modal: true },
-    '创建',
-  )
-  if (pick !== '创建') {
-    throw new ToolError('用户拒绝创建该文件', 'USER_REJECTED')
-  }
   await createEmpty(uri, path)
   return `已创建空文件 ${path}`
 }
@@ -213,6 +223,24 @@ export interface DeleteFileArgs {
 }
 
 /**
+ * 删除文件 —— **preview 阶段**：返回要删的文件信息（没有 diff 可看）。
+ */
+export async function previewDelete(args: DeleteFileArgs): Promise<unknown> {
+  const path = requirePath(args.path)
+  const uri = resolvePath(path)
+  let stat: vscode.FileStat
+  try {
+    stat = await vscode.workspace.fs.stat(uri)
+  } catch {
+    throw new ToolError(`文件 \`${path}\` 不存在`, 'NOT_FOUND')
+  }
+  if (stat.type === vscode.FileType.Directory) {
+    throw new ToolError(`\`${path}\` 是目录，本工具只能删除文件`, 'IS_DIRECTORY')
+  }
+  return { path, size: stat.size, action: 'delete' }
+}
+
+/**
  * 删除文件 —— **进回收站**，不是真删。
  *
  * 模型删错文件是常见事故，`useTrash` 让用户在系统回收站里还能捞回来。
@@ -232,30 +260,10 @@ export async function deleteFile(args: DeleteFileArgs): Promise<string> {
     throw new ToolError(`\`${path}\` 是目录，本工具只能删除文件`, 'IS_DIRECTORY')
   }
 
-  // 审批：`approval: 'plugin'` 的约定是宿主直接调 run()、由插件自己问用户。
-  // 删除没有可预览的「改后内容」，diff 用不上，所以用模态确认框代替。
-  // 缺了这一步，工具就是在没有任何确认的情况下删文件。
-  const pick = await vscode.window.showWarningMessage(
-    `Agent 请求删除文件 \`${path}\`（将移入回收站）`,
-    { modal: true, detail: '可以在系统回收站中还原。' },
-    '删除',
-  )
-  if (pick !== '删除') {
-    throw new ToolError('用户拒绝了对该文件的删除', 'USER_REJECTED')
-  }
-
   try {
     await vscode.workspace.fs.delete(uri, { useTrash: true, recursive: false })
   } catch {
-    // 有的平台/文件系统不支持回收站，退化成真删之前再问一次 —— 这一步不可撤销
-    const again = await vscode.window.showWarningMessage(
-      `无法把 \`${path}\` 移入回收站。要直接永久删除吗？此操作不可撤销。`,
-      { modal: true },
-      '永久删除',
-    )
-    if (again !== '永久删除') {
-      throw new ToolError('用户拒绝了对该文件的删除', 'USER_REJECTED')
-    }
+    // 有的平台/文件系统不支持回收站，退化成真删 —— 这一步不可撤销
     await vscode.workspace.fs.delete(uri, { useTrash: false, recursive: false })
   }
 
@@ -271,19 +279,32 @@ export interface AppendFileArgs {
   ensureNewline?: boolean
 }
 
-/** 追加到文件末尾。走 diff 审批。 */
-export async function appendFile(args: AppendFileArgs): Promise<string> {
+/** 追加到文件末尾 —— preview：开 diff（左边是原文件，右边是追加后）。 */
+export async function previewAppend(
+  args: AppendFileArgs & { onDecide?: (accept: boolean) => void; toolUseId?: string },
+): Promise<unknown> {
   const path = requirePath(args.path)
   const content = args.content ?? ''
   if (content === '') throw new ToolError('追加的内容为空', 'EMPTY_CONTENT')
+  await previewWith(path, appendTransform(args), args.onDecide, args.toolUseId, 'Append')
+  return { path, append: content }
+}
 
-  const transform: Transform = (original) => {
+export function appendTransform(args: AppendFileArgs): Transform {
+  const content = args.content ?? ''
+  return (original) => {
     const ensureNewline = args.ensureNewline ?? true
     const needsNewline = ensureNewline && original !== '' && !original.endsWith('\n')
     return original + (needsNewline ? '\n' : '') + content
   }
+}
 
-  return applyEditWith(path, transform)
+/** 追加到文件末尾。审批在 preview，这里只管落盘。 */
+export async function appendFile(args: AppendFileArgs): Promise<string> {
+  const path = requirePath(args.path)
+  const content = args.content ?? ''
+  if (content === '') throw new ToolError('追加的内容为空', 'EMPTY_CONTENT')
+  return applyEditWith(path, appendTransform(args))
 }
 
 // ── 正则替换（sed 式）────────────────────────────────────────────────────
@@ -309,7 +330,10 @@ const ALLOWED_FLAGS = 'gimsuy'
  * 模型写出来的也更稳。替换 0 处视为失败而不是「成功但没变」 —— 让模型知道
  * 它的正则是错的，而不是以为改完了。
  */
-export async function sedEdit(args: SedEditArgs): Promise<string> {
+/**
+ * 编译 sed 的正则。preview 与 run 共用 —— 校验逻辑只有一处。
+ */
+function buildSedRegex(args: SedEditArgs): { re: RegExp; transform: Transform } {
   const path = requirePath(args.path)
   const pattern = args.pattern ?? ''
   if (pattern === '') throw new ToolError('正则为空', 'EMPTY_PATTERN')
@@ -317,25 +341,16 @@ export async function sedEdit(args: SedEditArgs): Promise<string> {
   const flags = (args.flags ?? '').replace(/[^gimsuy]/g, '')
   const bad = (args.flags ?? '').split('').filter((f) => !ALLOWED_FLAGS.includes(f))
   if (bad.length > 0) {
-    throw new ToolError(
-      `不支持的标志 \`${bad.join('')}\`，可用的是 \`gimsuy\``,
-      'BAD_FLAGS',
-    )
+    throw new ToolError(`不支持的标志 \`${bad.join('')}\`，可用的是 \`gimsuy\``, 'BAD_FLAGS')
   }
 
   let re: RegExp
   try {
     re = new RegExp(pattern, flags)
   } catch (e) {
-    throw new ToolError(
-      `正则 \`${pattern}\` 无法编译：${(e as Error).message}`,
-      'BAD_PATTERN',
-    )
+    throw new ToolError(`正则 \`${pattern}\` 无法编译：${(e as Error).message}`, 'BAD_PATTERN')
   }
 
-  // 计数必须在预览里就能得到，所以在 transform 外面算一次再塞进去 ——
-  // transform 会被调用两次（预览一次、落盘一次），每次都重算计数是没问题的，
-  // 但报错信息要用同一次的数字。
   const transform: Transform = (original, file) => {
     const hits = countMatches(original, re)
     if (hits === 0) {
@@ -361,6 +376,29 @@ export async function sedEdit(args: SedEditArgs): Promise<string> {
     return next
   }
 
+  return { re, transform }
+}
+
+/** 正则替换 —— preview：开 diff。 */
+export async function previewSed(
+  args: SedEditArgs & { onDecide?: (accept: boolean) => void; toolUseId?: string },
+): Promise<unknown> {
+  const path = requirePath(args.path)
+  const { transform } = buildSedRegex(args)
+  await previewWith(path, transform, args.onDecide, args.toolUseId, 'Sed')
+  return { path, pattern: args.pattern ?? '', replacement: args.replacement ?? '' }
+}
+
+/**
+ * 用正则替换文件内容。审批在 preview，这里只管落盘。
+ *
+ * 用 JS 正则而不是 shell `sed` 的 `s/…/…/` 语法：跨平台、不用琢磨分隔符转义，
+ * 模型写出来的也更稳。替换 0 处视为失败而不是「成功但没变」 —— 让模型知道
+ * 它的正则是错的，而不是以为改完了。
+ */
+export async function sedEdit(args: SedEditArgs): Promise<string> {
+  const path = requirePath(args.path)
+  const { transform } = buildSedRegex(args)
   return applyEditWith(path, transform)
 }
 

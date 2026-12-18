@@ -302,9 +302,11 @@ class _Tool:
     namespace: str = ""
     chinese_name: str = ""
     group: str = ""
-    view_html: Optional[str] = None
+    #: 渲染模板组（jinja2）：args / args_label / result / preview / result_label
+    tpl: Optional[Dict[str, Any]] = None
     handler: Optional[Callable[..., Any]] = None
     preview_handler: Optional[Callable[..., Any]] = None
+    approve_handler: Optional[Callable[..., Any]] = None
 
     def payload(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {
@@ -318,11 +320,11 @@ class _Tool:
             out["chinese_name"] = self.chinese_name
         if self.group:
             out["group"] = self.group
-        if self.view_html:
-            out["view_html"] = self.view_html
         # 声明与实现同源：给了 preview 处理器就等于声明支持预览，不可能对不上
         if self.preview_handler is not None:
             out["preview"] = True
+        if self.tpl:
+            out["tpl"] = self.tpl
         return out
 
 
@@ -411,8 +413,9 @@ class Plugin:
         namespace: str = "",
         chinese_name: str = "",
         group: str = "",
-        view_html: Optional[str] = None,
         preview: Optional[Callable[..., Any]] = None,
+        approve: Optional[Callable[..., Any]] = None,
+        tpl: Optional[Dict[str, Any]] = None,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         """声明一个工具（模型主动调）。
 
@@ -432,10 +435,19 @@ class Plugin:
         分组不必改名。面板取第一段作标题，不写就回落到命名空间。
 
         `preview` 是**执行前预览**处理器，签名与主处理器相同。给了它就等于声明
-        本工具支持预览，系统只对需要审批的工具发起预览调用，把结果显示在确认
-        卡片上（典型用法：一个 diff）。**它必须无副作用** —— 用户可能最终拒绝，
-        也可能此后系统再也不调主处理器。算不出预览就 `raise ToolError(...)`：
-        系统一律当作「没有预览」，卡片退回显示原始参数，审批不受影响。
+        本工具支持预览，系统只对需要审批的工具发起预览调用。**返回值就是预览
+        数据**（任意 JSON），怎么渲染由 `tpl["preview"]` 决定。**它必须无副作用**
+        —— 用户可能最终拒绝，也可能此后系统再也不调主处理器。算不出预览就
+        `raise` 或返回 `None`：系统一律当作「没有预览」，卡片退回显示原始参数，
+        审批不受影响。
+
+        `approve` 是**插件侧审批**处理器（可选）。给了它就多出一条审批通道，与
+        宿主审批卡片**并行**、**先到先得**。返回 `True`/`False` 或
+        `{"approved": bool, "reason": str}`。不写也没关系 —— 宿主那条通道照常弹卡。
+
+        `tpl` 是渲染模板组（jinja2）—— 本工具自定义展示的**唯一**入口：
+        `{"preview": ..., "args": ..., "result": ..., "args_label": ..., "result_label": ...}`。
+        全部可选，没给的字段前端回落 JSON 展示。
         """
         _check_local_name("工具", name)
         _check_group(group)
@@ -452,9 +464,10 @@ class Plugin:
                 namespace=namespace,
                 chinese_name=chinese_name,
                 group=group,
-                view_html=view_html,
+                tpl=tpl,
                 handler=fn,
                 preview_handler=preview,
+                approve_handler=approve,
             )
             return fn
 
@@ -670,6 +683,8 @@ class Plugin:
                 result = await self._handle_invoke(params)
             elif method == "preview":
                 result = await self._handle_preview(params)
+            elif method == "tool.approval":
+                result = await self._handle_approval(params)
             else:
                 await self._send(
                     {
@@ -733,30 +748,15 @@ class Plugin:
         return _normalize_result(out)
 
     async def _handle_preview(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """执行前预览。参数与 `invoke` 相同，应答也同构。
+        """执行前预览：**返回值就是预览数据**（纯 JSON），交给工具的 `tpl.preview` 渲染。
 
-        与 `invoke` 的区别只有两处：**不发 `invoked` 事件**（这不是真执行），
-        失败照旧回 `ok: False` —— 系统把它读作「没有预览」，而不是错误。
+        与 `invoke` 的区别：**不发 `invoked` 事件**（这不是真执行），失败一律回
+        `{}` —— 系统读作「没有预览」，卡片退回显示原始参数，审批不受影响。
         """
         name = params.get("tool") or ""
         tool = self._tools.get(name)
-        if tool is None:
-            return {
-                "ok": False,
-                "error": {
-                    "code": "UNKNOWN_TOOL",
-                    "message": f"插件没有注册名为 {name!r} 的工具（清单可能不同步，重连即可重新报备）",
-                },
-            }
-        if tool.preview_handler is None:
-            # 系统只对声明了预览的工具发这个请求，走到这儿说明清单和实现对不上
-            return {
-                "ok": False,
-                "error": {
-                    "code": "NO_PREVIEW",
-                    "message": f"工具 {name!r} 没有实现预览",
-                },
-            }
+        if tool is None or tool.preview_handler is None:
+            return {}
 
         try:
             out = await _call_handler(
@@ -764,18 +764,54 @@ class Plugin:
                 params.get("input") or {},
                 ToolContext.from_wire(params.get("context")),
             )
-        except ToolError as exc:
-            return {"ok": False, "error": _error_payload(exc)}
-        except Exception as exc:  # noqa: BLE001 —— 预览失败只该让卡片退化，不该影响审批
+        except Exception:  # noqa: BLE001 —— 预览失败只该让卡片退化，不该影响审批
             log.exception("工具 %s 预览抛异常", name)
-            return {
-                "ok": False,
-                "error": {
-                    "code": "PLUGIN_INTERNAL",
-                    "message": f"插件内部错误：{type(exc).__name__}: {exc}",
-                },
-            }
-        return _normalize_result(out)
+            return {}
+        return {} if out is None else {"data": out}
+
+    async def _handle_approval(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """插件侧审批：与宿主审批卡片**并行**、**先到先得**。
+
+        没有 `approve` 处理器就回 `{}`（既不是同意也不是拒绝）—— 宿主读作
+        「这条通道没结果」，宿主卡片照常弹。
+        """
+        name = params.get("tool") or ""
+        tool = self._tools.get(name)
+        if tool is None or tool.approve_handler is None:
+            return {}
+
+        ctx = ToolContext.from_wire(params.get("context"))
+        # 第三个参数（预览数据）只在签名收得下时才传 —— 两参数的 `approve(input, ctx)`
+        # 写法同样合法。
+        extra: tuple = ()
+        try:
+            sig_params = list(inspect.signature(tool.approve_handler).parameters.values())
+            positional = [
+                p
+                for p in sig_params
+                if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+            ]
+            if len(positional) >= 3 or any(p.kind is p.VAR_POSITIONAL for p in sig_params):
+                extra = (params.get("preview"),)
+        except (TypeError, ValueError):
+            pass
+
+        try:
+            out = await _call_handler(
+                tool.approve_handler, params.get("input") or {}, ctx, *extra
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.exception("工具 %s 审批抛异常", name)
+            return {"approved": False, "reason": f"{type(exc).__name__}: {exc}"}
+
+        if isinstance(out, bool):
+            return {"approved": out}
+        if isinstance(out, dict):
+            res: Dict[str, Any] = {"approved": bool(out.get("approved"))}
+            if out.get("reason"):
+                res["reason"] = str(out["reason"])
+            return res
+        return {"approved": bool(out)}
 
     # ── 帧收发 ──────────────────────────────────────────────────────────────
 
@@ -861,16 +897,22 @@ async def _null_async_context():
     yield
 
 
-async def _call_handler(handler: Optional[Callable[..., Any]], input_: Any, ctx: ToolContext) -> Any:
+async def _call_handler(
+    handler: Optional[Callable[..., Any]],
+    input_: Any,
+    ctx: ToolContext,
+    *extra: Any,
+) -> Any:
     """调用工具的 handler。
 
     同步 handler **必须丢到线程里** —— 直接在 event loop 上跑会阻塞整条连接。
+    `extra` 只在 `approve` 处理器上用到（第三个参数：预览数据）。
     """
     if handler is None:
         return None
     if inspect.iscoroutinefunction(handler):
-        return await handler(input_, ctx)
-    return await asyncio.to_thread(handler, input_, ctx)
+        return await handler(input_, ctx, *extra)
+    return await asyncio.to_thread(handler, input_, ctx, *extra)
 
 
 def _error_payload(exc: ToolError) -> Dict[str, str]:

@@ -1,7 +1,7 @@
 {
-  "name": "agent-vscode",
-  "displayName": "Agent 编辑器桥",
-  "description": "把 VSCode 接成 agent 的外部插件：预览修改、在编辑器内审批、读取选区、执行命令",
+  "name": "lumina-vscode",
+  "displayName": "Lumina 编辑器桥",
+  "description": "把 VSCode 接成 Lumina 的外部插件：预览修改、在编辑器内审批、读取选区、执行命令",
   "version": "0.1.0",
   "publisher": "sunny",
   "license": "MIT",
@@ -15,24 +15,24 @@
   "contributes": {
     "commands": [
       {
-        "command": "agent.setToken",
-        "title": "Agent: 设置令牌"
+        "command": "lumina.setToken",
+        "title": "Lumina: 设置令牌"
       },
       {
-        "command": "agent.connect",
-        "title": "Agent: 连接到服务端"
+        "command": "lumina.connect",
+        "title": "Lumina: 连接到服务端"
       },
       {
-        "command": "agent.disconnect",
-        "title": "Agent: 断开连接"
+        "command": "lumina.disconnect",
+        "title": "Lumina: 断开连接"
       },
       {
-        "command": "agent.acceptPreview",
+        "command": "lumina.acceptPreview",
         "title": "接受修改",
         "icon": "$(check)"
       },
       {
-        "command": "agent.rejectPreview",
+        "command": "lumina.rejectPreview",
         "title": "拒绝修改",
         "icon": "$(close)"
       }
@@ -40,21 +40,21 @@
     "menus": {
       "editor/title": [
         {
-          "command": "agent.acceptPreview",
-          "when": "resourceScheme == agent-preview && agent.previewPending",
+          "command": "lumina.acceptPreview",
+          "when": "resourceScheme == lumina-preview && lumina.previewPending",
           "group": "navigation@1"
         },
         {
-          "command": "agent.rejectPreview",
-          "when": "resourceScheme == agent-preview && agent.previewPending",
+          "command": "lumina.rejectPreview",
+          "when": "resourceScheme == lumina-preview && lumina.previewPending",
           "group": "navigation@2"
         }
       ]
     },
     "configuration": {
-      "title": "Agent 编辑器桥",
+      "title": "Lumina 编辑器桥",
       "properties": {
-        "agent.url": {
+        "lumina.url": {
           "type": "string",
           "default": "ws://localhost:3000",
           "description": "服务端地址。WS 走 /api/plugin-ws，HTTP 走同源"
@@ -67,7 +67,7 @@
     "watch": "npm run build -- --watch"
   },
   "dependencies": {
-    "@lumina-harness/plugin": "^0.2.2",
+    "@lumina-harness/plugin": "0.1.0",
     "ws": "^8.23.1"
   },
   "devDependencies": {

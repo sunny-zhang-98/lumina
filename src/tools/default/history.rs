@@ -3,7 +3,7 @@
 //! 用途：参考真实参数长什么样，或挑几条当测试输入。
 //! 数据来自 `messages` 表里的 tool_use block，按时间从新到旧，最多 30 条。
 
-use crate::tools::{Tool, ToolDef};
+use crate::tools::{Tool, ToolDef, ToolTpl};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -29,10 +29,14 @@ tool 填内部名（如 fs.run_command）。用于参考真实参数长什么样
             },
             "required": ["tool"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">查询</span><span>{{ tool }}</span><span style="color:var(--ds-text-dim)">的历史调用参数</span></div>"#
-            .into(),
-        params_text: "查询 {{ tool }} 的历史调用参数".into(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">查询</span><span>{{ tool }}</span><span style="color:var(--ds-text-dim)">的历史调用参数</span></div>"#
+                    .into(),
+            ),
+            args_label: Some("查询 {{ tool }} 的历史调用参数".into()),
+            ..Default::default()
+        },
     }
 }
 

@@ -19,19 +19,42 @@ export interface EditFileArgs {
 }
 
 /** 打开 diff 时用的虚拟文档 scheme，避免污染真实文件。 */
-const PREVIEW_SCHEME = 'agent-preview'
+const PREVIEW_SCHEME = 'lumina-preview'
 
-let previewSeq = 0
+/** 调试用日志（「输出」面板 → Lumina）。 */
+const out = vscode.window.createOutputChannel('Lumina 预览')
+function log(...args: unknown[]): void {
+  out.appendLine(`${new Date().toISOString().slice(11, 23)}  ${args.map((a) => JSON.stringify(a)).join(' ')}`)
+}
 
-/** 等用户点「接受/拒绝」的最长时间。必须小于宿主侧声明的 `invokeTimeoutMs`。 */
-const APPROVE_TIMEOUT_MS = 600_000
+/**
+ * 预览用的虚拟文档 URI —— **唯一**的组装入口。
+ *
+ * query 带 `tool=<tool_use_id>`：它是这次预览的唯一标识（同一条审批重复 preview
+ * 得到同一个 URI，VS Code 复用同一个文档/tab）。`path` 默认沿用原文件路径；
+ * 新建文件预览要改 tab 标题时传 `path`（普通文本 tab 的标题 = path 的 basename）。
+ */
+function previewUri(uri: vscode.Uri, toolUseId?: string, path?: string): vscode.Uri {
+  return uri.with({
+    scheme: PREVIEW_SCHEME,
+    query: `tool=${encodeURIComponent(toolUseId ?? '')}`,
+    path: path ?? uri.path,
+  })
+}
 
 interface PendingPreview {
-  resolve: (accept: boolean) => void
+  /**
+   * 用户点了「接受 / 拒绝」时调它。
+   *
+   * 目标是把**决定**送出去（`/api/chat/approve`）；`preview()` 本身不等待 ——
+   * 它只负责把界面弹出来，用户点按钮是之后的事。
+   */
+  onDecide: (accept: boolean) => void
   /** 预览两侧 URI 的字符串形式，反查时两边都要比。 */
   left: string
   right: string
-  timer: NodeJS.Timeout
+  /** 这条预览对应的工具调用 id（宿主 `tool_use_id`）。宿主先定了要关界面时用它找。 */
+  toolUseId?: string
 }
 
 /** key 为左侧 URI 的字符串。 */
@@ -117,67 +140,102 @@ export function replaceOnce(old: string, next: string): Transform {
  * （面板每次刷新都会重新问），每次得到同样的结果。
  */
 export async function previewEdit(args: EditFileArgs): Promise<{ left: string; right: string }> {
-  return previewWith(args.file, replaceOnce(args.old_string, args.new_string))
+  return previewWith(args.file, replaceOnce(args.old_string, args.new_string), undefined, undefined, 'Edit')
 }
 
 /**
- * 通用预览：按 `transform` 算出改后全文，在编辑器里开 diff。
+ * 预览 = 发起审批：开 diff，并登记成一条「待决定」，diff 标题栏出现接受/拒绝。
  *
  * **无副作用** —— 只建虚拟文档、只开编辑器，不写盘。用户可以反复触发预览
  * （面板每次刷新都会重新问），每次得到同样的结果。
+ *
+ * `onDecide` 在用户点「接受 / 拒绝」（或关掉页签 = 拒绝）时被调一次 ——
+ * 由调用方把它转成 `POST /api/chat/approve`。`preview` 自身不等这个决定。
  */
 export async function previewWith(
   path: string,
   transform: Transform,
+  onDecide?: (accept: boolean) => void,
+  toolUseId?: string,
+  toolLabel?: string,
 ): Promise<{ left: string; right: string }> {
   const uri = resolvePath(path)
   const original = await readText(path)
   const updated = transform(original!, path)
 
-  const seq = ++previewSeq
   // 左侧用**真实文件**：diff 里点「转到文件」能落到原文件上，用户也能直接编辑它。
   // 右侧是本插件的虚拟文档（改后内容），只读、随这次预览存活。
   const left = uri
-  const right = uri.with({
-    scheme: PREVIEW_SCHEME,
-    query: `seq=${seq}&side=after`,
-    path: uri.path,
-  })
+  const right = previewUri(uri, toolUseId)
   beforeDocs.set(right.toString(), updated)
 
+  log('previewWith', path, 'left=', left.toString(), 'right=', right.toString())
   await vscode.commands.executeCommand(
     'vscode.diff',
     left,
     right,
-    `预览：${path}（未保存）`,
+    `${toolLabel ?? '预览'}：${path}（未保存）`,
     // `preview: false` 是必须的：预览编辑器会被「在同一组里打开别的文件」直接
     // 顶掉，用户点一下项目树里别的文件，diff 就没了，而审批还在等 —— 表现为
     // 「页签自己消失，只能等超时」。常驻页签不会被顶替。
     { preview: false },
   )
+  log('diff 已执行，tabs=', vscode.window.tabGroups.all.flatMap((g) => g.tabs.length))
 
-  return { left: left.toString(), right: right.toString() }
+  // 登记为待决定：标题栏的「接受 / 拒绝」按钮据此出现（when 条件看
+  // `lumina.previewPending`）。
+  //
+  // **key 用右侧（虚拟文档）**，不用左侧 —— 左侧是**真实文件**的 URI，对同一个
+  // 文件反复预览时它是同一个 key，后一次会把前一次的登记覆盖掉（同一条 diff
+  // 只能认一个决定）。右侧带 `tool=`，唯一。
+  const leftStr = left.toString()
+  const rightStr = right.toString()
+  pending.set(rightStr, {
+    onDecide: (accept) => onDecide?.(accept),
+    left: leftStr,
+    right: rightStr,
+    toolUseId,
+  })
+  await vscode.commands.executeCommand('setContext', 'lumina.previewPending', true)
+
+  return { left: leftStr, right: rightStr }
 }
 
 /**
- * 等用户点「接受/拒绝」。10 分钟无人操作按拒绝处理。
+ * 新建文件的预览：**一个单独的标签页**（不做左右对比 —— 左边没有东西可比）。
  *
- * 宿主声明了 `invokeTimeoutMs: 600000`，这个 timer 必须不大于它 ——
- * 否则会先被宿主判超时，插件这边还在傻等。
+ * 用一个虚拟文档展示要写入的内容，标题栏同样出现「接受 / 拒绝」，登记方式与
+ * `previewWith` 一致。
  */
-async function waitForDecision(left: string, right: string): Promise<boolean> {
-  const promise = new Promise<boolean>((resolve) => {
-    const timer = setTimeout(() => {
-      pending.delete(left)
-      void vscode.commands.executeCommand('setContext', 'agent.previewPending', false)
-      resolve(false)
-    }, APPROVE_TIMEOUT_MS)
-    pending.set(left, { resolve, left, right, timer })
+export async function previewNewFile(
+  path: string,
+  content: string,
+  onDecide?: (accept: boolean) => void,
+  toolUseId?: string,
+  toolLabel?: string,
+): Promise<{ left: string; right: string }> {
+  const uri = resolvePath(path)
+  // 新建预览是**普通文本 tab**（不是 diff），标题来自 URI 的 basename —— 所以
+  // 把工具名拼在文件名前面，tab 上才看得出是哪个工具发起的。
+  const labeledPath = toolLabel ? uri.path.replace(/([^/]*)$/, (m) => `${toolLabel}: ${m}`) : undefined
+  const doc = previewUri(uri, toolUseId, labeledPath)
+  beforeDocs.set(doc.toString(), content)
+  log('previewNewFile', path, 'doc=', doc.toString())
+
+  await vscode.window.showTextDocument(doc, { preview: false })
+  log('showTextDocument 已执行，tabs=', vscode.window.tabGroups.all.flatMap((g) => g.tabs.length))
+
+  const docStr = doc.toString()
+  // 两侧都记成这个 URI：`lookupPending` 比 `entry.right`，而这里没有左右之分。
+  pending.set(docStr, {
+    onDecide: (accept) => onDecide?.(accept),
+    left: docStr,
+    right: docStr,
+    toolUseId,
   })
-  await vscode.commands.executeCommand('setContext', 'agent.previewPending', true)
-  const accept = await promise
-  await vscode.commands.executeCommand('setContext', 'agent.previewPending', false)
-  return accept
+  await vscode.commands.executeCommand('setContext', 'lumina.previewPending', true)
+
+  return { left: docStr, right: docStr }
 }
 
 /** 按 URI 找待确认项 —— 用户可能激活左侧（原文件）也可能右侧（修改后）。 */
@@ -194,9 +252,25 @@ function lookupPending(uriStr: string): [string, PendingPreview] | undefined {
 }
 
 function settle(key: string, entry: PendingPreview, accept: boolean): void {
-  clearTimeout(entry.timer)
   pending.delete(key)
-  entry.resolve(accept)
+  void vscode.commands.executeCommand('setContext', 'lumina.previewPending', pending.size > 0)
+  closePreviewTabs(entry)
+  entry.onDecide(accept)
+}
+
+/**
+ * 关掉这条预览的标签页（审批定了就收界面）。
+ *
+ * 只按 **pending 的 key**（右侧虚拟文档 URI，含 `tool=`，唯一）找 tab。
+ * 不比对 left —— 那是真实文件 URI，会把用户或 agent 开着的同名真实文件标签页
+ * 一起关掉（`Document has been closed` 就是这么来的）。
+ */
+function closePreviewTabs(entry: PendingPreview): void {
+  for (const group of vscode.window.tabGroups.all) {
+    for (const tab of group.tabs) {
+      if (urisOfTab(tab).includes(entry.right)) void vscode.window.tabGroups.close(tab)
+    }
+  }
 }
 
 /** 标题栏「接受」命令。 */
@@ -209,6 +283,27 @@ export function acceptPreview(): void {
 export function rejectPreview(): void {
   const hit = findPendingFromTabs()
   if (hit) settle(hit[0], hit[1], false)
+}
+
+/**
+ * 外部（宿主已经决定了，比如宿主卡片点了确认）把这条预览收掉。
+ *
+ * 只关界面对应的登记，**不再**回调 `onDecide` —— 决定已经有人做了，
+ * 再发一次会得到 `duplicated: true`（无意义）。
+ */
+export function closePreviewBy(toolUseId: string): void {
+  const hit = findPendingByToolUseId(toolUseId)
+  if (!hit) return
+  pending.delete(hit[0])
+  void vscode.commands.executeCommand('setContext', 'lumina.previewPending', pending.size > 0)
+  closePreviewTabs(hit[1])
+}
+
+function findPendingByToolUseId(toolUseId: string): [string, PendingPreview] | undefined {
+  for (const [key, entry] of pending) {
+    if (entry.toolUseId === toolUseId) return [key, entry]
+  }
+  return undefined
 }
 
 /**
@@ -227,12 +322,6 @@ function findPendingFromTabs(): [string, PendingPreview] | undefined {
     }
   }
 
-  // 活动页签不是这次的预览（用户切走了）——但只要有且只有一个待确认项，
-  // 点「接受/拒绝」的意图就无歧义，仍然处理它。
-  if (pending.size === 1) {
-    const [key, entry] = pending.entries().next().value!
-    return [key, entry]
-  }
   return undefined
 }
 
@@ -279,15 +368,17 @@ export async function applyEdit(args: EditFileArgs): Promise<string> {
   return applyEditWith(args.file, replaceOnce(args.old_string, args.new_string))
 }
 
-/** 通用落盘：预览 → 等用户点按钮 → 写回编辑器。 */
-export async function applyEditWith(path: string, transform: Transform): Promise<string> {
-  // 插件自审：先开 diff，再等用户在标题栏点按钮
-  const { left, right } = await previewWith(path, transform)
-  const accept = await waitForDecision(left, right)
-  if (!accept) {
-    throw new ToolError('用户拒绝了对该文件的修改', 'USER_REJECTED')
-  }
-
+/**
+ * 落盘：**审批已经在 preivew 阶段完成了**，这里只管写。
+ *
+ * 用 `WorkspaceEdit` 而不是 `fs.writeFile`：编辑器里的文档可能是脏的（用户有
+ * 未保存修改），直接写盘会让用户那部分修改丢失，或者产生「磁盘变了但编辑器没变」
+ * 的分裂。
+ */
+export async function applyEditWith(
+  path: string,
+  transform: Transform,
+): Promise<string> {
   const uri = resolvePath(path)
   const original = await readText(path)
   // 再算一遍而不是复用预览的产物：预览与落盘之间用户可能改过文件，
@@ -304,14 +395,6 @@ export async function applyEditWith(path: string, transform: Transform): Promise
     throw new ToolError(`无法修改 \`${path}\`，文件可能在别处被改过或只读`, 'EDIT_FAILED')
   }
   await doc.save()
-
-  // 落盘后关掉 diff 预览页签，避免残留
-  for (const tab of vscode.window.tabGroups.all.flatMap((g) => g.tabs)) {
-    const input = tab.input as { modified?: vscode.Uri; original?: vscode.Uri }
-    if (input?.modified?.toString() === right || input?.original?.toString() === left) {
-      void vscode.window.tabGroups.close(tab)
-    }
-  }
 
   return `已修改 ${path}：${summarize(original!, updated)}`
 }

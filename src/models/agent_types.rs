@@ -299,7 +299,7 @@ pub enum SseEvent {
         /// 工具结果里附带的图片（`fs.read_image` 等）。空数组时字段被跳过。
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<ImagePayload>,
-        /// 结果型富渲染描述符（如插件的自定义视图）。缺省时前端回退到 result_html 模板。
+        /// 结果型富渲染描述符（如插件的自定义视图）。缺省时前端回退到 `tpl.result` 模板。
         #[serde(skip_serializing_if = "Option::is_none")]
         render: Option<ToolRender>,
         /// 工具**未成功执行**（被拒 / 中断）时为 `true`。前端据此把该工具显示为
@@ -317,16 +317,17 @@ pub enum SseEvent {
         id: String,
         name: String,
         input: Value,
-        /// 预览的一行摘要（工具说「假如执行会怎样」）。没有预览时为 `None`。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        summary: Option<String>,
-        /// 预览的富视图，前端塞进沙箱 iframe 渲染。没有预览时为 `None`。
+        /// ① 步 `preview` 拿到的**预览数据**（纯 JSON）。前端拿它配
+        /// `ToolDef.tpl.preview` 渲染；没有模板就按 JSON 展示。
+        ///
+        /// 没有预览（工具没实现 / 插件离线 / 超时）时为 `None` —— 审批照常走，
+        /// 卡片退回显示原始参数。
         ///
         /// **只在本次事件里存在** —— 预览不进 DB（工具历史里存的是原始参数，
-        /// 效果是运行时的、可重新问插件要的）。所以刷新页面后前端得重新取一次，
+        /// 效果是运行时的、可重新问工具要）。所以刷新页面后前端得重新取一次，
         /// 见 `GET /api/preview`。
         #[serde(skip_serializing_if = "Option::is_none")]
-        render: Option<ToolRender>,
+        preview_data: Option<Value>,
         /// 工具策略强制转人工时给出的理由（如「删除操作必须确认」）。
         /// 角色本来就需审批、或用户自己设成 ask 时为空。
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -334,6 +335,17 @@ pub enum SseEvent {
         /// 危险操作（danger 策略命中 risky）。前端渲染红色警报卡片。
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         danger: bool,
+    },
+    /// 这次审批**已经被某一侧决定了**（宿主点了按钮，或插件回了 `tool.approval`）。
+    ///
+    /// 双通道并行、先到先得 —— 这条事件让**另一侧**收起自己的卡片：
+    /// 用户已经点过确认了，插件那边就别再弹了（反之亦然）。
+    #[serde(rename = "tool_approval_settled")]
+    ToolApprovalSettled {
+        tool_use_id: String,
+        approved: bool,
+        /// 谁做的决定：`"host"`（宿主卡片）或 `"plugin"`（插件的 `tool.approval`）。
+        by: String,
     },
     /// 插件实例上线 / 离线 / 改名。前端面板据此实时更新，不必轮询 `/api/plugins`。
     ///

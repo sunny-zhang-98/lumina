@@ -374,7 +374,7 @@ const ASSISTANT_EDGE: usize = 200;
 /// 把一轮消息压成一段「工具简写」文本（summarize 动作 / 窗口简写层）。
 ///
 /// 纯规则变换，不调模型：留完整的用户意图、调用了哪些工具（按工具的
-/// `params_text` 渲染成一句人话），以及助手首个文本的开头与结尾各一段。
+/// `tpl.args_label` 渲染成一句人话），以及助手首个文本的开头与结尾各一段。
 fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
     let mut intent = String::new();
     let mut tools: Vec<String> = Vec::new();
@@ -424,13 +424,13 @@ fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
 /// 一次工具调用压成一行：`fs.read_file: 读取 src/main.rs`。
 ///
 /// 前缀是 **API 名**（下划线，和 `tool_use` 里写的、`tool_list` 报的同一套）。
-/// 模板取工具自己的 `params_text`，语法与前端 `toolTemplate.ts` 同源
+/// 模板取工具自己的 `tpl.args_label`，语法与前端 `toolTemplate.ts` 同源
 /// （`{{ var }}` + `{% if var %}`）；没有模板或渲染失败就只留工具名。
 fn render_tool_call(registry: &ToolRegistry, api_name: &str, input: &Value) -> String {
     let Some(tool) = registry.lookup_by_api_name(api_name) else {
         return api_name.to_string();
     };
-    let template = &tool.def().params_text;
+    let template = tool.def().tpl.args_label.as_deref().unwrap_or("");
     if template.trim().is_empty() {
         return api_name.to_string();
     }
@@ -440,7 +440,7 @@ fn render_tool_call(registry: &ToolRegistry, api_name: &str, input: &Value) -> S
     }
 }
 
-/// 用 tera 渲染 `params_text`。模板写错不该让整轮简写失败，出错就退回工具名。
+/// 用 tera 渲染 `tpl.args_label`。模板写错不该让整轮简写失败，出错就退回工具名。
 fn render_params_text(template: &str, input: &Value) -> Option<String> {
     let mut ctx = tera::Context::new();
     if let Some(obj) = input.as_object() {

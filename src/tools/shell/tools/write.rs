@@ -19,7 +19,8 @@
 //! 执行时暂存里必然是空的。
 
 use super::{delta, read_optional, require_bool, require_str, Change, Preview};
-use crate::tools::shell::{preview_outcome, Sandbox};
+use crate::plugins::protocol::ToolTpl;
+use crate::tools::shell::Sandbox;
 use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -111,9 +112,15 @@ impl Tool for WriteFile {
                 },
                 "required": ["path", "content"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">写入</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
-            params_text: "写入 {{ path }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                preview: Some(crate::tools::shell::DIFF_PREVIEW_TPL.to_string()),
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">写入</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#
+                        .into(),
+                ),
+                args_label: Some("写入 {{ path }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -129,11 +136,11 @@ impl Tool for WriteFile {
         Ok(ToolOutcome::text(text))
     }
 
-    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<ToolOutcome> {
+    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<Value> {
         let sandbox = super::sandbox_of(ctx).ok()?;
         let pv = plan_write_file(&sandbox, &input).ok()??;
         ctx.staging.put(&ctx.tool_use_id, change_of(&pv));
-        Some(preview_outcome(pv))
+        Some(pv.to_json())
     }
 }
 
@@ -222,9 +229,18 @@ impl Tool for EditFile {
                 },
                 "required": ["path", "old_string", "new_string"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">编辑</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
-            params_text: "编辑 {{ path }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                preview: Some(crate::tools::shell::DIFF_PREVIEW_TPL.to_string()),
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem">
+  <span style="color:var(--ds-text-dim)">编辑</span>
+  <code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code>
+</div>"#
+                        .into(),
+                ),
+                args_label: Some("编辑 {{ path }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -240,11 +256,11 @@ impl Tool for EditFile {
         Ok(ToolOutcome::text(text))
     }
 
-    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<ToolOutcome> {
+    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<Value> {
         let sandbox = super::sandbox_of(ctx).ok()?;
         let pv = plan_edit_file(&sandbox, &input).ok()??;
         ctx.staging.put(&ctx.tool_use_id, change_of(&pv));
-        Some(preview_outcome(pv))
+        Some(pv.to_json())
     }
 }
 
@@ -291,9 +307,15 @@ impl Tool for CreateFile {
                 },
                 "required": ["path"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">新建</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
-            params_text: "新建 {{ path }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                preview: Some(crate::tools::shell::DIFF_PREVIEW_TPL.to_string()),
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">新建</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#
+                        .into(),
+                ),
+                args_label: Some("新建 {{ path }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -309,12 +331,13 @@ impl Tool for CreateFile {
         Ok(ToolOutcome::text(text))
     }
 
-    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<ToolOutcome> {
+    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<Value> {
         let sandbox = super::sandbox_of(ctx).ok()?;
         let pv = plan_create_file(&sandbox, &input).ok()??;
         ctx.staging.put(&ctx.tool_use_id, change_of(&pv));
-        Some(preview_outcome(pv))
+        Some(pv.to_json())
     }
+
 }
 
 // ── delete_file ───────────────────────────────────────────────────────────
@@ -356,9 +379,15 @@ impl Tool for DeleteFile {
                 },
                 "required": ["path"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">删除</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
-            params_text: "删除 {{ path }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                preview: Some(crate::tools::shell::DIFF_PREVIEW_TPL.to_string()),
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">删除</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#
+                        .into(),
+                ),
+                args_label: Some("删除 {{ path }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -374,12 +403,13 @@ impl Tool for DeleteFile {
         Ok(ToolOutcome::text(text))
     }
 
-    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<ToolOutcome> {
+    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<Value> {
         let sandbox = super::sandbox_of(ctx).ok()?;
         let pv = plan_delete_file(&sandbox, &input).ok()??;
         ctx.staging.put(&ctx.tool_use_id, change_of(&pv));
-        Some(preview_outcome(pv))
+        Some(pv.to_json())
     }
+
 }
 
 /// 从一次 `Preview` 里取出 `Change` 存进暂存区。
@@ -404,7 +434,7 @@ fn change_of(pv: &Preview) -> Change {
 mod tests {
     use super::*;
 
-    use crate::tools::{ApprovalMode, ToolContext};
+    use crate::tools::ToolContext;
     use std::path::PathBuf;
 
     /// 一个指向临时目录的 ToolContext。沙箱根就是它。
@@ -645,7 +675,10 @@ mod tests {
             .preview(json!({"path":"a.txt"}), &c)
             .await
             .expect("删除也要有预览");
-        assert!(pv.render.is_some(), "预览要能渲染出被删的内容");
+        assert!(
+            pv["lines"].as_array().is_some_and(|l| !l.is_empty()),
+            "预览要能渲染出被删的内容: {pv}"
+        );
 
         run(&DeleteFile, &c, json!({"path":"a.txt"})).await.unwrap();
         assert!(!d.join("a.txt").exists());
@@ -702,49 +735,62 @@ mod tests {
         assert!(e.contains("..") || e.contains("启动目录"), "{e}");
     }
 
-    // ── 渲染 ──────────────────────────────────────────────────────────────
+    // ── 预览数据 / 模板 ────────────────────────────────────────────────────
 
-    /// 预览要能塞进 `default-src 'none'` 的沙箱 iframe：不许有任何外链。
+    /// 预览数据里是 **diff 行**，不是 HTML；HTML 交给模板去拼。
     #[tokio::test]
-    async fn preview_html_is_self_contained() {
-        let (c, _d) = ctx("html", "t1");
-        std::fs::write(
-            std::path::Path::new(c.workspace_root.as_ref().unwrap()).join("a.txt"),
-            "old\n",
-        )
-        .unwrap();
+    async fn preview_data_is_diff_rows_not_html() {
+        let (c, _d) = ctx("rows", "t1");
+        let root = std::path::Path::new(c.workspace_root.as_ref().unwrap());
+        std::fs::write(root.join("a.txt"), "old\n").unwrap();
+
         let pv = WriteFile
-            .preview(
-                json!({"path":"a.txt","content":"<script>alert(1)</script>\n"}),
-                &c,
-            )
+            .preview(json!({"path":"a.txt","content":"new\n"}), &c)
             .await
             .unwrap();
-        let html = match pv.render {
-            Some(crate::tools::ToolRender::View { html, .. }) => html,
-            _ => panic!("写工具的预览必须是 View 渲染"),
-        };
-        assert!(html.contains("<style>"), "样式必须内联");
+        assert_eq!(pv["kind"], "change");
+        assert_eq!(pv["path"], "a.txt");
+        assert_eq!(pv["ins"], 1);
+        assert_eq!(pv["del"], 1);
+        let lines = pv["lines"].as_array().unwrap();
+        assert!(lines
+            .iter()
+            .any(|l| l["cls"] == "del" && l["text"] == "old"));
+        assert!(lines
+            .iter()
+            .any(|l| l["cls"] == "ins" && l["text"] == "new"));
+        assert!(pv.get("html").is_none(), "预览数据里不该有 HTML");
+    }
+
+    /// diff 模板要自包含（沙箱 `default-src 'none'`：不许外链、样式内联），
+    /// 而且要真的用得上 `{% for %}` 遍历行。
+    #[test]
+    fn diff_template_is_self_contained_and_iterates_rows() {
+        let t = Tool::tpl(&WriteFile)
+            .preview
+            .expect("写工具必须有 diff 模板");
+        assert!(t.contains("<style>"), "样式必须内联");
         for bad in ["src=\"http", "href=\"http", "<script"] {
-            assert!(!html.contains(bad), "不该出现 `{bad}`：{html}");
+            assert!(!t.contains(bad), "不该出现 `{bad}`");
         }
-        assert!(
-            !html.contains("<script>alert"),
-            "文件内容里的标签必须被转义"
-        );
+        assert!(t.contains("{% for row in lines %}"), "要遍历 diff 行");
+        assert!(t.contains("{{ row.cls }}"), "行类型直接当类名用");
     }
 
     // ── 元信息 ────────────────────────────────────────────────────────────
 
-    /// 每个写工具都要有预览、默认走宿主审批。
-    /// `approval_mode` 若误改成 Plugin，宿主就不弹卡片了 —— 写操作静默落盘。
+    /// 每个写工具都要有预览模板与单行参数模板 —— 缺了卡片就只剩一坨 JSON。
     #[test]
-    fn write_tools_declare_preview_and_host_approval() {
+    fn write_tools_declare_preview_tpl_and_params_text() {
         fn assert_ok<T: Tool>(t: &T) {
-            assert_eq!(t.approval_mode(), ApprovalMode::Host, "{}", t.def().name);
             assert!(
-                !t.def().params_text.is_empty(),
-                "{} 缺 params_text",
+                t.tpl().preview.is_some(),
+                "{} 缺 tpl.preview",
+                t.def().name
+            );
+            assert!(
+                t.tpl().args_label.is_some(),
+                "{} 缺 tpl.args_label",
                 t.def().name
             );
         }

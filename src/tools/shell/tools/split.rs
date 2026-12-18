@@ -14,7 +14,8 @@
 //! - 多个块指向同一路径时，按出现顺序**追加合并**（不是覆盖）。
 //! - 目标路径相对工作目录解析，且不许越出沙箱。
 
-use super::{require_str, Note, Preview};
+use super::require_str;
+use crate::plugins::protocol::ToolTpl;
 use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -101,9 +102,15 @@ impl Tool for SplitFile {
                 },
                 "required": ["path"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">拆分</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
-            params_text: "拆分 {{ path }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                preview: Some(SPLIT_PREVIEW_TPL.to_string()),
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">拆分</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#
+                        .into(),
+                ),
+                args_label: Some("拆分 {{ path }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -113,9 +120,9 @@ impl Tool for SplitFile {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    /// 会改源文件、写目标文件 —— 是写操作，要过审批。用 `Note` 预览（而不是 diff）：
-    /// 「一份文件变多份」用单文件 diff 表达不了，列清单更清楚。
-    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<ToolOutcome> {
+    /// 会改源文件、写目标文件 —— 是写操作，要过审批。
+    /// 预览数据里是「一份文件 → 多份」的清单（模板排版成表）。
+    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<Value> {
         let sandbox = super::sandbox_of(ctx).ok()?;
         let raw = input["path"].as_str()?;
         let src_abs = sandbox.resolve(raw).ok()?;
@@ -126,52 +133,23 @@ impl Tool for SplitFile {
 
         // 清单：源文件（截短后剩几行）+ 每个目标（几行）。目标路径也要过一遍沙箱，
         // 越界就在预览阶段报错 —— 别等点了「确认」才说路径不合法。
-        let mut rows = vec![format!(
-            "<tr><td class='src'>{}</td><td>截短为 {} 行</td></tr>",
-            esc(&src_display),
-            kept.lines().count()
-        )];
+        let mut parts = Vec::new();
         for (path, body) in &targets {
             let shown = sandbox.resolve_preview(path).ok()?;
-            rows.push(format!(
-                "<tr><td>{}</td><td>{} 行</td></tr>",
-                esc(&sandbox.display(&shown)),
-                body.lines().count()
-            ));
+            parts.push(json!({
+                "path": sandbox.display(&shown),
+                "lines": body.lines().count(),
+            }));
         }
 
-        let html = format!(
-            r#"<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-:root {{ color-scheme: light dark; }}
-body {{ margin:0; font:13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        background:#fff; color:#1f2328; }}
-.hd {{ padding:8px 12px; border-bottom:1px solid #d0d7de; background:#f6f8fa; color:#57606a; }}
-table {{ border-collapse:collapse; width:100%; }}
-td {{ padding:6px 12px; border-bottom:1px solid #d0d7de; word-break:break-all; }}
-td:last-child {{ text-align:right; color:#57606a; white-space:nowrap; }}
-td.src {{ font-weight:600; }}
-.warn {{ padding:8px 12px; background:#fff8c5; border-top:1px solid #d0d7de; color:#57606a; }}
-@media (prefers-color-scheme: dark) {{
-  body {{ background:#0d1117; color:#e6edf3; }}
-  .hd, .warn {{ background:#161b22; border-color:#30363d; }}
-  td {{ border-color:#30363d; }}
-}}
-</style></head>
-<body>
-<div class="hd">拆分 {src} → {n} 个文件</div>
-<table>{rows}</table>
-<div class="warn">预览不改动任何文件。批准后源文件被就地截短，目标文件被写入/覆盖。</div>
-</body></html>"#,
-            src = esc(&src_display),
-            n = targets.len(),
-            rows = rows.join(""),
-        );
-
-        Some(crate::tools::shell::preview_outcome(Preview::Note(Note {
-            summary: format!("拆分 {src_display} → {} 个文件", targets.len()),
-            html,
-        })))
+        Some(json!({
+            "kind": "split",
+            "summary": format!("拆分 {src_display} → {} 个文件", targets.len()),
+            "source": src_display,
+            "kept_lines": kept.lines().count(),
+            "count": targets.len(),
+            "targets": parts,
+        }))
     }
 
     async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
@@ -211,12 +189,29 @@ td.src {{ font-weight:600; }}
     }
 }
 
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+/// `split_file` 的预览模板：源文件 + 每个目标各一行（`{% for t in targets %}`）。
+const SPLIT_PREVIEW_TPL: &str = r#"<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+:root { color-scheme: light dark; }
+body { margin:0; font:13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        background:#fff; color:#1f2328; }
+.hd { padding:8px 12px; border-bottom:1px solid #d0d7de; background:#f6f8fa; color:#57606a; }
+table { border-collapse:collapse; width:100%; }
+td { padding:6px 12px; border-bottom:1px solid #d0d7de; word-break:break-all; }
+td:last-child { text-align:right; color:#57606a; white-space:nowrap; }
+td.src { font-weight:600; }
+.warn { padding:8px 12px; background:#fff8c5; border-top:1px solid #d0d7de; color:#57606a; }
+@media (prefers-color-scheme: dark) {
+  body { background:#0d1117; color:#e6edf3; }
+  .hd, .warn { background:#161b22; border-color:#30363d; }
+  td { border-color:#30363d; }
 }
+</style></head>
+<body>
+<div class="hd">拆分 {{ source }} → {{ count }} 个文件</div>
+<table><tr><td class="src">{{ source }}</td><td>截短为 {{ kept_lines }} 行</td></tr>{% for t in targets %}<tr><td>{{ t.path }}</td><td>{{ t.lines }} 行</td></tr>{% endfor %}</table>
+<div class="warn">预览不改动任何文件。批准后源文件被就地截短，目标文件被写入/覆盖。</div>
+</body></html>"#;
 
 #[cfg(test)]
 mod tests {
@@ -345,7 +340,8 @@ mod tests {
             .preview(json!({"path":"src.rs"}), &c)
             .await
             .expect("拆分必须有预览");
-        assert!(pv.render.is_some());
+        assert_eq!(pv["kind"], "split");
+        assert!(pv["targets"].as_array().is_some_and(|t| !t.is_empty()));
         assert_eq!(
             std::fs::read_to_string(d.join("src.rs")).unwrap(),
             src,

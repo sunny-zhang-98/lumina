@@ -2,7 +2,7 @@
 
 use super::{str_arg, PolicyCtx};
 use crate::tools::sopctx::{check_policy_key, SopTarget};
-use crate::tools::{lua, Tool, ToolContext, ToolDef, ToolOutcome};
+use crate::tools::{lua, Tool, ToolContext, ToolDef, ToolOutcome, ToolTpl};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -19,10 +19,13 @@ fn def() -> ToolDef {
             "properties": {"key": {"type": "string", "description": "要跑测试的策略 key（policy.list_policies 可查）"}},
             "required": ["key"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">跑测试</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
-            .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">跑测试</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 

@@ -4,7 +4,7 @@
 //! `(无匹配文件)` / `(无匹配结果)` 文案都保留，因为模型见过它们。
 
 use super::require_str;
-use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
+use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolTpl};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -27,9 +27,14 @@ impl Tool for Glob {
                 },
                 "required": ["pattern"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">匹配</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ pattern }}</code></div>"#.into(),
-            params_text: "查找 {{ pattern }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">匹配</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ pattern }}</code></div>"#
+                        .into(),
+                ),
+                args_label: Some("查找 {{ pattern }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -206,13 +211,19 @@ impl Tool for Grep {
                     "directory": { "type": "string", "description": "搜索的根目录路径（相对工作目录）" },
                     "pattern": { "type": "string", "description": "正则表达式匹配模式" },
                     "include": { "type": "string", "description": "可选的文件过滤 glob，如 \"*.rs\" 或 \"*.{rs,toml}\"" },
-                    "max_results": { "type": "integer", "description": "最大返回结果数，默认 100" }
+                    "max_results": { "type": "integer", "description": "最大返回结果数，默认 100" },
+                    "git_ignore": { "type": "boolean", "description": "是否按 .gitignore 排除文件，默认 true" }
                 },
                 "required": ["directory", "pattern"]
             }),
-            params_html: r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem"><div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">搜索</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ pattern }}</code></div><div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">目录</span><span>{{ directory }}</span>{% if include %}<span style="color:var(--ds-text-soft)">{{ include }}</span>{% endif %}</div></div>"#.into(),
-            params_text: "在 {{ directory }} 里搜 {{ pattern }}{% if include %}（{{ include }}）{% endif %}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                args: Some(
+                    r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem"><div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">搜索</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ pattern }}</code></div><div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">目录</span><span>{{ directory }}</span>{% if include %}<span style="color:var(--ds-text-soft)">{{ include }}</span>{% endif %}</div></div>"#
+                        .into(),
+                ),
+                args_label: Some("在 {{ directory }} 里搜 {{ pattern }}{% if include %}（{{ include }}）{% endif %}".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -228,6 +239,7 @@ impl Tool for Grep {
         let pattern = require_str(&input, "pattern")?;
         let include = input["include"].as_str();
         let max_results = input["max_results"].as_u64().unwrap_or(100) as usize;
+        let git_ignore = input["git_ignore"].as_bool().unwrap_or(true);
 
         let dir = sandbox.resolve_dir(directory)?;
         let re = regex::Regex::new(pattern).map_err(|e| format!("正则表达式错误: {e}"))?;
@@ -245,14 +257,29 @@ impl Tool for Grep {
         const MAX_LINE_CHARS: usize = 500;
         const HARD_CAP_LINES: usize = 150;
 
-        let mut results: Vec<String> = Vec::new();
-        let walker = globwalk::GlobWalkerBuilder::from_patterns(&dir, &glob_patterns)
-            .build()
-            .map_err(|e| format!("glob 错误: {e}"))?;
+        let mut ov = ignore::overrides::OverrideBuilder::new(&dir);
+        for p in &glob_patterns {
+            ov.add(p).map_err(|e| format!("glob 错误: {e}"))?;
+        }
+        let overrides = ov.build().map_err(|e| format!("glob 错误: {e}"))?;
 
-        'outer: for entry in walker {
+        let mut wb = ignore::WalkBuilder::new(&dir);
+        // 不排除隐藏文件（.github、.env 这类也可能要看），但 `.git` 目录永远跳过
+        wb.hidden(false)
+            .git_ignore(git_ignore)
+            .git_global(git_ignore)
+            .git_exclude(git_ignore)
+            .max_depth(Some(50))
+            .overrides(overrides);
+        let git_dir = dir.join(".git");
+        wb.filter_entry(move |e| e.path() != git_dir);
+        let mut walker = wb.build();
+
+        let mut results: Vec<String> = Vec::new();
+
+        'outer: while let Some(entry) = walker.next() {
             let entry = entry.map_err(|e| format!("遍历错误: {e}"))?;
-            if !entry.file_type().is_file() {
+            if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
                 continue;
             }
             // 二进制 / 无权限 / 超大文件：跳过。grep 是「找线索」的工具，

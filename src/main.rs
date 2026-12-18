@@ -126,7 +126,7 @@ pub(crate) struct AppState {
     pub(crate) registry: tools::ToolRegistry,
     /// 唯一的数据库句柄（SeaORM）。
     pub(crate) sea_db: sea_orm::DatabaseConnection,
-    /// 已加载的 SOP。启动时扫一次 `~/.lumina/sops/`，之后只读内存。
+    /// 已加载的 SOP。启动时扫一次 `<data_dir>/sops/`，之后只读内存。
     pub(crate) sops: Arc<sop::SopRegistry>,
     /// key=tool_use_id, 审批完成后 approve_tool 通过它唤醒 agent loop
     pub(crate) pending_notifies: Arc<std::sync::Mutex<HashMap<String, Arc<Notify>>>>,
@@ -299,11 +299,10 @@ async fn main() {
     db::run_migrations(&sea_db).await;
     println!("✅ 数据库已连接，migration 完成");
 
-    // 内置 SOP：首次启动铺样例到 ~/.lumina/sops/。只补缺，不覆盖用户改动。
+    // 内置 SOP：首次启动铺样例到 <data_dir>/sops/。只补缺，不覆盖用户改动。
     //
-    // 根目录**只算一次**：`load::default_root()` 每次都读 HOME/USERPROFILE，
-    // 取不到退回 "."。多处各算一次，一旦环境不同就会「锁在 A 目录、读写落在
-    // B 目录」。这里算出唯一的那个，之后一律用 `state.sops.root()`。
+    // 根目录**只算一次**（`config::data_dir()` 里有开发模式的分支，别处再算会不一致），
+    // 之后一律用 `state.sops.root()`。
     let sops = {
         let root = sop::load::default_root();
         let installed = sop::builtin::ensure_seeded(&root);
@@ -373,7 +372,7 @@ async fn main() {
     let plugin_register_token = (!runtime_config.plugin_register_token.is_empty())
         .then(|| runtime_config.plugin_register_token.clone());
     if plugin_register_token.is_none() {
-        println!("⚠️ 未设置 PLUGIN_REGISTER_TOKEN，插件接入已禁用");
+        println!("ℹ️ 未设置 PLUGIN_REGISTER_TOKEN，插件接入不校验令牌");
     }
 
     // provider 的输出上限。DeepSeek 没公开这个值，所以默认取一个保守的 32768：

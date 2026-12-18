@@ -13,10 +13,13 @@
  */
 import { computed, ref } from 'vue'
 import PluginSandbox from '@/components/PluginSandbox.vue'
-import type { ToolUseBlock } from '@/api/chat'
+import type { ToolDef, ToolUseBlock } from '@/api/chat'
+import { getToolPreviewTpl, renderToolTemplate } from '@/utils/toolTemplate'
 
 const props = defineProps<{
   block: ToolUseBlock
+  /** 工具表 —— 预览模板（`tpl.preview`）在它里面 */
+  allTools: ToolDef[]
 }>()
 
 const emit = defineEmits<{
@@ -28,9 +31,26 @@ const emit = defineEmits<{
 const denying = ref(false)
 const reason = ref('')
 
-const render = computed(() =>
-  props.block.previewRender?.kind === 'view' ? props.block.previewRender : null,
-)
+/** 预览 HTML：`tpl.preview` + 预览数据渲染出来；没有模板 / 没数据就是空串。 */
+const html = computed(() => {
+  const data = props.block.previewData
+  if (data === undefined) return ''
+  const tpl = getToolPreviewTpl(props.allTools, props.block.name)
+  if (!tpl) return ''
+  const ctx =
+    data && typeof data === 'object' && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : {}
+  return renderToolTemplate(tpl, ctx)
+})
+
+/** 预览数据里带的一行摘要（约定字段 `summary`）。 */
+const summary = computed(() => {
+  const d = props.block.previewData
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return ''
+  const s = (d as Record<string, unknown>)['summary']
+  return typeof s === 'string' ? s : ''
+})
 /** 只有还没下判断时才给按钮；点了之后就地变成状态徽章。 */
 const pending = computed(() => props.block.approvalStatus === 'pending')
 
@@ -69,8 +89,8 @@ defineExpose({ onKeydown })
             <span v-else-if="block.approvalStatus === 'approved'" class="status-badge approved"><Icon name="checkCircle" :size="12" /> 已确认</span>
             <span v-else-if="block.approvalStatus === 'denied'" class="status-badge denied"><Icon name="closeCircle" :size="12" /> 已拒绝</span>
             <code class="preview-tool-name">{{ block.name }}</code>
-            <span v-if="block.previewSummary" class="preview-summary">
-              {{ block.previewSummary }}
+            <span v-if="summary" class="preview-summary">
+              {{ summary }}
             </span>
           </div>
           <button class="btn-close" title="关闭（Esc）" @click="emit('close')"><Icon name="close" :size="14" /></button>
@@ -82,10 +102,10 @@ defineExpose({ onKeydown })
             容器里只会留下一大片空白。这里给一个填满的视口，让 iframe 自己滚。
           -->
           <PluginSandbox
-            v-if="render"
-            :html="render.html"
-            :data="render.data"
-            :height="render.height"
+            v-if="html"
+            :html="html"
+            :data="block.previewData"
+            :height="300"
           />
           <div v-else class="preview-empty">
             预览不可用 —— 工具没提供预览，或插件此刻不在线。审批不受影响。

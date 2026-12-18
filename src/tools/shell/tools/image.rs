@@ -22,7 +22,7 @@
 //! 想看清某块细节，用 `region` 裁出来读，而不是靠放大。
 
 use super::require_str;
-use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
+use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolTpl};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -66,9 +66,14 @@ impl Tool for ReadImage {
                 },
                 "required": ["path"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">读取图片</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
-            params_text: "读取图片 {{ path }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">读取图片</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#
+                        .into(),
+                ),
+                args_label: Some("读取图片 {{ path }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D

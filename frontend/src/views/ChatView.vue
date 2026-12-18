@@ -1331,10 +1331,9 @@ function refetchPreviews(): void {
     for (const block of msg.content) {
       if (block.type !== 'tool_use' || block.approvalStatus !== 'pending') continue
       // 预览已随消息落库 → 不必再问一遍
-      if (block.previewRender) continue
+      if (block.previewData !== undefined) continue
       void fetchToolPreview(sid, block.id).then(preview => {
-        if (preview.render) block.previewRender = preview.render
-        if (preview.summary) block.previewSummary = preview.summary
+        if (preview.preview_data !== undefined) block.previewData = preview.preview_data
       })
     }
   }
@@ -1499,6 +1498,7 @@ async function sendMessage(): Promise<void> {
  * 就是「消息发出去了，然后没了」，完全无从判断该改什么。
  */
 async function startRunSafely(sid: string): Promise<void> {
+  console.log("start Run Safely");
   localRunError.value = null
   try {
     await startRun(sid, {
@@ -2345,6 +2345,7 @@ onBeforeUnmount(() => {
       v-if="previewBlock"
       ref="previewModalRef"
       :block="previewBlock.block"
+      :all-tools="allTools"
       @close="closePreview"
       @approve="handleApprove(previewBlock.block.id, previewBlock.messageId)"
       @deny="denyTool(previewBlock.messageId, previewBlock.block.id, $event)"

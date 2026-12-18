@@ -32,15 +32,14 @@ pub const PROTOCOL_VERSION: &str = "2";
 /// `invoke` 的默认超时（毫秒）。随每次调用下发，不再是注册时声明一次。
 pub const DEFAULT_INVOKE_TIMEOUT_MS: u64 = 30_000;
 
-/// `preview` 的超时（毫秒），**必须远小于** `invoke` 的。
-///
-/// 预览挡在审批卡片出现的关键路径上 —— 用户点开对话框是为了确认，结果先等十秒
-/// 白屏是不可接受的。而它与 `invoke` 有个本质区别：`invoke` 失败就是真失败，
-/// 预览失败有干净的降级（卡片退回显示原始参数），所以宁可早点放弃。
-pub const DEFAULT_PREVIEW_TIMEOUT_MS: u64 = 10_000;
-
 /// 单条 WS 消息的上限。超出即协议错误并关闭连接。
 pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+
+/// `preview` 与 `invoke` 共用工具自己声明的 `invoke_timeout_ms`
+/// （缺省 [`DEFAULT_INVOKE_TIMEOUT_MS`]）—— 没有单独的预览超时了。
+///
+/// 预览失败有干净的降级（卡片退回显示原始参数），所以即使等到超时也只是
+/// 「这次没有预览」，不会影响审批。
 
 // ── 命名约束 ──────────────────────────────────────────────────────────────
 
@@ -59,16 +58,31 @@ pub fn is_valid_plugin_id(s: &str) -> bool {
     is_valid_namespace(s)
 }
 
-/// `instance_id`：`^[a-zA-Z0-9_-]{1,64}$`。
+/// `instance_id` 的长度上限（字节）。
 ///
-/// 与工具名不同，实例 ID **不参与**内部名到 API 名的转换（实例是运行时概念，
-/// 不进工具命名空间），所以允许下划线、也不对点号有额外要求 —— 但仍禁点号，
-/// 保持与其它标识符一致，避免日志里出现歧义。
+/// 512 够放得下一条工作目录路径 / 业务 id；再长就不是「标识」而是「正文」了。
+pub const MAX_INSTANCE_ID_LEN: usize = 512;
+
+/// `instance_id`：**插件自定义的业务标识**。
+///
+/// 从「受控标识符」（`^[a-zA-Z0-9_-]{1,64}$`）放宽而来：VS Code 的工作目录、
+/// 剪辑工作台的 id 这类值用标识符表达不出来。
+///
+/// 只保留三条约束，其余全部放行（允许 `/`、`\`、`.`、`:`、内部空格、Unicode）：
+/// - 非空且不超过 [`MAX_INSTANCE_ID_LEN`]
+/// - 无首尾空白（否则 `""a""` 与 `"a"` 看着一样却是两个实例）
+/// - 无控制字符
+///
+/// 身份 key 仍是 `(plugin_id, instance_id)` 完全相等，因此这条放宽是**超集**：
+/// 现有合法 id 全部继续合法，不破坏老插件。
+///
+/// **稳定性由插件作者负责**：系统只做相等比较，路径建议自己先规范化
+/// （小写 / 分隔符 / 尾斜杠），否则「同一个实例」会被当成两个。
 pub fn is_valid_instance_id(s: &str) -> bool {
     !s.is_empty()
-        && s.len() <= 64
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && s.len() <= MAX_INSTANCE_ID_LEN
+        && s.trim() == s
+        && s.chars().all(|c| !c.is_control())
 }
 
 // 命名约束（`is_valid_namespace` / `is_valid_local_name` / `is_valid_group`）
@@ -97,17 +111,26 @@ pub mod method {
     pub const REGISTER: &str = "register";
     pub const INSTANCE_UPDATE: &str = "instance.update";
     pub const BYE: &str = "bye";
+    /// 插件自己的审批界面里用户点了按钮 → 把决定送回来（**通知**，无 `id`）。
+    ///
+    /// 和宿主卡片的 `POST /api/chat/approve` 走同一个 [`submit_approval`] 入口，
+    /// 先到先得。`preview` 已经把界面弹出来了，这条只是「用户点完了」的结果。
+    pub const APPROVAL_DECISION: &str = "tool.approval.decision";
     // 系统 → 插件
     pub const INVOKE: &str = "invoke";
-    /// 问工具「假如执行会怎样」，但不执行。参数与 `invoke` 相同，应答复用
-    /// [`InvokeResult`]：`result` 是给卡片看的一行摘要，
-    /// `render` 是给沙箱 iframe 渲染的 HTML 视图。
+    /// 问工具「假如执行会怎样」，但不执行。参数与 `invoke` 相同，答应 [`PreviewResult`]
+    /// —— 只有 `data` 一份纯 JSON 预览数据，模板由工具声明里的 `tpl.preview` 提供。
     ///
     /// **必须无副作用**：系统可能在用户最终拒绝之前调用它，也可能调用完之后
-    /// 因为插件离线而永远不调用 `invoke`。业务上「无法预览」用 `ok: false`
-    /// 表达，与 `invoke` 的失败语义不同 —— 调用方把它当作「没有预览」，
-    /// 而不是错误。
+    /// 因为插件离线而永远不调用 `invoke`。失败 / 离线 / 超时一律当作「没有预览」，
+    /// 审批照常走 —— 所以这里不该有「失败」这个概念。
     pub const PREVIEW: &str = "preview";
+    /// 审批已定论的**通知**（无 `id`）—— 告诉插件把它那个还开着的审批界面收起来。
+    ///
+    /// 双通道并行，用户可能在宿主那边先点了。插件界面自己不会知道，所以由系统
+    /// 在 [`submit_approval`] 成功那一刻广播出来。插件只需按 `tool_use_id` 匹配
+    /// 并关闭界面；不响应、不认识这个方法都可以忽略。
+    pub const TOOL_APPROVAL_SETTLED: &str = "tool.approval.settled";
 }
 
 // ── 消息信封 ──────────────────────────────────────────────────────────────
@@ -131,6 +154,15 @@ impl Incoming {
     pub fn is_notification(&self) -> bool {
         self.id.is_none()
     }
+}
+
+/// 系统发往插件的**通知**（无 `id`，插件不应答）。
+///
+/// 目前只有一条：`tool.approval.settled`。
+#[derive(Debug, Clone, Serialize)]
+pub struct SystemNotification<'a> {
+    pub method: &'a str,
+    pub params: Value,
 }
 
 /// 系统发往插件的请求。与 [`Incoming`] 是同一个信封的另一个方向。
@@ -286,15 +318,6 @@ pub struct PluginToolDef {
     pub description: String,
     /// 参数的 JSON Schema
     pub parameters: Value,
-    /// 可选：工具参数的沙箱视图 HTML 模板。系统会把该调用的 `input` 作为数据
-    /// 注入，在沙箱 iframe 内渲染。未提供时前端回退到通用 JSON 展示。
-    #[serde(default)]
-    pub view_html: Option<String>,
-    /// 可选：工具参数的**单行纯文本**模板（`{{ path }}` 插值），用在消息历史里
-    /// 工具卡收起时显示一句摘要。与 `view_html` 不同，它是纯文本、前端按文本渲染
-    /// （自动转义），因此可以安全地由插件提供。未提供时前端只显示工具名。
-    #[serde(default)]
-    pub params_text: Option<String>,
     /// 可选：声明本工具支持 `preview` 方法，即「执行前先算出会发生什么」。
     ///
     /// 只有需要审批的工具才有意义 —— 系统**只对 `auto_run: false` 且声明了预览的
@@ -304,12 +327,17 @@ pub struct PluginToolDef {
     /// 审批卡片上，而绝大多数工具并不需要预览。
     #[serde(default)]
     pub preview: Option<bool>,
-    /// 审批权归谁：`host`（缺省，宿主弹卡片）或 `plugin`（插件自己审）。
+    /// 渲染模板组（jinja2）—— **本工具全部自定义展示的唯一入口**。全部可选：
+    /// 没给的字段前端 / 后端各有回落（JSON / 纯文本）。
     ///
-    /// 策略链永远是第一道闸，这个字段只决定「谁来问用户」，不决定「能不能做」。
+    /// 历史上这里是散着的几个字段（`view_html` 参数视图、`params_text` 单行参数摘要、
+    /// `result_html` 结果模板），现已全部并入 `tpl`：
+    /// `view_html` → `tpl.args`、`params_text` → `tpl.args_label`、`result_html` → `tpl.result`。
+    /// 只留一个入口，是因为「同一类东西散在好几个字段里」正是歧义的来源。
     #[serde(default)]
-    pub approval: ApprovalMode,
-    /// 本工具 `invoke` 的最长耗时（毫秒）。缺省用 `DEFAULT_INVOKE_TIMEOUT_MS`。
+    pub tpl: Option<ToolTpl>,
+    /// 本工具 `invoke` / `preview` / `tool.approval` 的最长耗时（毫秒）。
+    /// 缺省用 `DEFAULT_INVOKE_TIMEOUT_MS`。
     ///
     /// 给「审批在插件内部完成、要等用户点按钮」的工具用 —— 它们可能要挂几分钟，
     /// 30 秒会被宿主提前判超时。别写 0。
@@ -317,15 +345,32 @@ pub struct PluginToolDef {
     pub invoke_timeout_ms: Option<u64>,
 }
 
-/// 工具的审批权归属。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalMode {
-    /// 宿主弹审批卡片（缺省）。
-    #[default]
-    Host,
-    /// 插件自己审：宿主不预览、不弹卡片，直接 `invoke` 并等它返回。
-    Plugin,
+/// 工具的**渲染模板组**（jinja2 语法），全部可选。
+///
+/// 由 Lumina 渲染：`preview` 渲染预览数据、`args` 渲染调用参数、`result` 渲染执行结果，
+/// `args_label` / `result_label` 是它们各自的**单行纯文本**版（上下文简写用）。
+/// 渲染产物一律进沙箱 iframe —— 模板来自插件，不能进主文档。
+///
+/// 这五个字段取代了早先散落的 `view_html` / `params_text` / `result_html`
+/// （参数视图 / 单行参数摘要 / 结果模板）：内置工具、lua 工具、插件工具三处
+/// **同一套**，不再各写各的。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ToolTpl {
+    /// 预览视图模板（渲染 `preview.data`）
+    #[serde(default)]
+    pub preview: Option<String>,
+    /// 参数视图模板（渲染调用 `input`）
+    #[serde(default)]
+    pub args: Option<String>,
+    /// 结果视图模板（渲染 `invoke` 的结果数据）
+    #[serde(default)]
+    pub result: Option<String>,
+    /// 参数区单行渲染，用作上下文简写和用户速览
+    #[serde(default)]
+    pub args_label: Option<String>,
+    /// 结果区单行渲染，用作上下文简写和用户速览
+    #[serde(default)]
+    pub result_label: Option<String>,
 }
 
 impl PluginToolDef {
@@ -350,6 +395,19 @@ impl PluginToolDef {
 pub struct InstanceUpdateParams {
     #[serde(default)]
     pub label: String,
+}
+
+/// `tool.approval.decision`（通知，无 `id`）：插件自己的审批界面里用户点了按钮。
+///
+/// 和宿主卡片的 `POST /api/chat/approve` 走**同一个** [`submit_approval`] 入口，
+/// 先到先得 —— 谁先决定谁生效。
+#[derive(Debug, Clone, Deserialize)]
+pub struct ApprovalDecisionParams {
+    /// 被审批的那次工具调用（宿主通过 `preview` 的 `context.tool_use_id` 给回来的）
+    pub tool_use_id: String,
+    pub approved: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 // ── 插件 → 系统：对下行请求的响应 ─────────────────────────────────────────
@@ -379,6 +437,18 @@ pub struct PluginError {
     pub code: String,
     #[serde(default)]
     pub message: String,
+}
+
+/// `preview` 的响应：**一份纯 JSON 预览数据**。
+///
+/// 怎么渲染由工具声明的 `tpl.preview` 决定；没有模板时宿主把这份 JSON 直接展示。
+/// 没有 `ok` 字段 —— 失败 / 离线 / 超时在调用方那里就已经压成「没有预览」了，
+/// 审批照常走（卡片退回显示原始参数），所以「预览失败」不是一个需要表达的状态。
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct PreviewResult {
+    /// 给 `tpl.preview` 渲染的数据；未定义渲染模板时按 JSON / 文本展示。
+    #[serde(default)]
+    pub data: Value,
 }
 
 // ── 系统 → 插件：参数 ─────────────────────────────────────────────────────
@@ -411,7 +481,19 @@ pub struct InvokeContext {
     pub instance_id: String,
 }
 
-
+/// `tool.approval.settled` 通知的参数：这次审批已经有定论了。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolApprovalSettledParams {
+    /// 被审批的那次工具调用
+    pub tool_use_id: String,
+    /// 定论是什么（插件界面据此显示「已通过」/「已拒绝」后关闭）
+    pub approved: bool,
+    /// 谁定的：`"host"` 或 `"plugin"`
+    pub by: String,
+    /// 拒绝时的理由
+    #[serde(default)]
+    pub reason: Option<String>,
+}
 
 // ── 系统 → 插件：响应 ─────────────────────────────────────────────────────
 
@@ -466,15 +548,32 @@ mod tests {
     }
 
     #[test]
-    fn instance_id_allows_underscore_but_not_dot() {
+    fn instance_id_accepts_business_identifiers() {
+        // 旧合法 id 全部继续合法（放宽是超集）
         assert!(is_valid_instance_id("tab-8f3a1c"));
         assert!(is_valid_instance_id("tab_1"));
         assert!(is_valid_instance_id("a"));
-        // 禁点号，保持与其它标识符一致
-        assert!(!is_valid_instance_id("tab.1"));
+        assert!(is_valid_instance_id(&"a".repeat(MAX_INSTANCE_ID_LEN)));
+        // 路径 / 点号 / 冒号 / 空格 / Unicode 都放行
+        assert!(is_valid_instance_id("/home/user/proj"));
+        assert!(is_valid_instance_id(r"C:\Users\me\Project"));
+        assert!(is_valid_instance_id("timeline-8f3a"));
+        assert!(is_valid_instance_id("项目 一"));
+        assert!(is_valid_instance_id("tab.1"));
+        assert!(is_valid_instance_id("my workspace/app"));
+    }
+
+    #[test]
+    fn instance_id_rejects_empty_too_long_padded_and_control() {
         assert!(!is_valid_instance_id(""));
-        assert!(!is_valid_instance_id(&"a".repeat(65)));
-        assert!(is_valid_instance_id(&"a".repeat(64)));
+        assert!(!is_valid_instance_id(&"a".repeat(MAX_INSTANCE_ID_LEN + 1)));
+        // 首尾空白：看着一样却是两个实例
+        assert!(!is_valid_instance_id(" tab-1"));
+        assert!(!is_valid_instance_id("tab-1 "));
+        assert!(!is_valid_instance_id("tab-1\n"));
+        // 内部空白是允许的（上面的用例已覆盖），控制字符不行
+        assert!(!is_valid_instance_id("tab\t1"));
+        assert!(!is_valid_instance_id("tab\n1"));
     }
 
     #[test]
@@ -604,4 +703,80 @@ mod tests {
         assert_eq!(v["method"], "invoke");
         assert_eq!(v["params"]["tool"], "insert_text");
     }
+
+    // ── preview / tpl / tool.approval ────────────────────────────────────
+
+    /// `PreviewResult` 只有 `data`。缺省时是 null（旧插件照旧能回）。
+    #[test]
+    fn preview_result_is_just_data() {
+        let p: PreviewResult =
+            serde_json::from_value(serde_json::json!({ "data": { "path": "a.ts", "lines": 3 } }))
+                .unwrap();
+        assert_eq!(p.data["path"], "a.ts");
+
+        let p: PreviewResult = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(p.data.is_null());
+    }
+
+    /// 旧插件的 `preview` 响应（`{ok, result, render}`）在新类型下**不会报错**，
+    /// 只是 `data` 为 null → 调用方据此当作「没有预览」。
+    #[test]
+    fn legacy_preview_response_is_tolerated_as_no_data() {
+        let p: PreviewResult = serde_json::from_value(serde_json::json!({
+            "ok": true,
+            "result": "将写入 3 行",
+            "render": { "kind": "view", "html": "<pre>x</pre>" }
+        }))
+        .unwrap();
+        assert!(p.data.is_null(), "认不出的旧形状只能当「没有预览数据」");
+    }
+
+    fn tool_json(extra: Value) -> Value {
+        let mut v = serde_json::json!({
+            "name": "insert_text",
+            "description": "插入文本",
+            "parameters": { "type": "object" }
+        });
+        if let Value::Object(extra) = extra {
+            for (k, val) in extra {
+                v[k] = val;
+            }
+        }
+        v
+    }
+
+    /// `tpl` 是可选字段；旧 manifest（没有它）照常反序列化。
+    #[test]
+    fn plugin_tool_def_tpl_is_optional() {
+        let def: PluginToolDef = serde_json::from_value(tool_json(serde_json::json!({}))).unwrap();
+        assert!(def.tpl.is_none(), "没有 tpl 字段应当是 None");
+
+        // 老清单里的 `approval` 字段现在不认识 —— 忽略即可，不能让整条注册炸掉
+        let def: PluginToolDef = serde_json::from_value(tool_json(serde_json::json!({
+            "approval": "plugin"
+        })))
+        .unwrap();
+        assert!(def.tpl.is_none());
+    }
+
+    #[test]
+    fn plugin_tool_def_carries_full_tpl() {
+        let def: PluginToolDef = serde_json::from_value(tool_json(serde_json::json!({
+            "tpl": {
+                "preview": "{{ path }}",
+                "args": "{{ text }}",
+                "result": "{{ ok }}",
+                "args_label": "插入 {{ path }}",
+                "result_label": "已插入"
+            }
+        })))
+        .unwrap();
+        let tpl = def.tpl.unwrap();
+        assert_eq!(tpl.preview.as_deref(), Some("{{ path }}"));
+        assert_eq!(tpl.args.as_deref(), Some("{{ text }}"));
+        assert_eq!(tpl.result.as_deref(), Some("{{ ok }}"));
+        assert_eq!(tpl.args_label.as_deref(), Some("插入 {{ path }}"));
+        assert_eq!(tpl.result_label.as_deref(), Some("已插入"));
+    }
+
 }

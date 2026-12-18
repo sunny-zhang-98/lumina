@@ -6,7 +6,7 @@
 use super::{opt_str_arg, str_arg, PolicyCtx};
 use crate::sop::spec::PolicyCase;
 use crate::tools::sopctx::{check_policy_key, valid_expect, SopTarget};
-use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
+use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolTpl};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -42,10 +42,13 @@ fn list_def() -> ToolDef {
             },
             "required": ["key"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">策略</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
-            .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">策略</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code></div>"#
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 
@@ -111,13 +114,16 @@ blacklist / whitelist 的 expect 是 pass/ask/deny，danger 是 safe/risky。".i
             },
             "required": ["policy_id", "params", "expect"]
         }),
-        params_html: r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem">
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem">
   <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">策略</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }}</code><span style="font-size:.7rem;color:var(--ds-accent);margin-left:auto">{{ expect }}</span></div>
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ params }}</pre>
 </div>"#
-        .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 
@@ -194,13 +200,16 @@ expect 必须符合策略 kind：blacklist / whitelist 是 pass/ask/deny，dange
             },
             "required": ["key", "index"]
         }),
-        params_html: r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem">
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;flex-direction:column;gap:6px;font-size:.8rem">
   <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">用例</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }} #{{ index }}</code>{% if expect %}<span style="font-size:.7rem;color:var(--ds-accent);margin-left:auto">{{ expect }}</span>{% endif %}</div>
   {% if params %}<pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ params }}</pre>{% endif %}
 </div>"#
-        .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 
@@ -279,10 +288,13 @@ fn delete_def() -> ToolDef {
             },
             "required": ["key", "index"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">删除用例</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }} #{{ index }}</code></div>"#
-            .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">删除用例</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ key }} #{{ index }}</code></div>"#
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 

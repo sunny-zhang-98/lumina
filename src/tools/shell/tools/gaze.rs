@@ -7,7 +7,7 @@
 //! 上下文省空间的约束，不是建议值 —— 所以按字符（不是字节）数，中文一个字算 1。
 
 use super::require_str;
-use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
+use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolTpl};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -110,9 +110,14 @@ impl Tool for ReadFileFocus {
                 },
                 "required": ["path", "line"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">聚焦</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code><span style="color:var(--ds-text-soft)">第 {{ line }} 行</span></div>"#.into(),
-            params_text: "聚焦 {{ path }} 第 {{ line }} 行".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">聚焦</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code><span style="color:var(--ds-text-soft)">第 {{ line }} 行</span></div>"#
+                        .into(),
+                ),
+                args_label: Some("聚焦 {{ path }} 第 {{ line }} 行".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -175,9 +180,14 @@ impl Tool for ReadFileGlance {
                 },
                 "required": ["path", "line"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">扫视</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code><span style="color:var(--ds-text-soft)">第 {{ line }} 行 · {{ window }} 行</span></div>"#.into(),
-            params_text: "扫视 {{ path }} 第 {{ line }} 行附近 {{ window }} 行".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">扫视</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code><span style="color:var(--ds-text-soft)">第 {{ line }} 行 · {{ window }} 行</span></div>"#
+                        .into(),
+                ),
+                args_label: Some("扫视 {{ path }} 第 {{ line }} 行附近 {{ window }} 行".into()),
+                ..Default::default()
+            },
         }
         });
         &D

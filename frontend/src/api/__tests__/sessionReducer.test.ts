@@ -52,13 +52,17 @@ describe('sessionReducer', () => {
   it('审批：进入 awaiting_approval，收到结果后解除', () => {
     const waiting = run([
       { type: 'tool_call', id: 't1', name: 'write', input: {} },
-      { type: 'tool_approval_required', toolUseId: 't1', summary: '写一个文件' },
+      {
+        type: 'tool_approval_required',
+        toolUseId: 't1',
+        previewData: { path: 'a.ts', summary: '写一个文件' },
+      },
     ])
     expect(waiting.phase).toBe('awaiting_approval')
     expect(waiting.pendingApprovals).toEqual(['t1'])
     expect(waiting.blocks.find((b) => b.type === 'tool_use')).toMatchObject({
       approvalStatus: 'pending',
-      previewSummary: '写一个文件',
+      previewData: { path: 'a.ts', summary: '写一个文件' },
     })
 
     const resumed = sessionReducer(waiting, {
@@ -68,6 +72,24 @@ describe('sessionReducer', () => {
       isError: false,
     })
     expect(resumed.pendingApprovals).toEqual([])
+  })
+
+  it('审批已被另一侧决定（settled）→ 收起卡片、按结果标状态', () => {
+    const waiting = run([
+      { type: 'tool_call', id: 't1', name: 'write', input: {} },
+      { type: 'tool_approval_required', toolUseId: 't1' },
+    ])
+    const settled = sessionReducer(waiting, {
+      type: 'tool_approval_settled',
+      toolUseId: 't1',
+      approved: false,
+      by: 'plugin',
+    })
+    expect(settled.pendingApprovals).toEqual([])
+    expect(settled.blocks.find((b) => b.type === 'tool_use')).toMatchObject({
+      approvalStatus: 'denied',
+    })
+    expect(settled.phase).toBe('streaming')
   })
 
   it('usages 是增量累加，不是覆盖', () => {

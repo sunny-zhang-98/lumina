@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import type { ContentBlock, Message, MessageAction, Role, ToolDef, ToolUseBlock, TrustSpec } from '@/api/chat'
-import { renderToolTemplate, renderToolText, getToolTemplate, getToolParamsText, getToolView, findToolName } from '@/utils/toolTemplate'
+import type { ContentBlock, Message, MessageAction, Role, ToolDef, ToolRender, ToolUseBlock, TrustSpec } from '@/api/chat'
+import { renderToolTemplate, renderToolText, getToolTemplate, getToolArgsLabel, getToolPreviewTpl, isSandboxedTool, findToolName } from '@/utils/toolTemplate'
 import { muteSound } from '@/utils/sound'
 import { assetUrl } from '@/api/chat'
 import PluginSandbox from '@/components/PluginSandbox.vue'
@@ -102,6 +102,39 @@ function onPreviewResize(): void {
   previewScrollTimer = window.setTimeout(scrollApprovalIntoView, 220)
 }
 
+/** 预览数据转成模板上下文：不是对象就包一层空对象（模板里 `{{ x }}` 会取到 undefined）。 */
+function asData(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+}
+
+/**
+ * 待审批卡上的预览 HTML：工具声明的 `tpl.preview` + 预览数据。
+ *
+ * 空串 = 没有模板或没有数据，调用方回落到 JSON 展示。
+ * 产物不可信 → 必须经 `PluginSandbox`（沙箱 iframe）渲染。
+ */
+function previewHtmlOf(block: ToolUseBlock): string {
+  const tpl = getToolPreviewTpl(props.allTools, renderNameOf(block))
+  if (!tpl || block.previewData === undefined) return ''
+  return renderToolTemplate(tpl, asData(block.previewData))
+}
+
+/** 预览数据里带的一行摘要（约定字段 `summary`）；没有就空串。 */
+function previewSummaryOf(block: ToolUseBlock): string {
+  const s = asData(block.previewData)['summary']
+  return typeof s === 'string' ? s : ''
+}
+
+/**
+ * 工具结果的渲染 HTML：`view` 直接给现成的、`tpl` 现场渲染；都没有则空串
+ * （调用方回落到 `tpl.result` / 纯文本）。
+ */
+function resultHtmlOf(render: ToolRender | undefined, content: string): string {
+  if (!render) return ''
+  if (render.kind === 'view') return render.html
+  return renderToolTemplate(render.template, { ...asData(render.data), result: content })
+}
+
 function startDeny(id: string): void {
   // 点「拒绝」本身就是人在跟前的信号 —— 那 9 秒的提醒到此为止，
   // 不必等填完理由点「确认拒绝」。
@@ -200,10 +233,10 @@ function inputOf(block: ToolUseBlock): Record<string, unknown> {
  * 工具卡**收起**时那一行短描述。
  *
  * 模板为空、或者模板渲染出来是空串 → 返回空串，界面不显示这一行 ——
- * 没写 `params_text` 的工具，样子和以前一模一样。
+ * 没写 `tpl.args_label` 的工具，样子和以前一模一样。
  */
 function collapseTextOf(block: ToolUseBlock): string {
-  const tpl = getToolParamsText(props.allTools, renderNameOf(block))
+  const tpl = getToolArgsLabel(props.allTools, renderNameOf(block))
   if (!tpl) return ''
   return renderToolText(tpl, inputOf(block)).trim()
 }
@@ -369,10 +402,6 @@ function toggleAction(key: MessageAction): void {
           :disabled="isStreaming"
           @click="toggleAction(opt.key)"
         >{{ opt.label }}</button>
-        <span v-if="currentAction === 'compress' && !msg.compress_summary" class="action-pending">
-          压缩中…
-        </span>
-        <span v-else-if="currentAction === 'compress'" class="action-note">已压缩</span>
         <button
           v-if="msg.role === 'user'"
           class="action-chip fork-chip"
@@ -455,21 +484,25 @@ function toggleAction(key: MessageAction): void {
               </div>
               <div v-if="tabOf(block.id) === 'preview'" class="tool-call-body">
                 <PluginSandbox
-                  v-if="block.previewRender?.kind === 'view'"
-                  :html="block.previewRender.html"
-                  :data="block.previewRender.data"
-                  :height="block.previewRender.height"
+                  v-if="block.previewData !== undefined && previewHtmlOf(block)"
+                  :html="previewHtmlOf(block)"
+                  :data="block.previewData"
                   @resize="onPreviewResize"
                 />
+                <pre v-else-if="block.previewData !== undefined">{{ JSON.stringify(block.previewData, null, 2) }}</pre>
                 <pre v-else>{{ JSON.stringify(inputOf(block), null, 2) }}</pre>
               </div>
               <div v-else class="tool-call-body">
                 <template v-if="resultOf(block.id)">
                   <PluginSandbox
-                    v-if="resultOf(block.id)!.render?.kind === 'view'"
-                    :html="resultOf(block.id)!.render!.html"
-                    :data="resultOf(block.id)!.render!.data"
-                    :height="resultOf(block.id)!.render!.height"
+                    v-if="resultHtmlOf(resultOf(block.id)!.render, resultOf(block.id)!.content)"
+                    :html="resultHtmlOf(resultOf(block.id)!.render, resultOf(block.id)!.content)"
+                    :data="resultOf(block.id)!.render?.data"
+                    @resize="onPreviewResize"
+                  />
+                  <PluginSandbox
+                    v-else-if="getToolTemplate(allTools, renderNameOf(block), 'result') && isSandboxedTool(allTools, renderNameOf(block))"
+                    :html="renderToolTemplate(getToolTemplate(allTools, renderNameOf(block), 'result'), { result: resultOf(block.id)!.content })"
                     @resize="onPreviewResize"
                   />
                   <div
@@ -485,10 +518,10 @@ function toggleAction(key: MessageAction): void {
 
           <!-- 待审批等：预览摊开（审批依据），没有预览才回退参数视图/模板/JSON -->
           <template v-else>
-            <template v-if="block.previewRender?.kind === 'view'">
+            <template v-if="block.previewData !== undefined">
               <div class="tool-preview-head">
-                <span v-if="block.previewSummary" class="tool-preview-summary">
-                  {{ block.previewSummary }}
+                <span v-if="previewSummaryOf(block)" class="tool-preview-summary">
+                  {{ previewSummaryOf(block) }}
                 </span>
                 <button
                   class="btn-preview-fullscreen"
@@ -498,29 +531,33 @@ function toggleAction(key: MessageAction): void {
               </div>
               <div class="tool-call-body">
                 <PluginSandbox
-                  :html="block.previewRender.html"
-                  :data="block.previewRender.data"
-                  :height="block.previewRender.height"
+                  v-if="previewHtmlOf(block)"
+                  :html="previewHtmlOf(block)"
+                  :data="block.previewData"
                   @resize="onPreviewResize"
                 />
+                <pre v-else>{{ JSON.stringify(block.previewData, null, 2) }}</pre>
               </div>
               <details class="tool-preview-params">
                 <summary>原始参数</summary>
                 <pre>{{ JSON.stringify(inputOf(block), null, 2) }}</pre>
               </details>
             </template>
-            <div v-else-if="getToolView(allTools, renderNameOf(block))" class="tool-call-body">
-              <PluginSandbox
-                :html="getToolView(allTools, renderNameOf(block))"
-                :data="inputOf(block)"
-                @resize="onPreviewResize"
-              />
-            </div>
             <div
               v-else-if="getToolTemplate(allTools, renderNameOf(block), 'params')"
               class="tool-call-body"
-              v-html="renderToolTemplate(getToolTemplate(allTools, renderNameOf(block), 'params'), inputOf(block))"
-            ></div>
+            >
+              <PluginSandbox
+                v-if="isSandboxedTool(allTools, renderNameOf(block))"
+                :html="renderToolTemplate(getToolTemplate(allTools, renderNameOf(block), 'params'), inputOf(block))"
+                :data="inputOf(block)"
+                @resize="onPreviewResize"
+              />
+              <div
+                v-else
+                v-html="renderToolTemplate(getToolTemplate(allTools, renderNameOf(block), 'params'), inputOf(block))"
+              ></div>
+            </div>
             <div v-else class="tool-call-body tool-call-fallback">
               <code class="tool-name-label">{{ displayNameOf(block) }}</code>
               <pre>{{ JSON.stringify(inputOf(block), null, 2) }}</pre>
@@ -552,11 +589,10 @@ function toggleAction(key: MessageAction): void {
             <span class="status-badge running">工具返回</span>
             <code class="tool-name-inline">{{ findToolName(msg, block.tool_use_id) ?? 'unknown' }}</code>
           </div>
-          <div v-if="block.render?.kind === 'view'" class="tool-result-body">
+          <div v-if="resultHtmlOf(block.render, block.content)" class="tool-result-body">
             <PluginSandbox
-              :html="block.render.html"
-              :data="block.render.data"
-              :height="block.render.height"
+              :html="resultHtmlOf(block.render, block.content)"
+              :data="block.render?.data"
               @resize="onPreviewResize"
             />
           </div>
@@ -578,11 +614,21 @@ function toggleAction(key: MessageAction): void {
             </a>
             <div v-if="block.content" class="tool-result-caption">{{ block.content }}</div>
           </div>
-          <div
+          <template
             v-else-if="getToolTemplate(allTools, findToolName(msg, block.tool_use_id) ?? '', 'result')"
-            class="tool-result-body"
-            v-html="renderToolTemplate(getToolTemplate(allTools, findToolName(msg, block.tool_use_id) ?? '', 'result'), { result: block.content })"
-          ></div>
+          >
+            <div class="tool-result-body">
+              <PluginSandbox
+                v-if="isSandboxedTool(allTools, findToolName(msg, block.tool_use_id) ?? '')"
+                :html="renderToolTemplate(getToolTemplate(allTools, findToolName(msg, block.tool_use_id) ?? '', 'result'), { result: block.content })"
+                @resize="onPreviewResize"
+              />
+              <div
+                v-else
+                v-html="renderToolTemplate(getToolTemplate(allTools, findToolName(msg, block.tool_use_id) ?? '', 'result'), { result: block.content })"
+              ></div>
+            </div>
+          </template>
           <details v-else class="tool-result-fallback">
             <summary>工具返回</summary>
             <div class="tool-detail">

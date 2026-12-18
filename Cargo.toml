@@ -36,6 +36,7 @@ sea-orm-migration = { version = "1", features = ["runtime-tokio-rustls", "sqlx-s
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1"
 globwalk = "0.9"
+ignore = "0.4"
 serde_yaml = "0.9.34"
 rust-embed = "8.11.0"
 mime_guess = "2.0.5"

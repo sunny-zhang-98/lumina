@@ -1,7 +1,6 @@
 //! 把外部插件的一个工具包装成本系统的 `Tool`。
 //!
-//! v1 的 `HttpPluginTool` 持有一个 `PluginEndpoint`（base_url + token），每次调用
-//! 现发一条 HTTP。v2 的 `PluginTool` 只持有**连接表句柄**：调用的那一刻才去表里
+//! `PluginTool` 只持有**连接表句柄**：调用的那一刻才去表里
 //! 找该会话应该操作的那个实例，因此插件换实例、断线重连都不需要重新注册工具。
 //!
 //! 工具的**定义**（名字、描述、参数 schema）仍然是类型级的、不随实例变化 ——
@@ -10,9 +9,7 @@
 
 use crate::plugins::binding::BindingTable;
 use crate::plugins::manager::ConnectionTable;
-use crate::plugins::protocol::{
-    ApprovalMode, PluginToolDef, DEFAULT_INVOKE_TIMEOUT_MS, DEFAULT_PREVIEW_TIMEOUT_MS,
-};
+use crate::plugins::protocol::{PluginToolDef, DEFAULT_INVOKE_TIMEOUT_MS};
 use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
 use async_trait::async_trait;
 use serde_json::Value;
@@ -27,12 +24,10 @@ pub struct PluginTool {
     table: ConnectionTable,
     bindings: BindingTable,
     def: ToolDef,
-    view_html: Option<String>,
     /// 插件在 `register` 里声明了支持 `preview`（`preview: true`）才为真。
     /// 没声明就一次 `preview` 都不发 —— 老插件因此完全无感。
     preview_supported: bool,
     timeout_ms: u64,
-    approval: ApprovalMode,
 }
 
 impl PluginTool {
@@ -53,19 +48,10 @@ impl PluginTool {
             } else {
                 tool.chinese_name.clone()
             },
-            // 分组原样透传：它是**插件作者自己写的展示分组**，系统不翻译也不重写。
-            // 空的就留空，前端的回落规则（组名空 → 用命名空间）在那边统一处理。
             group: tool.group.clone(),
             description: tool.description.clone(),
             parameters: tool.parameters.clone(),
-            // 插件提供的 HTML 一律不进主文档：params_html/result_html 会被前端
-            // 以 v-html 注入本应用的 origin，只有受信的内置工具才允许使用。
-            // 插件的自定义展示统一走 ToolRender::View（沙箱 iframe）与 view_html()。
-            params_html: String::new(),
-            // 插件可以提供参数模板：它是纯文本、前端按文本插值展示（Vue 自动转义），
-            // 没有注入面。这与 params_html（走 v-html，插件一律不给）不同。
-            params_text: tool.params_text.clone().unwrap_or_default(),
-            result_html: String::new(),
+            tpl: tool.tpl.unwrap_or_default(),
         };
         Self {
             plugin_id,
@@ -74,12 +60,37 @@ impl PluginTool {
             table,
             bindings,
             def,
-            view_html: tool.view_html,
             preview_supported: tool.preview.unwrap_or(false),
             // 超时按工具自己声明的取，缺省回落到协议默认（30s）。
+            // `preview` / `tool.approval` 用的也是这个 —— 不再有单独的预览超时。
             timeout_ms: tool.invoke_timeout_ms.unwrap_or(DEFAULT_INVOKE_TIMEOUT_MS),
-            approval: tool.approval,
         }
+    }
+
+    /// 审批已定论 → 通知插件把它那个还开着的审批界面收起来。
+    ///
+    /// 和 `preview` 走**同一条**实例解析路径：审批界面是哪个实例弹的，通知就发给
+    /// 哪个。解析不到（插件离线 / 没绑定）就什么也不做 —— 界面本来也不在了。
+    pub fn notify_settled(
+        &self,
+        session_id: &str,
+        tool_use_id: &str,
+        approved: bool,
+        by: &str,
+        reason: Option<&str>,
+    ) {
+        let Ok(conn) = self.bindings.resolve(session_id, &self.plugin_id, &self.table) else {
+            return;
+        };
+        conn.notify(
+            crate::plugins::protocol::method::TOOL_APPROVAL_SETTLED,
+            serde_json::json!({
+                "tool_use_id": tool_use_id,
+                "approved": approved,
+                "by": by,
+                "reason": reason,
+            }),
+        );
     }
 }
 
@@ -89,16 +100,12 @@ impl Tool for PluginTool {
         &self.def
     }
 
-    fn view_html(&self) -> Option<&str> {
-        self.view_html.as_deref()
-    }
-
     fn plugin_origin(&self) -> Option<(&str, &str)> {
         Some((&self.namespace, &self.plugin_id))
     }
 
-    fn approval_mode(&self) -> ApprovalMode {
-        self.approval
+    fn as_plugin(&self) -> Option<&PluginTool> {
+        Some(self)
     }
 
     async fn execute(&self, input: Value) -> Result<String, String> {
@@ -122,8 +129,9 @@ impl Tool for PluginTool {
     /// 差别只在拿到连接之后调哪个方法。
     ///
     /// 解析失败（插件离线 / 没有实例 / 多实例未绑定）在这里就是 `None` —— 预览拿不到
-    /// 而已，不该让审批卡住。
-    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<ToolOutcome> {
+    /// 而已，不该让审批卡住。拿到的是插件回的**纯 JSON 预览数据**，渲染交给
+    /// `tpl.preview`。
+    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<Value> {
         if !self.preview_supported {
             return None;
         }
@@ -131,7 +139,7 @@ impl Tool for PluginTool {
             .bindings
             .resolve(&ctx.session_id, &self.plugin_id, &self.table)
             .ok()?;
-        conn.preview(&self.remote_name, input, ctx, DEFAULT_PREVIEW_TIMEOUT_MS)
+        conn.preview(&self.remote_name, input, ctx, self.timeout_ms)
             .await
     }
 }

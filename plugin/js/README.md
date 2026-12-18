@@ -75,7 +75,7 @@ plugin.connect({ url: 'ws://localhost:3000/api/plugin-ws', token: TOKEN })
 | `parameters` | | 参数 JSON Schema |
 | `chineseName` | | 面板上的展示名，缺省用局部名 |
 | `group` | | 面板分组，形如 `'文本编辑.插入'`。见下 |
-| `viewHtml` | | 参数视图 HTML 模板，在沙箱 iframe 里渲染 |
+| `tpl` | | 渲染模板组（jinja2）：`{ args, args_label, result, preview, result_label }`。参数视图走 `args`，在沙箱 iframe 里渲染 |
 | `run` | ✅ | 回调，见下一节 |
 
 #### `group` 只是分组，不是命名空间

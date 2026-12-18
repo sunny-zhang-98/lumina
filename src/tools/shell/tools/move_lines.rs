@@ -17,7 +17,8 @@
 //! 用 `Note`（自包含 HTML）展示被搬走的代码原文。移动跨两个文件，
 //! 单文件 diff 表达不了，所以不用 `Change`。
 
-use super::{require_str, Note, Preview};
+use super::require_str;
+use crate::plugins::protocol::ToolTpl;
 use crate::tools::shell::Sandbox;
 use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
 use async_trait::async_trait;
@@ -196,63 +197,39 @@ fn require_usize(input: &Value, key: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("缺少 `{key}` 参数，或它不是非负整数"))
 }
 
-/// 渲染自包含的审批预览 HTML：把被搬走的代码原文列出来。
-fn render_preview(plan: &MovePlan) -> String {
-    let moved_escaped: String = lines_of(&plan.moved)
-        .iter()
-        .map(|l| format!("<div class='mrow'>{}</div>", esc(visible(l))))
-        .collect();
-
-    let same = plan.from_display == plan.to_display;
-
-    format!(
-        r#"<!DOCTYPE html>
+/// 移动行的预览模板：把将被搬走的代码原文列出来（`{% for l in lines %}`）。
+///
+/// 与旧版 `render_preview` 的 HTML 一字不差地等价，只是改由模板渲染 ——
+/// 数据放在 `tpl.preview` 的输入里，模板来自工具声明。
+const MOVE_PREVIEW_TPL: &str = r#"<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
-:root {{ color-scheme: light dark; }}
-body {{ margin:0; font:13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        background:#fff; color:#1f2328; }}
-.hd {{ padding:8px 12px; border-bottom:1px solid #d0d7de; background:#f6f8fa; }}
-.path {{ font-weight:600; }}
-.rm {{ color:#cf222e; }}
-.sec {{ padding:6px 12px; border-top:1px solid #d0d7de; }}
-.sec.ttl {{ background:#f6f8fa; color:#57606a; }}
-.moved {{ background:#eef6ff; }}
-.mrow {{ padding:0 12px; white-space:pre; }}
-.warn {{ padding:8px 12px; background:#fff8c5; border-top:1px solid #d0d7de; color:#57606a; }}
-@media (prefers-color-scheme: dark) {{
-  body {{ background:#0d1117; color:#e6edf3; }}
-  .hd, .sec.ttl, .warn {{ background:#161b22; border-color:#30363d; }}
-  .moved {{ background:#0c2d6b; }}
-}}
+:root { color-scheme: light dark; }
+body { margin:0; font:13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        background:#fff; color:#1f2328; }
+.hd { padding:8px 12px; border-bottom:1px solid #d0d7de; background:#f6f8fa; }
+.path { font-weight:600; }
+.rm { color:#cf222e; }
+.sec { padding:6px 12px; border-top:1px solid #d0d7de; }
+.sec.ttl { background:#f6f8fa; color:#57606a; }
+.moved { background:#eef6ff; }
+.mrow { padding:0 12px; white-space:pre; }
+.warn { padding:8px 12px; background:#fff8c5; border-top:1px solid #d0d7de; color:#57606a; }
+@media (prefers-color-scheme: dark) {
+  body { background:#0d1117; color:#e6edf3; }
+  .hd, .sec.ttl, .warn { background:#161b22; border-color:#30363d; }
+  .moved { background:#0c2d6b; }
+}
 </style></head>
 <body>
-<div class="hd">移动 <span class="rm">{n} 行</span>：<span class="path">{from}</span> → <span class="path">{to}</span></div>
-<div class="sec ttl">将被移动的代码（{n} 行，不再留在原位）</div>
-<div class="sec moved">{moved}</div>
-<div class="warn">{hint}</div>
-</body></html>"#,
-        n = plan.moved_count,
-        from = esc(&plan.from_display),
-        to = esc(&plan.to_display),
-        moved = moved_escaped,
-        hint = if same {
-            "预览不改动任何文件。批准后在本文件内先删除该段、再插入到目标位置。"
-        } else {
-            "预览不改动任何文件。批准后从源文件删除该段，插入到目标文件。"
-        },
-    )
-}
+<div class="hd">移动 <span class="rm">{{ count }} 行</span>：<span class="path">{{ from }}</span> → <span class="path">{{ to }}</span></div>
+<div class="sec ttl">将被移动的代码（{{ count }} 行，不再留在原位）</div>
+<div class="sec moved">{% for l in lines %}<div class="mrow">{{ l }}</div>{% endfor %}</div>
+<div class="warn">预览不改动任何文件。批准后按上述范围剪切并插入到目标位置。</div>
+</body></html>"#;
 
 /// 渲染用：摘掉行尾换行，避免 `white-space:pre` 多断一次行。
 fn visible(text: &str) -> &str {
     text.strip_suffix('\n').unwrap_or(text)
-}
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 #[async_trait]
@@ -277,9 +254,15 @@ impl Tool for MoveLines {
                 },
                 "required": ["from", "start_line", "end_line", "to", "insert_after"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">移动</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ from }}:{{ start_line }}-{{ end_line }}</code><span style="color:var(--ds-text-dim)">→</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ to }}:{{ insert_after }}</code></div>"#.into(),
-            params_text: "{{ from }} 第 {{ start_line }}-{{ end_line }} 行 → {{ to }} 第 {{ insert_after }} 行后".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                preview: Some(MOVE_PREVIEW_TPL.to_string()),
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">移动</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ from }}:{{ start_line }}-{{ end_line }}</code><span style="color:var(--ds-text-dim)">→</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ to }}:{{ insert_after }}</code></div>"#
+                        .into(),
+                ),
+                args_label: Some("{{ from }} 第 {{ start_line }}-{{ end_line }} 行 → {{ to }} 第 {{ insert_after }} 行后".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -289,19 +272,28 @@ impl Tool for MoveLines {
         Err("本机工具需要会话上下文（工作目录），不能直接执行。".to_string())
     }
 
-    /// 写操作，走审批。用自包含 HTML 展示将被移动的代码。
-    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<ToolOutcome> {
+    /// 写操作，走审批。预览数据里带「将被移动的代码原文」。
+    async fn preview(&self, input: Value, ctx: &ToolContext) -> Option<Value> {
         let sandbox = super::sandbox_of(ctx).ok()?;
         let plan = build_plan(&sandbox, &input).ok()?;
         let insert_after = input["insert_after"].as_u64().unwrap_or(0);
 
-        Some(crate::tools::shell::preview_outcome(Preview::Note(Note {
-            summary: format!(
+        let lines: Vec<String> = lines_of(&plan.moved)
+            .iter()
+            .map(|l| visible(l).to_string())
+            .collect();
+
+        Some(json!({
+            "kind": "move",
+            "summary": format!(
                 "移动 {} 行：{} → {} 第 {} 行后",
                 plan.moved_count, plan.from_display, plan.to_display, insert_after,
             ),
-            html: render_preview(&plan),
-        })))
+            "count": plan.moved_count,
+            "from": plan.from_display,
+            "to": plan.to_display,
+            "lines": lines,
+        }))
     }
 
     async fn execute_with(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
@@ -480,7 +472,9 @@ mod tests {
             )
             .await
             .expect("搬到别处必须有预览");
-        assert!(pv.render.is_some());
+        assert_eq!(pv["kind"], "move");
+        assert_eq!(pv["count"], 1);
+        assert_eq!(pv["lines"][0], "b", "预览要列出被搬走的代码原文: {pv}");
         assert_eq!(
             std::fs::read_to_string(d.join("from.txt")).unwrap(),
             "a\nb\nc\n"

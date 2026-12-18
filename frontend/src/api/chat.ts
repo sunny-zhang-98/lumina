@@ -31,15 +31,27 @@ export interface Message {
 
 /**
  * 工具渲染描述符。后端计算、随消息一并持久化，前端按 `kind` 分发渲染器。
- * 目前只有插件自定义视图一种；后续的内置 diff 视图会作为新的 kind 加入。
+ *
+ * 两种 kind 的产物都是**不可信 HTML**（模板与数据都可能来自插件），必须塞进
+ * 沙箱 iframe 渲染：
+ * - `view`：插件给现成的 HTML
+ * - `tpl`：插件给 jinja2 模板 + 数据，由 Lumina 渲染成 HTML
  */
-export type ToolRender = {
-  kind: 'view'
-  /** 不可信 HTML，必须塞进沙箱 iframe 渲染 */
-  html: string
-  data?: unknown
-  height?: number
-}
+export type ToolRender =
+  | {
+      kind: 'view'
+      /** 不可信 HTML，必须塞进沙箱 iframe 渲染 */
+      html: string
+      data?: unknown
+      height?: number
+    }
+  | {
+      kind: 'tpl'
+      /** jinja2 模板（`{% if %}` / `{% for %}` / `{{ a.b }}`） */
+      template: string
+      data?: unknown
+      height?: number
+    }
 
 /**
  * 一次 LLM 调用的 token 用量。字段名与上游 usage **同名** —— 从 provider 到
@@ -139,16 +151,12 @@ export type ContentBlock =
        */
       approvalStatus?: 'pending' | 'running' | 'approved' | 'denied'
       /**
-       * 待审批时的**效果预览**，来自工具的 `preview` 调用。
+       * 待审批时的**预览数据**（`Tool::preview` 的返回值，纯 JSON）。
        *
-       * **会落库**：后端在算出预览后补写回承载它的 `tool_use` 块（键 `preview_render`），
-       * 所以刷新 / 切会话时直接从历史读回，不必再问插件。实时流走 SSE 事件（键是驼峰），
-       * 落库读回走 `messageShape`（键是蛇形、那里做映射）—— 两条路都产出**同一个**字段。
-       * 少数旧数据（落库前存的）没有它，才由 [`fetchToolPreview`] 兜底补取。
+       * 渲染方式：工具声明的 `tpl.preview` + 这份数据；没有模板就按 JSON 展示。
+       * 落库键 `preview_data`，实时流同名字段 —— 两条路都产出这一个字段。
        */
-      previewRender?: ToolRender
-      /** 预览的一行摘要 */
-      previewSummary?: string
+      previewData?: unknown
       /** 这次审批是「危险」升级来的（danger 策略命中），前端渲染红色警报。 */
       danger?: boolean
       /** 策略给出的原因（危险原因 / blacklist / whitelist 的 ask 原因）。 */
@@ -447,17 +455,14 @@ export interface DbMessage {
 }
 
 /**
- * 工具对「假如执行会怎样」的回答。`render` 是要塞进沙箱 iframe 的视图，
- * `summary` 是一行文字。
+ * 工具对「假如执行会怎样」的回答：一份**预览数据**（纯 JSON）。
  *
  * 空对象 = 「没有预览」，**不是错误** —— 工具没声明预览、插件离线、算不出来，
  * 对界面都是同一件事：卡片退回显示原始参数。所以调用方不必区分。
  */
 export interface ToolPreview {
-  /** 沙箱视图。空 = 只有摘要或什么都没有 */
-  render?: ToolRender
-  /** 一行摘要 */
-  summary?: string
+  /** 预览数据；缺省 = 没有预览 */
+  preview_data?: unknown
 }
 
 /**
@@ -497,6 +502,7 @@ export interface WsEvent {
     | 'tool_call'
     | 'tool_result'
     | 'tool_approval_required'
+    | 'tool_approval_settled'
     | 'plugin_status'
     | 'truncated'
     | 'usage'
@@ -519,8 +525,12 @@ export interface WsEvent {
   is_error?: boolean
   /** 只有 `tool_result` 有。元工具真正调用的内层工具名（带 `↳ ` 前缀）。 */
   display_name?: string
-  /** 只有 `tool_approval_required` 有。预览的一行摘要 */
-  summary?: string
+  /** 只有 `tool_approval_required` 有。预览数据（纯 JSON），配 `tpl.preview` 渲染 */
+  preview_data?: unknown
+  /** 只有 `tool_approval_settled` 有。谁决定的：`host` | `plugin` */
+  by?: string
+  /** 只有 `tool_approval_settled` 有。这次审批的结果 */
+  approved?: boolean
   /** 只有 `tool_approval_required` 有。策略给出的原因（危险 / ask 原因） */
   policy_note?: string
   /** 只有 `tool_approval_required` 有。是否危险升级的审批 */
@@ -556,6 +566,20 @@ export interface ToolSchema {
   required?: string[]
 }
 
+/** 工具的渲染模板组（jinja2）。字段全部可选：没给就回落（JSON / 纯文本）。 */
+export interface ToolTpl {
+  /** 预览视图模板，渲染 `previewData` */
+  preview?: string | null
+  /** 参数视图模板，渲染 `input` */
+  args?: string | null
+  /** 结果视图模板，渲染执行结果 */
+  result?: string | null
+  /** 参数区单行渲染（上下文简写 / 用户速览） */
+  args_label?: string | null
+  /** 结果区单行渲染 */
+  result_label?: string | null
+}
+
 export interface ToolDef {
   /** 内部名，形如 `fs.read_file`。工具的身份，`roles.tools` 里存的也是它。 */
   name: string
@@ -581,13 +605,14 @@ export interface ToolDef {
    * 参数的 JSON Schema。后端一直在传，列表态没用上，详情视图拿它铺参数表。
    */
   parameters?: ToolSchema
-  params_html: string
   /**
-   * 工具卡**收起**时的单行纯文本模板，插值语法同 `params_html`。
-   * 纯文本展示（Vue 自动转义），不走 `v-html`。空串 = 没有，前端只显示工具名。
+   * 渲染模板组（jinja2：`{% if %}` / `{% for %}` / `{{ a.b }}`），**工具展示的唯一模板来源**。
+   *
+   * 早先散着的 `params_html` / `params_text` / `result_html` / `view_html` 已全部并入这里：
+   * 参数视图 → `args`、单行参数摘要 → `args_label`、结果模板 → `result`。
+   * 字段含义见 [`ToolTpl`]。
    */
-  params_text: string
-  result_html: string
+  tpl?: ToolTpl
   /**
    * **仅供面板分组**，形如 `"文件.读取"`。空串 = 未声明。
    *
@@ -596,8 +621,6 @@ export interface ToolDef {
    * 面板取第一段作标题；空的时候回落到命名空间（见 `ToolPickerModal`）。
    */
   group: string
-  /** 插件提供的**参数**视图模板，渲染于沙箱 iframe（内置工具为空） */
-  view_html?: string | null
   source?: 'builtin' | 'plugin' | 'lua'
   plugin_id?: string | null
 }
@@ -982,6 +1005,17 @@ export interface ChatCallbacks {
     preview?: ToolPreview,
   ) => void
   /**
+   * 这条审批**已经被某一侧决定了**（宿主点了按钮，或插件回了 `tool.approval`）。
+   *
+   * 双通道并行、先到先得 —— 收到它就让**另一侧**的卡片收起：用户已经点过确认了，
+   * 插件那边就别再弹了（反之亦然）。
+   */
+  onToolApprovalSettled?: (
+    tool_use_id: string,
+    approved: boolean,
+    by: string,
+  ) => void
+  /**
    * 插件实例上下线 / 改名。
    *
    * 注意：这个事件**只在一次对话的流里**到达 —— 没有对话在流式传输时它等于不存在。
@@ -1088,7 +1122,7 @@ export interface StartRunOptions {
  * 响应在 run 跑完前不会返回 —— 所以用 `keepalive` 让它别因为导航中断，
  * 并且不 await。
  */
-export function startRun(sessionId: string, opts: StartRunOptions = {}): Promise<void> {
+export function startRun(sessionId: string, opts: StartRunOptions = {}): Promise<Response> {
   const params = new URLSearchParams({ session_id: sessionId })
   if (opts.thinkingEnabled !== undefined) params.set('thinking_enabled', String(opts.thinkingEnabled))
   if (opts.modelId) params.set('model_id', opts.modelId)
@@ -1096,7 +1130,8 @@ export function startRun(sessionId: string, opts: StartRunOptions = {}): Promise
 
   // 返回 promise：后端 handler 里**先建 run 再返回响应**，所以它兑现时 run 一定
   // 已经存在。调用方必须等它，再订阅 —— 反了就会撞上「该会话没有进行中的对话」。
-  return fetch(`/api/chat/stream?${params.toString()}`, { method: 'GET' }).then(() => undefined)
+  return fetch(`/api/chat/stream?${params.toString()}`, { method: 'GET' })
+
 }
 
 /**
@@ -1158,9 +1193,11 @@ export function openChatStream(
   handle('tool_approval_required', (d) => {
     if (d.id && d.name)
       callbacks.onToolApprovalRequired(d.message_id ?? '', d.id, d.name, d.input ?? {}, {
-        render: d.render,
-        summary: d.summary,
+        preview_data: d.preview_data,
       })
+  })
+  handle('tool_approval_settled', (d) => {
+    if (d.tool_use_id) callbacks.onToolApprovalSettled?.(d.tool_use_id, d.approved === true, d.by ?? 'host')
   })
   handle('plugin_status', (d) => {
     if (d.event) callbacks.onPluginStatus(d.event)

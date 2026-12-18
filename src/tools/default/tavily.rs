@@ -3,7 +3,7 @@
 //! key 从环境变量 `TAVILY_API_KEY` 读（不设则该工具调用时报错，不影响注册）。
 //! 四个接口各是一个独立工具，参数 schema 保持窄而清晰，方便 LLM 挑对。
 
-use crate::tools::{Tool, ToolDef};
+use crate::tools::{Tool, ToolDef, ToolTpl};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
@@ -77,10 +77,14 @@ fn search_def() -> ToolDef {
             },
             "required": ["query"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">搜索</span><span>{{ query }}</span></div>"#
-            .into(),
-        params_text: "搜索 {{ query }}".into(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">搜索</span><span>{{ query }}</span></div>"#
+                    .into(),
+            ),
+            args_label: Some("搜索 {{ query }}".into()),
+            ..Default::default()
+        },
     }
 }
 
@@ -155,10 +159,14 @@ fn extract_def() -> ToolDef {
             },
             "required": ["urls"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">抓取</span><span>{{ urls }}</span></div>"#
-            .into(),
-        params_text: "抓取 {{ urls }}".into(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">抓取</span><span>{{ urls }}</span></div>"#
+                    .into(),
+            ),
+            args_label: Some("抓取 {{ urls }}".into()),
+            ..Default::default()
+        },
     }
 }
 
@@ -249,10 +257,14 @@ fn crawl_def() -> ToolDef {
             },
             "required": ["url"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">爬取</span><span>{{ url }}</span></div>"#
-            .into(),
-        params_text: "爬取 {{ url }}".into(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">爬取</span><span>{{ url }}</span></div>"#
+                    .into(),
+            ),
+            args_label: Some("爬取 {{ url }}".into()),
+            ..Default::default()
+        },
     }
 }
 
@@ -323,10 +335,14 @@ fn map_def() -> ToolDef {
             },
             "required": ["url"]
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">地图</span><span>{{ url }}</span></div>"#
-            .into(),
-        params_text: "获取 {{ url }} 的站点地图".into(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">地图</span><span>{{ url }}</span></div>"#
+                    .into(),
+            ),
+            args_label: Some("获取 {{ url }} 的站点地图".into()),
+            ..Default::default()
+        },
     }
 }
 

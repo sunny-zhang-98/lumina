@@ -1,6 +1,6 @@
 //! SOP（作业规程）—— 纯文件定义。
 //!
-//! 文件住 `~/.lumina/sops/<name>/sop.yaml`。本模块负责：
+//! 文件住 `<data_dir>/sops/<name>/sop.yaml`。本模块负责：
 //!
 //! - **加载**：[`SopRegistry`] 扫目录、解析、校验、建内存索引；
 //! - **写入**：`save` / `update` / `remove` 落盘并同步索引，每份 SOP 一把写锁；
@@ -62,22 +62,6 @@ pub struct SopRegistry {
 }
 
 impl SopRegistry {
-    /// 用指定根目录建一个空注册表，不加载。
-    pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self {
-            root: root.into(),
-            sop_by_name: Arc::new(RwLock::new(HashMap::new())),
-            step_index: Arc::new(RwLock::new(HashMap::new())),
-            write_locks: Arc::new(RwLock::new(HashMap::new())),
-        }
-    }
-
-    /// 用默认目录（`~/.lumina/sops/`）加载。
-    ///
-    /// 首次使用目录不存在时返回一个空注册表，不报错。
-    pub fn load_default() -> (Self, LoadReport) {
-        Self::load_from(load::default_root())
-    }
 
     /// 从指定目录加载并建索引。
     ///

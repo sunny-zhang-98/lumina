@@ -24,8 +24,6 @@ function tool(name: string, apiName: string): ToolDef {
     api_name: apiName,
     chinese_name: name,
     description: '',
-    params_html: '',
-    result_html: '',
     group: '',
   }
 }
@@ -272,7 +270,7 @@ describe('toUiMessages', () => {
     })
   })
 
-  it('落库的预览读回驼峰字段（preview_render → previewRender）', () => {
+  it('落库的预览读回驼峰字段（preview_data → previewData）', () => {
     // 库里 tool_use 块上的预览键是 snake_case（后端 Rust 写的），
     // 重建时要映射到前端用的驼峰字段上，与实时流走 SSE 产出的形状一致。
     const raw = {
@@ -280,16 +278,14 @@ describe('toUiMessages', () => {
       id: 't1',
       name: 'fs_read_file',
       input: {},
-      preview_render: { kind: 'view', html: '<b>hi</b>' },
-      preview_summary: '将写入 1 行',
+      preview_data: { path: 'a.ts', ins: 1, del: 0, lines: [] },
     } as unknown as ContentBlock
 
     const messages = toUiMessages([row('assistant', [raw])], TOOLS)
     expect(messages[0]!.content[0]).toMatchObject({
       type: 'tool_use',
       approvalStatus: 'pending',
-      previewRender: { kind: 'view', html: '<b>hi</b>' },
-      previewSummary: '将写入 1 行',
+      previewData: { path: 'a.ts', ins: 1, del: 0, lines: [] },
     })
   })
 })

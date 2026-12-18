@@ -9,7 +9,15 @@ use std::sync::LazyLock;
 use crate::sop::SopRegistry;
 use crate::tools::luatool::tool::ScriptDef;
 use crate::tools::sopctx::SopTarget;
-use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolRegistry};
+use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolRegistry, ToolTpl};
+
+/// 从工具入参里取 `tpl`。写坏了（不是对象 / 字段类型不对）就当没给 ——
+/// 模板只影响展示，不该让整次 CRUD 失败。
+fn tpl_arg(input: &Value) -> Option<ToolTpl> {
+    input
+        .get("tpl")
+        .and_then(|v| serde_json::from_value::<ToolTpl>(v.clone()).ok())
+}
 
 /// CRUD 工具共享的上下文。
 #[derive(Clone)]
@@ -53,21 +61,24 @@ fn add_def() -> ToolDef {
                 "description": {"type": "string", "description": "发给 LLM 的工具描述"},
                 "parameters": {"type": "object", "description": "本工具参数的 JSON Schema"},
                 "script": {"type": "string", "description": "Lua 源码，须定义 function run(input)"},
-                "params_html": {"type": "string", "description": "可选：参数渲染模板"},
-                "params_text": {"type": "string", "description": "可选：工具卡收起时的单行纯文本摘要模板"},
-                "result_html": {"type": "string", "description": "可选：结果渲染模板"}
+                "tpl": {"type": "object", "description": "可选：渲染模板组（jinja2）。字段：args 参数视图 / args_label 单行参数摘要 / result 结果视图 / preview 预览视图 / result_label 单行结果摘要"}
             },
             "required": ["name", "description", "parameters", "script"]
         }),
-        params_html: r#"<div style="display:flex;flex-direction:column;gap:8px;font-size:.8rem">
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;flex-direction:column;gap:8px;font-size:.8rem">
   <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">工具</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">lua.{{ name }}</code><span style="font-size:.7rem;color:var(--ds-text-soft);margin-left:auto">{{ chinese_name }}</span></div>
   <div style="color:var(--ds-text-soft)">{{ description }}</div>
   <code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm);color:var(--ds-text-dim)">{{ group }}</code>
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ parameters }}</pre>
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:200px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ script }}</pre>
-</div>"#.into(),
-        params_text: "新增组合工具 {{ name }}".into(),
-        result_html: String::new(),
+</div>"#
+                    .into(),
+            ),
+            args_label: Some("新增组合工具 {{ name }}".into()),
+            ..Default::default()
+        },
     }
 }
 
@@ -101,9 +112,7 @@ impl Tool for Add {
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}})),
             script,
-            params_html: opt_str_arg(&input, "params_html"),
-            params_text: opt_str_arg(&input, "params_text"),
-            result_html: opt_str_arg(&input, "result_html"),
+            tpl: tpl_arg(&input),
         };
         let raw = serde_json::to_value(&def).map_err(|e| format!("序列化失败: {e}"))?;
 
@@ -135,9 +144,7 @@ fn list_def() -> ToolDef {
 改之前先看现状。"
                 .into(),
         parameters: serde_json::json!({"type": "object", "properties": {}}),
-        params_html: String::new(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: Default::default(),
     }
 }
 
@@ -205,20 +212,25 @@ fn update_def() -> ToolDef {
                 "description": {"type": "string"},
                 "parameters": {"type": "object", "description": "新的参数 JSON Schema"},
                 "script": {"type": "string"},
-                "params_html": {"type": "string"},
-                "params_text": {"type": "string"},
-                "result_html": {"type": "string"}
+                "tpl": {"type": "object", "description": "可选：渲染模板组（jinja2）：args 参数视图 / args_label 单行参数摘要 / result 结果视图 / preview 预览视图 / result_label 单行结果摘要"}
             },
             "required": ["key"]
         }),
-        params_html: r#"<div style="display:flex;flex-direction:column;gap:8px;font-size:.8rem">
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;flex-direction:column;gap:8px;font-size:.8rem">
   <div style="display:flex;align-items:center;gap:8px"><span style="color:var(--ds-text-dim)">修改</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">lua.{{ key }}</code>{% if name %}<span style="font-size:.7rem;color:var(--ds-text-soft);margin-left:auto">→ {{ name }}</span>{% endif %}</div>
   <div style="color:var(--ds-text-soft)">{{ description }}</div>
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ parameters }}</pre>
   <pre style="margin:0;padding:8px 10px;background:var(--ds-surface-2);border:1px solid var(--ds-border);border-radius:var(--ds-r-sm);font-family:var(--ds-font-mono);font-size:.75rem;line-height:1.5;max-height:200px;overflow:auto;white-space:pre-wrap;word-break:break-all">{{ script }}</pre>
-</div>"#.into(),
-        params_text: "修改组合工具 {{ key }}{% if name %} → {{ name }}{% endif %}".into(),
-        result_html: String::new(),
+</div>"#
+                    .into(),
+            ),
+            args_label: Some(
+                "修改组合工具 {{ key }}{% if name %} → {{ name }}{% endif %}".into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 
@@ -248,22 +260,15 @@ impl Tool for Update {
         // 一个字段都没给的话，`edit` 会原样写回 —— 用户以为改了、其实没改。
         // 白名单那几项空串也算「没给」，与下面的 `opt_str_arg` 一致。
         let has_change = new_key.is_some()
-            || [
-                "chinese_name",
-                "group",
-                "description",
-                "script",
-                "params_html",
-                "params_text",
-                "result_html",
-            ]
-            .iter()
-            .any(|k| opt_str_arg(&input, k).is_some())
-            || input.get("parameters").is_some();
+            || ["chinese_name", "group", "description", "script"]
+                .iter()
+                .any(|k| opt_str_arg(&input, k).is_some())
+            || input.get("parameters").is_some()
+            || input.get("tpl").is_some();
         if !has_change {
             return Err(
                 "没有要改的字段（可传 name / chinese_name / group / description / \
-                 parameters / script / params_html / params_text / result_html）"
+                 parameters / script / tpl）"
                     .into(),
             );
         }
@@ -290,14 +295,8 @@ impl Tool for Update {
                 }
                 def.script = v;
             }
-            if let Some(v) = opt_str_arg(&input, "params_html") {
-                def.params_html = Some(v);
-            }
-            if let Some(v) = opt_str_arg(&input, "params_text") {
-                def.params_text = Some(v);
-            }
-            if let Some(v) = opt_str_arg(&input, "result_html") {
-                def.result_html = Some(v);
+            if let Some(v) = tpl_arg(&input) {
+                def.tpl = Some(v);
             }
 
             let final_key = nk.clone().unwrap_or_else(|| k0.clone());
@@ -344,9 +343,7 @@ fn delete_def() -> ToolDef {
             },
             "required": ["key"]
         }),
-        params_html: String::new(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: Default::default(),
     }
 }
 

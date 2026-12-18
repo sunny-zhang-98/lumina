@@ -6,7 +6,7 @@
  *   id: 'editor',
  *   tools: { insert_text: { description: '…', parameters: {…}, run: (args) => '…' } },
  * })
- * plugin.connect({ url: 'ws://localhost:3000/api/plugin-ws', token: '…' })
+ * plugin.connect({ url: 'ws://localhost:2663/api/plugin-ws', token: '…' })
  * ```
  */
 
@@ -17,9 +17,11 @@ import {
   type InvokeContext,
   type InvokeParams,
   type InvokeResult,
+  type PreviewResult,
   type RegisterParams,
   type RegisterResult,
   type Render,
+  type ToolTpl,
   method,
 } from './protocol'
 
@@ -88,40 +90,24 @@ export interface ToolDefinition<Args = Record<string, unknown>> {
    * 面板取第一段作标题，不声明时回落到命名空间。
    */
   group?: string
-  /** 沙箱里的参数视图模板 */
-  viewHtml?: string
   /**
-   * 调用卡片上的参数摘要模板，形如 `"写入 {{ path }}"`。
-   *
-   * 纯文本插值，**前端会自动转义**（与 `viewHtml` 走沙箱 iframe 不同，这里没有
-   * 注入面）。不声明的话卡片上没有摘要行，只显示工具名和结果。
-   */
-  paramsText?: string
-  /**
-   * 可选：**执行前预览**。这个方法的存在本身就是「本工具支持预览」的声明。
-   *
+   * 可选：**执行前预览**。这个方法的存在本身就是「本工具支持预览」的声明。   *
    * 系统只在需要审批（角色里 `auto_run: false`）时调用它，用来在确认卡片上渲染
-   * 「假如执行会怎样」（典型用法：一个 diff）。返回值与 `run()` 同构，`render`
-   * 会被沙箱渲染成 HTML。
+   * 「假如执行会怎样」（典型用法：一个 diff）。**返回值就是预览数据**（任意 JSON），
+   * 怎么渲染由 `tpl.preview` 决定；不声明模板则宿主按 JSON 展示。
    *
    * **必须无副作用。** 用户可能最终拒绝，也可能插件先离线、系统此后再也不调
    * `run()` —— 预览调用过而 `run()` 没来是正常情况。
    *
-   * 算不出预览就 `throw new ToolError(...)`：系统把业务失败和超时、离线一视同仁
-   * 地当作「没有预览」，卡片退回显示原始参数，**审批完全不受影响**。
+   * 算不出预览就 `throw` 或返回 `undefined`：系统一律当作「没有预览」，卡片退回
+   * 显示原始参数，**审批完全不受影响**。
    */
-  preview?: (args: Args, ctx: ToolContext) => ToolReturn | Promise<ToolReturn>
+  preview?: (args: Args, ctx: ToolContext) => unknown
+  /** 渲染模板组（jinja2）。全部可选，没给的字段前端回落 JSON */
+  tpl?: ToolTpl
   /**
-   * 审批权归属，缺省 `'host'`。
-   *
-   * `'plugin'` 表示审批由你负责：宿主不弹卡片、直接调用 `run()`，
-   * 你必须在 `run()` 内部自己完成用户确认。用户拒绝时
-   * `throw new ToolError('...', 'USER_REJECTED')` —— 宿主当执行失败交给模型，不重试。
-   */
-  approval?: 'host' | 'plugin'
-  /**
-   * 本工具 `invoke` 的超时（毫秒），缺省 30000。
-   * `'plugin'` 自审且要等用户操作的工具必须调大，否则宿主会提前判超时。
+   * 本工具 `invoke` / `preview` 的超时（毫秒），缺省 30000。
+   * 审批要等用户点按钮的工具必须调大，否则宿主会提前判超时。
    */
   invokeTimeoutMs?: number
   run: (args: Args, ctx: ToolContext) => ToolReturn | Promise<ToolReturn>
@@ -132,6 +118,8 @@ export interface PluginConfig {
   id: string
   /** 展示名，运行时可改（`setLabel`） */
   label?: string
+  /** 实例 id：不填则按标签页生成/持久化（浏览器）；VS Code 这类宿主用工作目录当 id */
+  instanceId?: string
   version?: string
   tools?: Record<string, ToolDefinition<any>>
 }
@@ -149,7 +137,7 @@ export interface ConnectOptions {
   backoffMaxMs?: number
 }
 
-export type PluginEvent = 'registered' | 'status' | 'error' | 'invoked'
+export type PluginEvent = 'registered' | 'status' | 'error' | 'invoked' | 'approvalSettled'
 
 type Listener = (payload: any) => void
 
@@ -165,7 +153,7 @@ export class Plugin {
 
   constructor(readonly config: PluginConfig) {
     validate(config)
-    this.instanceId = getInstanceId(config.id)
+    this.instanceId = config.instanceId ?? getInstanceId(config.id)
     this.label = config.label ?? ''
   }
 
@@ -199,13 +187,18 @@ export class Plugin {
       helloParams: () => this.helloParams(),
       registerParams: () => this.registerParams(),
       handleRequest: (name, params) => this.handleRequest(name, params),
+      handleNotification: (name, params) => this.handleNotification(name, params),
       onSuperseded: () => {
         // 有别的连接拿着同样的 (id, instance_id) 连进来了 —— 通常是复制出来的
         // 标签页。换一个新 id，两边就各是各的实例了。
-        this.instanceId = rotateInstanceId(this.config.id)
+        // 显式给了 instanceId（VS Code 用工作目录）的宿主意在「稳定」，
+        // 被顶替也**不该**换 —— 换掉就把身份丢了，下次又变一个人。
+        if (!this.config.instanceId) {
+          this.instanceId = rotateInstanceId(this.config.id)
+        }
         console.warn(
           `[agent-plugin] 实例 \`${this.config.id}\` 被同身份的新连接顶替，` +
-            `已换用新实例 id \`${this.instanceId}\` 重连`,
+            `更新实例 id \`${this.instanceId}\` 重连`,
         )
       },
       onRegistered: (result) => this.onRegistered(result),
@@ -232,6 +225,16 @@ export class Plugin {
     if (this.connection?.online) {
       this.connection.notify(method.INSTANCE_UPDATE, { label })
     }
+  }
+
+  /**
+   * 送一条**通知**给服务端（无响应）。连不上就丢掉，返回是否发出。
+   *
+   * 审批结果走这条：用户在插件自己的审批界面里点了按钮，就把决定送回去 ——
+   * 这和宿主卡片上的「确认执行」走的是同一个 `submit_approval` 入口，先到先得。
+   */
+  send(method: string, params: unknown): boolean {
+    return this.connection?.notify(method, params) ?? false
   }
 
   on(event: PluginEvent, listener: Listener): () => void {
@@ -281,11 +284,9 @@ export class Plugin {
         namespace: tool.namespace,
         chinese_name: tool.chineseName,
         group: tool.group,
-        view_html: tool.viewHtml,
-        params_text: tool.paramsText,
         // 声明与实现同源：写了 `preview` 处理器就等于声明支持预览，不可能对不上
         preview: tool.preview ? true : undefined,
-        approval: tool.approval,
+        tpl: tool.tpl,
         invoke_timeout_ms: tool.invokeTimeoutMs,
       })),
     }
@@ -301,6 +302,20 @@ export class Plugin {
         // 交给连接层回一个 UNKNOWN_METHOD，而不是静默丢弃
         return undefined
     }
+  }
+
+  /**
+   * 系统发来的通知（无 `id`，不期待响应）。
+   *
+   * 目前只有 `tool.approval.settled` —— 审批已经有人决定了（比如用户先在宿主
+   * 卡片上点了），插件把还开着的审批界面收起来。
+   */
+  private handleNotification(name: string, params: unknown): void {
+    if (name === method.TOOL_APPROVAL_SETTLED) {
+      this.emit('approvalSettled', params)
+      return
+    }
+    this.emit('error', new Error(`收到未知的通知：${name}`))
   }
 
   private async handleInvoke(params: InvokeParams): Promise<InvokeResult> {
@@ -325,20 +340,16 @@ export class Plugin {
    * 以及失败时**不抛**，照样回 `ok: false` —— 系统那边把它读作「没有预览」，
    * 卡片退回显示原始参数，审批不受影响。
    */
-  private async handlePreview(params: InvokeParams): Promise<InvokeResult> {
+  private async handlePreview(params: InvokeParams): Promise<PreviewResult> {
     const tool = this.config.tools?.[params?.tool]
-    if (!tool) return unknownTool(this.config.id, params?.tool)
-    if (!tool.preview) {
-      return {
-        ok: false,
-        error: { code: 'NO_PREVIEW', message: `工具 \`${params?.tool}\` 没有实现预览` },
-      }
-    }
-
+    // 没声明预览的工具不会被走到；真走到了或抛异常，一律回 `{}` —— 宿主读作
+    // 「没有预览」，卡片退回显示原始参数，审批不受影响。
+    if (!tool?.preview) return {}
     try {
-      return normalizeReturn(await tool.preview(params.input ?? {}, this.contextOf(params)))
-    } catch (e) {
-      return failed(e)
+      const data = await tool.preview(params.input ?? {}, this.contextOf(params))
+      return data === undefined ? {} : { data }
+    } catch {
+      return {}
     }
   }
 

@@ -20,7 +20,6 @@
 use crate::models::agent_types::{
     ContentBlock, ImageSource, ImagePayload, SopConfig, SseEvent, TOutputBlock, ToolResultContent,
 };
-use crate::plugins::protocol::ApprovalMode;
 use crate::repositories::session::MessageRepository;
 use crate::tools::{Tool, ToolContext, ToolOutcome, ToolRender};
 use sea_orm::DatabaseConnection;
@@ -219,35 +218,37 @@ impl<'a> InCall<'a> {
     /// 段三：审批 + 执行。结果直接进 `results`，只回来一个「还继续吗」。
     ///
     /// 中断时不补结果：补齐要知道「本批还剩哪些」，那是调用方的视角。
-    async fn execute(&self, verdict: Verdict, results: &mut Vec<ContentBlock>) -> Flow {
-        if let Verdict::Deny(msg) = verdict {
-            self.fail(msg, results).await;
-            return Flow::Next;
-        }
+    /// 裁决在**这里**做（`decide`），调用方只调一次 `execute` —— 构造 → 执行，
+    /// 中间不再有「先把裁决拿出来、再递回去」这一步。
+    async fn execute(
+        &self,
+        sop_config: &Option<SopConfig>,
+        results: &mut Vec<ContentBlock>,
+    ) -> Flow {
+        // 一次 match 取完「怎么办」：Deny 直接落地返回，Allow / Ask 转成同一组参数。
+        // 原来分两段（先 if let Deny，再 match 出三元组），中间夹着 `unreachable!()`，
+        // 等于把「已经判过 Deny」这件事又交给编译器猜一遍。
+        let (auto_run, ask_reason, ask_danger) = match self.decide(sop_config) {
+            Verdict::Allow => (true, None, false),
+            Verdict::Ask { reason, danger } => (false, reason, danger),
+            Verdict::Deny(msg) => {
+                self.fail(msg, results).await;
+                return Flow::Next;
+            }
+        };
 
         // 元工具（`tool.list` / `tool.detail`）要从这里拿工具表和授权表 ——
         // 它们不再经 runner 注入，而是和会话上下文一样随 `ToolContext` 走。
         // 授权表用 `effective` 那张（含模式工具），模型才看得见模式里的工具。
+        // 放在 match 之后：Deny 分支已经提前返回，不必白造一次上下文。
         let tctx = self.env.tool_context(self.id, self.whitelist.clone());
-
-        let (auto_run, ask_reason, ask_danger) = match &verdict {
-            Verdict::Allow => (true, None, false),
-            Verdict::Ask { reason, danger } => (false, reason.clone(), *danger),
-            Verdict::Deny(_) => unreachable!(),
-        };
 
         let mut reject_reason: Option<String> = None;
         let mut approved = auto_run;
 
-        // 审批权归插件：不预览、不弹卡片、不等待，直接放行到执行段。
-        // 确认发生在插件 invoke 内部；用户拒绝 → invoke 返回 Err(USER_REJECTED)。
-        if !auto_run && matches!(&self.tool, Some(t) if t.approval_mode() == ApprovalMode::Plugin) {
-            approved = true;
-        }
-
         if !auto_run && !approved {
-            // 预览要用**真正执行**的那份入参。展开之后 `input` 就是它，
-            // 但 `judged_input` 与之同源，统一用它免得两处走偏。
+            // ① 预览：只拿**纯 JSON 预览数据**（工具没实现 / 插件离线 / 超时 → None）。
+            //    渲染是前端拿 `tpl.preview` 做的事 —— 预览不产出 HTML，也不参与审批。
             let preview = match &self.tool {
                 Some(t) => t.preview(self.judged_input.clone(), &tctx).await,
                 None => None,
@@ -261,6 +262,9 @@ impl<'a> InCall<'a> {
                     eprintln!("⚠️ 预览落库失败（不影响审批）: {e}");
                 }
             }
+
+            // ② 发起审批：宿主 SSE（卡片）+ 插件 WS（`tool.approval`）**双通道并行**。
+            // TODO 插件在 preview 的时候已经发了，这里只管宿主前端
             let _ = self
                 .env
                 .tx
@@ -269,19 +273,21 @@ impl<'a> InCall<'a> {
                     id: self.id.to_string(),
                     name: self.judged_name.clone(),
                     input: self.judged_input.clone(),
-                    summary: preview.as_ref().map(|p| p.content.clone()),
-                    render: preview.and_then(|p| p.render),
+                    preview_data: preview.clone(),
                     policy_note: ask_reason.filter(|s| !s.is_empty()),
                     danger: ask_danger,
                 })
                 .await;
 
+            // 先把「等审批」的坑位占好：预览已经发出去、插件界面已经弹了，用户随时
+            // 可能点 —— 插件回决定时 `submit_approval` 要能看见这个 key。
             let notify = {
                 let mut map = self.env.state.pending_notifies.lock().unwrap();
                 map.entry(self.id.to_string())
                     .or_insert_with(|| Arc::new(tokio::sync::Notify::new()))
                     .clone()
             };
+
             let alive = tokio::select! {
                 _ = notify.notified() => true,
                 _ = self.env.tx.cancelled() => false,
@@ -313,8 +319,31 @@ impl<'a> InCall<'a> {
                 .unwrap_or(crate::agent::ApprovalDecision {
                     approved: false,
                     reason: None,
+                    by: "host".to_string(),
                 });
             approved = decision.approved;
+            // ③ 告诉前端这一条已经定了：让**另一侧**的卡片收起来。
+            let _ = self
+                .env
+                .tx
+                .send(SseEvent::ToolApprovalSettled {
+                    tool_use_id: self.id.to_string(),
+                    approved: decision.approved,
+                    by: decision.by.clone(),
+                })
+                .await;
+            // 同时也告诉插件（自己那个审批界面该收起来了）—— 只有插件工具有界面，
+            // 而且必须发给**弹这次 preview 的那个实例**：解析走的是路径与 preview
+            // 相同的那一套（会话绑定 → 实例）。
+            if let Some(p) = self.tool.as_ref().and_then(|t| t.as_plugin()) {
+                p.notify_settled(
+                    &tctx.session_id,
+                    &self.id.to_string(),
+                    decision.approved,
+                    &decision.by,
+                    decision.reason.as_deref(),
+                );
+            }
             reject_reason = Some(format!(
                 "🚫 已拒绝：{}",
                 decision.reason.as_deref().unwrap_or("无理由")
@@ -474,7 +503,7 @@ fn check_params(def: &crate::tools::ToolDef, input: &Value) -> Result<(), String
     ))
 }
 
-/// 处理一批工具调用。循环体只干三件事：构造、裁决、执行。
+/// 处理一批工具调用。循环体只干两件事：构造、执行（裁决在 `execute` 里）。
 ///
 /// `msg_id` 是承载这批 `tool_use` 的 assistant 消息 id —— 审批预览要回填到它上面，
 /// 所以必须显式传：它不属于「一轮」，而属于「那条消息」。
@@ -509,8 +538,7 @@ pub(crate) async fn resolve_tool_uses(
             })
             .await;
 
-        let verdict = call.decide(sop_config);
-        flow = call.execute(verdict, &mut results).await;
+        flow = call.execute(sop_config, &mut results).await;
         if matches!(flow, Flow::Cut) {
             break;
         }
@@ -740,17 +768,16 @@ fn sanitize_for_jsonb(s: &str) -> String {
 
 /// 把一次工具预览补写进承载它的 assistant 消息。
 ///
-/// 预览要**现场问插件**，只能在 assistant 消息落库之后才算出来，所以这里回填：
-/// 找到对应 `tool_use` 块，写上 `preview_render` / `preview_summary`，整条
-/// content 覆盖回去。落库后前端刷新 / 切会话直接读，不必再问插件
-/// （见 `messageShape` 的历史重建）。
+/// 预览要**现场问工具**，只能在 assistant 消息落库之后才算出来，所以这里回填：
+/// 找到对应 `tool_use` 块，写上 `preview_data`，整条 content 覆盖回去。落库后
+/// 前端刷新 / 切会话直接读，不必再问一次（见 `messageShape` 的历史重建）。
 ///
 /// 找不到消息 / 解析不出 id 都当作「没什么可写的」静默返回 —— 这不是关键路径。
 pub(crate) async fn persist_tool_preview(
     db: &DatabaseConnection,
     message_id: &str,
     tool_use_id: &str,
-    preview: &ToolOutcome,
+    preview: &Value,
 ) -> Result<(), String> {
     let Ok(msg_id) = Uuid::parse_str(message_id) else {
         return Ok(());
@@ -764,13 +791,7 @@ pub(crate) async fn persist_tool_preview(
     let mut changed = false;
     for block in msg.content.iter_mut() {
         if block["type"] == "tool_use" && block["id"] == tool_use_id {
-            if let Some(render) = &preview.render {
-                block["preview_render"] =
-                    serde_json::to_value(render).map_err(|e| format!("serialize preview: {e}"))?;
-            }
-            if !preview.content.is_empty() {
-                block["preview_summary"] = serde_json::Value::String(preview.content.clone());
-            }
+            block["preview_data"] = preview.clone();
             changed = true;
         }
     }
@@ -780,4 +801,74 @@ pub(crate) async fn persist_tool_preview(
             .map_err(|e| format!("db: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn def(parameters: Value) -> crate::tools::ToolDef {
+        crate::tools::ToolDef {
+            name: "test.edit".into(),
+            chinese_name: "测试".into(),
+            group: String::new(),
+            description: String::new(),
+            parameters,
+            tpl: Default::default(),
+        }
+    }
+
+    /// 和 `vscode.apply_edit` 同名同形的 schema：路径字段叫 `file`。
+    fn edit_schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "file": { "type": "string" },
+                "old_string": { "type": "string" },
+                "new_string": { "type": "string" }
+            },
+            "required": ["file", "old_string", "new_string"]
+        })
+    }
+
+    #[test]
+    fn params_ok_pass() {
+        let d = def(edit_schema());
+        let input = json!({"file": "a.txt", "old_string": "x", "new_string": "y"});
+        assert!(check_params(&d, &input).is_ok());
+    }
+
+    /// 传了别的键（比如别处惯用的 `path`）必须被 schema 挡下来，
+    /// 而不是让工具自己拿到 `undefined` 再炸。
+    #[test]
+    fn wrong_path_key_is_rejected_with_reason() {
+        let d = def(edit_schema());
+        let input = json!({"path": "a.txt", "old_string": "x", "new_string": "y"});
+        let err = check_params(&d, &input).unwrap_err();
+        assert!(err.contains("参数校验不通过"), "{err}");
+    }
+
+    #[test]
+    fn missing_required_field_is_rejected() {
+        let d = def(edit_schema());
+        let err = check_params(&d, &json!({"file": "a.txt"})).unwrap_err();
+        assert!(err.contains("参数校验不通过"), "{err}");
+    }
+
+    #[test]
+    fn wrong_type_is_rejected() {
+        let d = def(edit_schema());
+        let input = json!({"file": 1, "old_string": "x", "new_string": "y"});
+        assert!(check_params(&d, &input).is_err());
+    }
+
+    /// schema 缺失 / 为空 / 不合法时一律放行 —— 校验是帮忙，不是新的故障点。
+    #[test]
+    fn empty_or_invalid_schema_passes_through() {
+        let input = json!({"anything": 1});
+        assert!(check_params(&def(json!({})), &input).is_ok());
+        assert!(check_params(&def(Value::Null), &input).is_ok());
+        assert!(check_params(&def(json!("not a schema")), &input).is_ok());
+    }
 }

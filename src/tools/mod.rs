@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use crate::plugins::protocol::ApprovalMode;
+pub use crate::plugins::protocol::ToolTpl;
 
 pub mod default;
 pub mod exp;
@@ -75,6 +75,18 @@ pub enum ToolRender {
         #[serde(default)]
         data: Value,
         /// 期望高度（px），未提供时由 iframe 内部通过 postMessage 上报
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<u32>,
+    },
+    /// jinja2 模板 + 数据。前端渲染出 HTML 后同样进沙箱 iframe 渲染。
+    ///
+    /// 与 `View` 的区别只在谁渲染：`View` 是插件给现成的 HTML，`Tpl` 是插件给模板、
+    /// 由 Lumina 拿数据渲染。模板来自插件，所以产物一样不可信 → 一样进沙箱。
+    #[serde(rename = "tpl")]
+    Tpl {
+        template: String,
+        #[serde(default)]
+        data: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         height: Option<u32>,
     },
@@ -226,16 +238,13 @@ pub struct ToolDef {
     pub description: String,
     /// 工具参数的 JSON Schema
     pub parameters: Value,
-    /// 前端渲染工具调用参数的 HTML 模板
-    pub params_html: String,
-    /// 前端渲染工具调用参数的**单行纯文本**模板，插值语法与 `params_html` 相同。
+    /// 渲染模板组（jinja2：`{% if %}` / `{% for %}` / `{{ a.b }}`）。
     ///
-    /// 用在消息历史里工具卡**收起**时：一行灰色小字，让人不展开也知道这次干了什么。
-    /// 与 `params_html` 的分工是「一句话 vs 完整参数」—— 因此它是纯文本，前端用
-    /// 文本插值展示（Vue 自动转义），不走 `v-html`。空串 = 未声明，前端只显示工具名。
-    pub params_text: String,
-    /// 前端渲染工具结果的 HTML 模板（未提供 ToolRender 时的默认渲染）
-    pub result_html: String,
+    /// **内置工具、lua 工具、插件工具三处同一套** —— 早先散着的 `params_html` /
+    /// `params_text` / `result_html` / `view_html` 已全部并入这里：参数视图 →
+    /// `args`、单行参数摘要 → `args_label`、结果模板 → `result`。字段语义见
+    /// [`ToolTpl`]。空 = 没声明，前端 / 后端各有回落（JSON / 纯文本）。
+    pub tpl: ToolTpl,
 }
 
 // ── Tool trait ────────────────────────────────────────────────────────────────
@@ -262,35 +271,22 @@ pub trait Tool: Send + Sync {
         self.execute_rich(input, ctx).await
     }
 
-    /// 工具**参数**的沙箱视图 HTML 模板，供前端在调用卡片里渲染。
-    ///
-    /// 返回值会被前端塞进沙箱 iframe，因此可以放心来自外部（如插件）。
-    /// 内置工具返回 `None`，走 `params_html` 模板或通用 JSON 展示。
-    fn view_html(&self) -> Option<&str> {
-        None
-    }
-
     /// 问工具「假如执行会怎样」，但**不执行**。默认无预览。
     ///
     /// 只在工具需要人工审批（角色里 `auto_run: false`）时被调用，用来在确认卡片上
     /// 渲染效果 —— 文件编辑的 diff 是它的第一个实例。
     ///
-    /// 契约（与 `view_html` 的「默认无」同构，但更严）：
+    /// 返回的就是**预执行的预览数据**（纯 JSON），渲染交给 `ToolDef.tpl.preview`。
+    /// 它不参与审批结论：审批是独立的一步，宿主与插件两条通道并行、先到先得。
+    ///
+    /// 契约：
     /// - **必须无副作用。** 用户可能最终拒绝；系统也可能调用完预览后再也不调 `execute`。
     /// - **调用方永远容忍失败。** 返回 `None` 就是「没有预览」，卡片退回显示原始参数，
     ///   审批完全不受影响 —— 所以这里不该有「失败」这个概念，也别让预览成为新的故障点。
     /// - 因此返回 `Option` 而非 `Result`：没有可 `?` 的失败路径，就没有「顺手把预览的
     ///   失败升级成执行的失败」的机会。
-    async fn preview(&self, _input: Value, _ctx: &ToolContext) -> Option<ToolOutcome> {
+    async fn preview(&self, _input: Value, _ctx: &ToolContext) -> Option<Value> {
         None
-    }
-
-    /// 审批权归谁：宿主弹卡片，还是把审批整个交给工具自己（在 `execute` 内部完成）。
-    ///
-    /// 与 `preview` 的关系：`Plugin` 模式不调用 `preview` —— 展示由工具自己做。
-    /// 策略链仍然先行，`Deny` 不会走到这里。
-    fn approval_mode(&self) -> ApprovalMode {
-        ApprovalMode::Host
     }
 
     /// 本工具来自谁：`(namespace, plugin_id)`。内置工具返回 `None`。
@@ -310,6 +306,14 @@ pub trait Tool: Send + Sync {
     /// 这份 SOP」，才能在脚本被删 / 改名后把陈旧的注册摘掉。用 downcast 而不是
     /// 在注册表里另存一张归属表 —— 工具本来就该能说出自己是谁。
     fn as_lua(&self) -> Option<&crate::tools::luatool::tool::LuaTool> {
+        None
+    }
+
+    /// 若这是一个外部插件工具，返回它自己。
+    ///
+    /// 审批定了要通知插件（`tool.approval.settled`）时用 —— 只有插件工具才有
+    /// 界面要收。
+    fn as_plugin(&self) -> Option<&crate::plugins::tool::PluginTool> {
         None
     }
 }
@@ -667,9 +671,7 @@ mod tests {
             group: String::new(),
             description: String::new(),
             parameters: serde_json::json!({"type": "object"}),
-            params_html: String::new(),
-            params_text: String::new(),
-            result_html: String::new(),
+            tpl: ToolTpl::default(),
         }
     }
 

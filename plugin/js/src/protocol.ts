@@ -1,5 +1,5 @@
 /**
- * 协议 v2 的线上类型 —— Rust 侧 `src/plugins/protocol.rs` 的镜像。
+ * 协议的线上类型 —— Rust 侧 `src/plugins/protocol.rs` 的镜像。
  *
  * 全项目只有这一处定义线上形状，其余模块只引用它，不再各自拼 JSON 字面量。
  * 这样最容易出的那类错（字段名拼错、该带的可选字段没带）会被类型系统在地面拦住，
@@ -77,6 +77,10 @@ export const method = {
   INSTANCE_UPDATE: 'instance.update',
   INVOKE: 'invoke',
   PREVIEW: 'preview',
+  /** 审批已定论的通知（无 id）：插件收到就把它开着的审批界面收起来 */
+  TOOL_APPROVAL_SETTLED: 'tool.approval.settled',
+  /** 插件自己的审批界面里用户点了按钮 → 把决定送回来（通知，无 id） */
+  APPROVAL_DECISION: 'tool.approval.decision',
 } as const
 
 /** 关闭码。与服务端 `proto::close_code` 一一对应。 */
@@ -133,8 +137,6 @@ export interface ToolPayload {
    * 不声明时回落到命名空间。校验只防爆（段非空、无控制字符、≤64 字符）。
    */
   group?: string
-  /** 沙箱里的参数视图模板，输入以 `window.__AGENT_DATA` 注入 */
-  view_html?: string
   /**
    * 声明本工具支持 `preview`（执行前预览）。
    *
@@ -142,18 +144,47 @@ export interface ToolPayload {
    * 发起 `preview` 调用。声明后必须实现对应的 `preview` 处理器。
    */
   preview?: boolean
+  /** 渲染模板组（jinja2）—— 本工具自定义展示的唯一入口 */
+  tpl?: ToolTpl
   /**
-   * 审批权归属，缺省 `'host'`。
-   *
-   * - `'host'`   → 宿主弹审批卡片，可先 `preview`
-   * - `'plugin'` → 宿主直接 `invoke`，插件自己审；拒绝时 invoke 回 `ok: false`
-   */
-  approval?: 'host' | 'plugin'
-  /**
-   * 本工具 `invoke` 最长可以跑多久（毫秒），缺省 30000。
+   * 本工具 `invoke` / `preview` / `tool.approval` 最长可以跑多久（毫秒），缺省 30000。
    * 审批在插件内部完成、要等用户点按钮的工具必须调大。
    */
   invoke_timeout_ms?: number
+}
+
+/**
+ * 渲染模板组（jinja2：`{% if %}` / `{% for %}` / `{{ a.b }}`）。全部可选。
+ *
+ * - `preview` 渲染预览数据（`preview` 的返回值）
+ * - `args` 渲染调用参数；`result` 渲染执行结果
+ * - `args_label` / `result_label` 是它们各自的单行纯文本版
+ *
+ * 这是插件能声明的**唯一**自定义展示入口：早先的 `view_html` / `params_text` /
+ * `result_html` 已并入 `args` / `args_label` / `result`。
+ *
+ * 产物一律进沙箱 iframe —— 模板来自插件，不可信。
+ */
+export interface ToolTpl {
+  preview?: string
+  args?: string
+  result?: string
+  args_label?: string
+  result_label?: string
+}
+
+/** `preview` 的响应：**一份纯 JSON 预览数据**，怎么渲染由 `tpl.preview` 决定 */
+export interface PreviewResult {
+  data?: unknown
+}
+
+/** `tool.approval.decision` 通知的参数：插件自己的审批界面里用户点了按钮。 */
+export interface ApprovalDecisionParams {
+  /** 被审批的那次调用（宿主给回来的 `tool_use_id`） */
+  tool_use_id: string
+  approved: boolean
+  /** 拒绝理由（可选） */
+  reason?: string
 }
 
 export interface RegisterParams {

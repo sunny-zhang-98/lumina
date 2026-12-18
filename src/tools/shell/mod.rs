@@ -32,9 +32,8 @@ pub mod sandbox;
 pub mod tools;
 
 pub use sandbox::Sandbox;
-pub use tools::{Preview, Staging};
+pub use tools::{Staging};
 
-use crate::tools::{ToolOutcome, ToolRender};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -69,21 +68,60 @@ pub fn sandbox_of_path(root: &str) -> Result<Sandbox, String> {
     Ok(built)
 }
 
-/// 把一次预览的 HTML 包成 hub 认的渲染描述符。
+/// 内置 **diff 预览**的模板（jinja2 子集：`{% for %}` / `{{ a.b }}`）。
 ///
-/// 前端会把它塞进沙箱 iframe —— `diff::render_html` 产出的正是那种自包含 HTML。
-pub fn preview_outcome(pv: Preview) -> ToolOutcome {
-    ToolOutcome {
-        content: pv.summary(),
-        images: Vec::new(),
-        render: Some(ToolRender::View {
-            html: pv.html(),
-            data: serde_json::Value::Null,
-            height: None,
-        }),
-        display_name: None,
-    }
+/// 前端拿它渲染 `tpl.preview` 的数据，产物进沙箱 iframe —— 所以样式必须内联、
+/// 不许有任何外链（CSP `default-src 'none'`）。四个写工具共用这一份。
+///
+/// 注意 `{{ row.cls }}`：行类型（ctx / del / ins / gap）已经是**类名**，
+/// 模板里不做比较运算 —— 那套引擎只认 `{% if %}` / `{% for %}`。
+pub const DIFF_PREVIEW_TPL: &str = r#"<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+:root { color-scheme: light dark; }
+body { margin:0; font:13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        background:#fff; color:#1f2328; }
+.hd { padding:8px 12px; border-bottom:1px solid #d0d7de; background:#f6f8fa;
+       display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
+.path { font-weight:600; word-break:break-all; }
+.add { color:#1a7f37; } .rm { color:#cf222e; }
+/* width:max-content 让容器长到「最宽那行的内容宽度」，行盒随之变宽，
+   否则行背景只画到可视宽度 —— 横向滚出去的部分没有底色。 */
+.diff { padding:6px 0 10px; width:max-content; min-width:100%; }
+.row { display:flex; white-space:pre; }
+.row .ln { flex:0 0 3.2em; text-align:right; padding-right:.6em; color:#8c959f;
+           user-select:none; }
+.row .mk { flex:0 0 1.4em; text-align:center; color:#8c959f; user-select:none; }
+.row .tx { flex:1 1 auto; padding-right:12px; }
+.row.del { background:#ffebe9; } .row.del .tx { color:#82071e; }
+.row.ins { background:#e6ffec; } .row.ins .tx { color:#0a3622; }
+.row.del .mk { color:#cf222e; } .row.ins .mk { color:#1a7f37; }
+.row.gap { background:#f6f8fa; color:#8c959f; font-style:italic; }
+.row.gap .tx { padding-left:12px; }
+@media (prefers-color-scheme: dark) {
+  body { background:#0d1117; color:#e6edf3; }
+  .hd { background:#161b22; border-color:#30363d; }
+  .row.del { background:#4c1d1d; } .row.del .tx { color:#ffdcd7; }
+  .row.ins { background:#12261e; } .row.ins .tx { color:#aff5b4; }
+  .row.gap { background:#161b22; }
 }
+</style></head>
+<body>
+<div class="hd">
+    <span class="path">{{ path }}</span>
+    <span class="add">+{{ ins }}</span>
+    <span class="rm">-{{ del }}</span>
+</div>
+<div class="diff">
+{% for row in lines %}
+    <div class="row {{ row.cls }}">
+        <span class="ln">{{ row.ln1 }}</span>
+        <span class="ln">{{ row.ln2 }}</span>
+        <span class="mk">{{ row.mk }}</span>
+        <span class="tx">{{ row.text }}</span>
+    </div>
+{% endfor %}
+</div>
+</body></html>"#;
 
 /// 把全部本机工具装进注册表。由 `tools::create_registry` 调用。
 pub fn register_all(registry: &crate::tools::ToolRegistry) {

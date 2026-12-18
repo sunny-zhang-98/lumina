@@ -1,9 +1,12 @@
 //! 策略脚本执行：一段 Lua 定义 `check(params)`，返回一个字符串。
 //!
-//! - guard：`"pass"` / `"ask"` / `"deny"`，可带原因 `"deny: 原因"`。
-//! - danger：`"safe"` / `"risky"`，可带原因 `"risky: 原因"`。
+//! - guard（黑白名单）：`"pass"` / `"deny"`，可带原因 `"deny: 原因"`。
+//!   **`deny` 只表示「不放行」**，由裁决层翻成「转人工询问」——它不产生拒绝。
+//! - danger：`"safe"` / `"risky"` / `"deny"`，可带原因 `"risky: 原因"`。
+//!     `deny` 是**唯一的拒绝来源**。
 //!
-//! 出错、超指令数、返回值不认识 → 一律按不通过处理（安全优先）。
+//! 出错、超指令数、返回值不认识 → 一律按不通过处理（安全优先）：
+//! guard 归 `deny`（→ 询问），danger 归 `risky`（→ 询问）。
 
 use mlua::{Lua, Value as LuaValue};
 use serde_json::Value;
@@ -14,16 +17,16 @@ const MAX_INSTRUCTIONS: u32 = 2_000_000;
 /// 一次判定的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verdict {
-    /// 归一后的判定词：guard 为 pass/ask/deny，danger 为 safe/risky。
+    /// 归一后的判定词：guard 为 pass/deny，danger 为 safe/risky/deny。
     pub verdict: String,
     pub reason: String,
 }
 
-/// 判定严重度，用于 guard 链取最严：deny > ask > pass。
+/// 判定严重度，用于同一条链上取最严：`deny > risky > safe`。
 pub fn severity(verdict: &str) -> u8 {
     match verdict {
         "deny" => 2,
-        "ask" => 1,
+        "risky" => 1,
         _ => 0,
     }
 }
@@ -97,12 +100,15 @@ fn split(raw: &str) -> (String, String) {
     }
 }
 
-/// 执行 guard 策略：返回 pass / ask / deny，非法结果归为 deny。
+/// 执行 guard 策略：返回 pass / deny。`ask`、非法结果、出错一律归为 deny。
+///
+/// 注意 `deny` 的语义**只是「不放行」**：裁决层会把它翻成「转人工询问」，
+/// 不会直接拒绝执行（拒绝只来自 danger 的 `deny`）。
 pub fn run_guard(script: &str, params: &Value) -> Verdict {
     match run(script, params) {
         Ok(raw) => {
             let (v, reason) = split(&raw);
-            if matches!(v.as_str(), "pass" | "ask" | "deny") {
+            if matches!(v.as_str(), "pass" | "deny") {
                 Verdict { verdict: v, reason }
             } else {
                 Verdict {
@@ -118,12 +124,12 @@ pub fn run_guard(script: &str, params: &Value) -> Verdict {
     }
 }
 
-/// 执行 danger 策略：返回 safe / risky，非法结果与出错都归为 risky。
+/// 执行 danger 策略：返回 safe / risky / deny，非法结果与出错都归为 risky。
 pub fn run_danger(script: &str, params: &Value) -> Verdict {
     match run(script, params) {
         Ok(raw) => {
             let (v, reason) = split(&raw);
-            if matches!(v.as_str(), "safe" | "risky") {
+            if matches!(v.as_str(), "safe" | "risky" | "deny") {
                 Verdict { verdict: v, reason }
             } else {
                 Verdict {
@@ -156,6 +162,15 @@ mod tests {
         assert_eq!(v.reason, "禁止删除");
     }
 
+    /// guard 的合法取值只有 pass / deny —— `ask` 是旧协议，现在归为非法值，
+    /// 与其它非法值一样落到 `deny`（→ 转人工询问），不会更宽松。
+    #[test]
+    fn guard_ask_is_treated_as_deny() {
+        let v = run_guard("function check(p) return 'ask' end", &json!({}));
+        assert_eq!(v.verdict, "deny");
+        assert!(!v.reason.is_empty(), "非法值要说明原因");
+    }
+
     #[test]
     fn errors_fail_closed() {
         assert_eq!(
@@ -175,6 +190,22 @@ mod tests {
             run_danger("function check(p) return 'nb' end", &json!({})).verdict,
             "risky"
         );
+        assert_eq!(
+            run_danger("function check(p) error('x') end", &json!({})).verdict,
+            "risky"
+        );
+    }
+
+    /// danger 有三个合法值；`deny` 是**唯一的拒绝来源**。
+    #[test]
+    fn danger_accepts_three_verdicts() {
+        for v in ["safe", "risky", "deny: 不许删库"] {
+            let got = run_danger(&format!("function check(p) return '{v}' end"), &json!({}));
+            let want = v.split(':').next().unwrap();
+            assert_eq!(got.verdict, want);
+        }
+        let got = run_danger("function check(p) return 'deny: 不许删库' end", &json!({}));
+        assert_eq!(got.reason, "不许删库");
     }
 
     #[test]
@@ -185,7 +216,7 @@ mod tests {
 
     #[test]
     fn severity_order() {
-        assert!(severity("deny") > severity("ask"));
-        assert!(severity("ask") > severity("pass"));
+        assert!(severity("deny") > severity("risky"));
+        assert!(severity("risky") > severity("safe"));
     }
 }

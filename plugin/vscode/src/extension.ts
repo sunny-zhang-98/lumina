@@ -6,17 +6,24 @@ import { runCommand, type RunCommandArgs } from './command'
 import {
   acceptPreview,
   applyEdit,
+  closePreviewBy,
+  previewNewFile,
+  previewWith,
   registerCloseWatcher,
   registerPreviewProvider,
   rejectPreview,
+  replaceOnce,
   type EditFileArgs,
 } from './edit'
-import { AsyncQueue, handleApprovals, subscribe } from './stream'
+import { subscribe } from './stream'
 import {
   appendFile,
+  appendTransform,
   createFile,
   deleteFile,
   openFile,
+  previewDelete,
+  previewSed,
   sedEdit,
   type AppendFileArgs,
   type CreateFileArgs,
@@ -24,8 +31,6 @@ import {
   type OpenFileArgs,
   type SedEditArgs,
 } from './files'
-import type { ApprovalRequest } from './approval'
-
 /**
  * VSCode 侧的统一插件身份。
  *
@@ -40,17 +45,17 @@ let plugin: Plugin | undefined
 
 export function activate(context: vscode.ExtensionContext): void {
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100)
-  statusItem.command = 'agent.connect'
+  statusItem.command = 'lumina.connect'
   setOffline()
   statusItem.show()
 
   context.subscriptions.push(
     statusItem,
-    vscode.commands.registerCommand('agent.setToken', () => setToken(context)),
-    vscode.commands.registerCommand('agent.connect', () => connect(context)),
-    vscode.commands.registerCommand('agent.disconnect', () => disconnect()),
-    vscode.commands.registerCommand('agent.acceptPreview', () => acceptPreview()),
-    vscode.commands.registerCommand('agent.rejectPreview', () => rejectPreview()),
+    vscode.commands.registerCommand('lumina.setToken', () => setToken(context)),
+    vscode.commands.registerCommand('lumina.connect', () => connect(context)),
+    vscode.commands.registerCommand('lumina.disconnect', () => disconnect()),
+    vscode.commands.registerCommand('lumina.acceptPreview', () => acceptPreview()),
+    vscode.commands.registerCommand('lumina.rejectPreview', () => rejectPreview()),
   )
 
   watchEditor(context)
@@ -62,7 +67,7 @@ export function activate(context: vscode.ExtensionContext): void {
 /** 输入框里配令牌。存进 secrets —— 不落 settings.json、不进 git、不参与 Settings Sync。 */
 async function setToken(context: vscode.ExtensionContext): Promise<void> {
   const input = await vscode.window.showInputBox({
-    title: 'Agent 插件令牌',
+    title: 'Lumina 插件令牌',
     prompt: '服务端的 PLUGIN_REGISTER_TOKEN。留空则清除已保存的令牌',
     password: true,
     ignoreFocusOut: true,
@@ -71,36 +76,53 @@ async function setToken(context: vscode.ExtensionContext): Promise<void> {
   if (input === undefined) return
 
   if (input === '') {
-    await context.secrets.delete('agent.token')
-    vscode.window.showInformationMessage('已清除令牌')
+    await context.secrets.delete('lumina.token')
+    vscode.window.showInformationMessage('已清除令牌（服务端不校验令牌时可直接连接）')
   } else {
-    await context.secrets.store('agent.token', input)
+    await context.secrets.store('lumina.token', input)
     vscode.window.showInformationMessage('令牌已保存，正在重新连接…')
   }
   void connect(context)
 }
 
+/** 日志面板。`输出` 面板里选「Lumina」就能看到连接/注册/审批的流水。 */
+let output: vscode.OutputChannel | undefined
+
+function log(line: string): void {
+  output?.appendLine(`${new Date().toISOString().slice(11, 23)}  ${line}`)
+}
+
 function connect(context: vscode.ExtensionContext): void {
   // 令牌只从 secrets 读：它是凭据，不该出现在可被提交的 settings.json 里
   void (async () => {
-    const token = await context.secrets.get('agent.token')
-    if (!token) {
-      vscode.window.showWarningMessage('没有配置 agent.token，无法连接')
-      return
-    }
+    // 令牌可选：服务端没配 PLUGIN_REGISTER_TOKEN 时不校验，本地桌面端就是这种情况。
+    const token = await context.secrets.get('lumina.token')
+
+    if (!output) output = vscode.window.createOutputChannel('Lumina')
 
     await plugin?.disconnect()
     plugin = createPlugin()
-    plugin.on('status', ({ status }: { status: string }) => {
+    plugin.on('status', ({ status, reason }: { status: string; reason?: string }) => {
+      log(`连接状态：${status}${reason ? `（${reason}）` : ''}`)
       if (status === 'online') setOnline()
       else if (status === 'offline') setOffline()
     })
+    plugin.on('registered', (r: { tools?: unknown[]; rejected?: unknown[] }) => {
+      log(`注册成功：工具 ${r.tools?.length ?? 0} 个，被拒 ${r.rejected?.length ?? 0} 个`)
+    })
+    plugin.on('error', (e: Error) => log(`错误：${e.message}`))
+    plugin.on('invoked', (p: { name: string; ok: boolean }) =>
+      log(`调用 ${p.name} → ${p.ok ? '成功' : '失败'}`),
+    )
+    // 宿主先决定了（卡片点了确认/拒绝）→ 关掉插件这边还开着的预览界面
+    plugin.on('approvalSettled', (p: { tool_use_id?: string }) => {
+      log(`审批已按定论关闭：${p.tool_use_id}`)
+      if (p.tool_use_id) closePreviewBy(p.tool_use_id)
+    })
 
-    const base = vscode.workspace.getConfiguration('agent').get<string>('url', 'ws://localhost:3000')
+    const base = vscode.workspace.getConfiguration('lumina').get<string>('url', 'ws://localhost:3000')
 
-    // 审批通道：SSE 收到请求 → 编辑器弹窗 → 回传决定
-    startApprovalLoop(base, token, context)
-
+    log(`连接 ${base}…`)
     plugin.connect({
       url: `${base.replace(/\/$/, '')}/api/plugin-ws`,
       token,
@@ -110,10 +132,37 @@ function connect(context: vscode.ExtensionContext): void {
   })()
 }
 
+/**
+ * 用户在 diff 标题栏点了按钮 → 把决定送回宿主。
+ *
+ * 这就是「插件审批通道」：preview 已经把界面弹出来了，用户在哪边点，哪边就
+ * 调 `submit_approval`。走 WS 的 `tool.approval.decision` 通知（无响应）。
+ */
+function submitPreviewDecision(toolUseId: string, approve: boolean): void {
+  if (!toolUseId) return
+  plugin?.send('tool.approval.decision', { tool_use_id: toolUseId, approved: approve })
+}
+
 async function disconnect(): Promise<void> {
   await plugin?.disconnect()
   plugin = undefined
   setOffline()
+}
+
+/**
+ * 实例 id：取**当前工作目录**（多根工作区取第一个）。
+ *
+ * 为什么不用随机 id：一个 VS Code 窗口 = 一个工作区 = 一个实例。用工作目录当 id，
+ * 重载窗口后还是同一个人，面板上不会堆出一堆同名实例。
+ *
+ * 必须过一遍协议校验（≤512 字节、无首尾空白、无控制字符）—— 路径本身可能超长或
+ * 含换行，那种情况退回随机 id，至少还能连上。
+ */
+function workspaceInstanceId(): string | undefined {
+  const dir = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
+  if (!dir) return undefined
+  const ok = dir.length <= 512 && dir.trim() === dir && !/[\u0000-\u001f]/.test(dir)
+  return ok ? dir : undefined
 }
 
 /**
@@ -123,6 +172,9 @@ function createPlugin(): Plugin {
   return definePlugin({
     id: PLUGIN_ID,
     label: currentFileLabel(),
+    // 实例 id = 当前工作目录：一个工作区就是「一个实例」（同一个目录重连后
+    // 还是同一个身份，不会变成新实例）。
+    instanceId: workspaceInstanceId(),
     version: '0.1.0',
     tools: {
       read_selection: {
@@ -133,7 +185,7 @@ function createPlugin(): Plugin {
           '行号是 0-based。用户说「这里」「这个函数」「我选中的」时，先用它看清指的是哪儿。' +
           '选中的文本超过 2000 字符会被截断。没有打开的编辑器时会报错。',
         parameters: { type: 'object', properties: {} },
-        paramsText: '读取当前选区',
+        tpl: { args_label: '读取当前选区' },
         run: () => {
           const sel = readSelection()
           if (!sel) throw new ToolError('当前没有打开的编辑器', 'NO_EDITOR')
@@ -158,7 +210,7 @@ function createPlugin(): Plugin {
           },
           required: ['command'],
         },
-        paramsText: '$ {{ command }}',
+        tpl: { args_label: '$ {{ command }}' },
         run: (args) => runCommand(args as RunCommandArgs),
       },
       apply_edit: {
@@ -172,19 +224,45 @@ function createPlugin(): Plugin {
         parameters: {
           type: 'object',
           properties: {
-            file: { type: 'string', description: 'workspace 相对路径，如 src/main.ts' },
+            file: { 
+              type: 'string',
+              description: 'workspace 相对路径，如 src/main.ts',
+              required: true
+            },
             old_string: {
               type: 'string',
               description: '要被替换的原文，必须与文件内容完全一致且唯一出现；空串 = 在文件开头插入',
+              required: true
             },
-            new_string: { type: 'string', description: '替换成的内容。空串 = 删除' },
+            new_string: {
+              type: 'string',
+              description: '替换成的内容。空串 = 删除' ,
+              required: true
+            },
           },
           required: ['file', 'old_string', 'new_string'],
         },
-        paramsText: '编辑 {{ file }}',
-        // 插件自审：确认在 run() 内部（开 diff + 标题栏按钮）完成，宿主直接 invoke
-        approval: 'plugin',
-        // 用户可能看 10 分钟才点按钮，宿主别提前掐断（与插件内部 timer 对齐）
+        tpl: { args_label: '编辑 {{ file }}' },
+        // preview = 发起审批：打开 diff（无副作用）。用户点标题栏按钮时把决定送回宿主。
+        preview: async (args, ctx) => {
+          log(`收到 preview：apply_edit toolUseId=${ctx.toolUseId}`)
+          try {
+            const a = args as EditFileArgs
+            const { left, right } = await previewWith(
+              a.file,
+              replaceOnce(a.old_string, a.new_string),
+              (accept) => submitPreviewDecision(ctx.toolUseId, accept),
+              ctx.toolUseId,
+              'Edit',
+            )
+            log(`preview 完成 apply_edit：left=${left} right=${right}`)
+            return { file: a.file, left, right }
+          } catch (e) {
+            log(`preview 失败 apply_edit：${e instanceof Error ? e.stack : String(e)}`)
+            throw e
+          }
+        },
+        // 用户可能看 10 分钟才点按钮，宿主别提前掐断
         invokeTimeoutMs: 600_000,
         run: (args) => applyEdit(args as EditFileArgs),
       },
@@ -218,7 +296,7 @@ function createPlugin(): Plugin {
           },
           required: ['path'],
         },
-        paramsText: '打开 {{ path }}{% if line %}:{{ line }}{% endif %}',
+        tpl: { args_label: '打开 {{ path }}{% if line %}:{{ line }}{% endif %}' },
         run: (args) => openFile(args as OpenFileArgs),
       },
       create_file: {
@@ -236,8 +314,22 @@ function createPlugin(): Plugin {
           },
           required: ['path'],
         },
-        paramsText: '新建 {{ path }}',
-        approval: 'plugin',
+        tpl: { args_label: '新建 {{ path }}' },
+        preview: async (args, ctx) => {
+          const a = args as CreateFileArgs
+          // 新建文件不做左右对比（左边没有东西可比）→ 开一个单独的标签页展示
+          // 要写入的内容；空文件没有内容可看，返回数据即可。
+          if (a.content) {
+            await previewNewFile(
+              a.path,
+              a.content,
+              (accept) => submitPreviewDecision(ctx.toolUseId, accept),
+              ctx.toolUseId,
+              'Create',
+            )
+          }
+          return { path: a.path, content: a.content ?? '', empty: !a.content }
+        },
         invokeTimeoutMs: 600_000,
         run: (args) => createFile(args as CreateFileArgs),
       },
@@ -254,8 +346,18 @@ function createPlugin(): Plugin {
           },
           required: ['path'],
         },
-        paramsText: '删除 {{ path }}',
-        approval: 'plugin',
+        tpl: { args_label: '删除 {{ path }}' },
+        preview: async (args, ctx) => {
+          const r = await previewDelete(args as DeleteFileArgs)
+          // 删除没有 diff 可看 → 用模态确认（preview 里弹，用户点了直接回传决定）
+          const pick = await vscode.window.showWarningMessage(
+            `Lumina 请求删除文件 \`${(args as DeleteFileArgs).path}\`（将移入回收站）`,
+            { modal: true, detail: '可以在系统回收站中还原。' },
+            '删除',
+          )
+          submitPreviewDecision(ctx.toolUseId, pick === "删除")
+          return r
+        },
         invokeTimeoutMs: 600_000,
         run: (args) => deleteFile(args as DeleteFileArgs),
       },
@@ -277,8 +379,18 @@ function createPlugin(): Plugin {
           },
           required: ['path', 'content'],
         },
-        paramsText: '追加 {{ path }}',
-        approval: 'plugin',
+        tpl: { args_label: '追加 {{ path }}' },
+        preview: async (args, ctx) => {
+          const a = args as AppendFileArgs
+          await previewWith(
+            a.path,
+            appendTransform(a),
+            (accept) => submitPreviewDecision(ctx.toolUseId, accept),
+            ctx.toolUseId,
+            'Append',
+          )
+          return { path: a.path, append: a.content ?? '' }
+        },
         invokeTimeoutMs: 600_000,
         run: (args) => appendFile(args as AppendFileArgs),
       },
@@ -303,8 +415,20 @@ function createPlugin(): Plugin {
           },
           required: ['path', 'pattern', 'replacement'],
         },
-        paramsText: '替换 {{ path }} /{{ pattern }}/{{ flags }}',
-        approval: 'plugin',
+        tpl: { args_label: '替换 {{ path }} /{{ pattern }}/{{ flags }}' },
+        preview: async (args, ctx) => {
+          const a = args as SedEditArgs
+          await previewSed({
+            path: a.path,
+            pattern: a.pattern,
+            replacement: a.replacement,
+            flags: a.flags,
+            expect: a.expect,
+            onDecide: (accept) => submitPreviewDecision(ctx.toolUseId, accept),
+            toolUseId: ctx.toolUseId,
+          })
+          return { path: a.path, pattern: a.pattern, replacement: a.replacement }
+        },
         invokeTimeoutMs: 600_000,
         run: (args) => sedEdit(args as SedEditArgs),
       },
@@ -328,31 +452,11 @@ function watchEditor(context: vscode.ExtensionContext): void {
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(update))
 }
 
-/**
- * 审批通道的长期循环。
- *
- * 队列串行化：一次只弹一个模态框。SSE 流的重连不在这一层 —— 会话由用户在扩展里
- * 发起，流由 [`startSession`] 建立，这里只负责把请求变成弹窗。
- */
-function startApprovalLoop(
-  base: string,
-  token: string,
-  context: vscode.ExtensionContext,
-): void {
-  const queue = new AsyncQueue<ApprovalRequest>()
-  void handleApprovals(base, token, queue)
-  approvalQueue = queue
-
-  context.subscriptions.push({ dispose: () => (approvalQueue = undefined) })
-}
-
-/** 当前会话的审批队列。没有会话时为 undefined，审批请求无处可去。 */
-let approvalQueue: AsyncQueue<ApprovalRequest> | undefined
-
 /** 订阅一个会话的流。用户在扩展里发起对话时调用。 */
 export function startSession(base: string, token: string, sessionId: string): void {
   const sub = subscribe(base, token, sessionId, {
-    onApproval: (req) => approvalQueue?.push(req),
+    // 宿主卡片先点了确认 → 把插件这边还开着的 diff 收掉
+    onSettled: (toolUseId) => closePreviewBy(toolUseId),
   })
   sessions.push(sub)
 }
@@ -361,13 +465,13 @@ const sessions: { close: () => void }[] = []
 
 function setOnline(): void {
   if (!statusItem) return
-  statusItem.text = '$(plug) Agent'
-  statusItem.tooltip = '已连接到 Agent 服务端'
+  statusItem.text = '$(plug) Lumina'
+  statusItem.tooltip = '已连接到 Lumina 服务端'
 }
 
 function setOffline(): void {
   if (!statusItem) return
-  statusItem.text = '$(debug-disconnect) Agent'
+  statusItem.text = '$(debug-disconnect) Lumina'
   statusItem.tooltip = '未连接（点击连接）'
 }
 

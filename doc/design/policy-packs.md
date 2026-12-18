@@ -100,9 +100,13 @@ name: 禁止编辑 doc/demand 下的文档
 script: |
   function check(params)
     -- ...
-    return "pass"   -- 或 "ask:..." / "deny:..."
+    return "pass"   -- 或 "deny:原因"（guard 只有这两个值）
   end
 ```
+
+> guard 返回 `deny` **不是拒绝**，只是「不放行」—— 裁决层把它翻成「转人工询问」。
+> 唯一的拒绝来源是 `danger` 的 `deny`。旧脚本返回的 `ask` 按非法值处理，同样归到
+> `deny`（→ 询问），不会更宽松。
 
 测试用例跟着策略走（同级 `cases/`），不再进 DB。
 
@@ -229,7 +233,9 @@ L2  应用级策略包   <APP_ROOT>/.sops 同源       —— 项目私有习惯
 L3  SOP 内联策略  sop.yaml 的 spec.policies    —— 这份 SOP 的个人差异
 ```
 
-- **叠加**：不同名策略都生效（黑名单链全跑，任一 `deny` 即 `deny`）。
+- **叠加**：不同名策略都生效。`danger` 多条取最严（`deny > risky > safe`）；
+  黑名单全票 `pass` 才放行；白名单任一 `pass` 就放行。黑白名单只产出「放行 / 询问」，
+  **不产生拒绝** —— 拒绝只来自 `danger` 的 `deny`。
 - **覆盖**：`同 tool + 同策略名` 跨层出现 → 高优先级整条替换低优先级。
 - **同层多包**：按声明顺序，后者覆盖前者（source order）。
 - **组合**：策略链本身就是组合；包依赖（`depends`）是第二种组合。

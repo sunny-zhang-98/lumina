@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agent.local/schema/v2/messages.json",
-  "title": "外部插件协议 v2 — 消息",
+  "$id": "https://agent.local/schema/messages.json",
+  "title": "外部插件协议 — 消息",
   "description": "WebSocket 长连接上的全部消息。两个方向共用一套信封，顶层分四类：插件请求、插件通知、系统请求、响应（另有协议层错误响应）。与 v1 不同，这里把消息集中在一个文件里用 $defs 描述（v1 是每个 HTTP 端点一个文件）—— 因为 v2 所有消息共享同一个信封，拆开反而不好对照。\n\n两条使用注意：\n1. 各 params 对象**未**声明 additionalProperties:false，因为实现（serde）会忽略未知字段以保持前向兼容；校验器不应要求属性闭合。\n2. **响应帧不带 method**，其 payload 类型无法静态判定，只能靠 id 与发起方的待决请求关联。见 $defs/Response。",
   "oneOf": [
     {
@@ -172,19 +172,26 @@
           "type": "object",
           "description": "参数的 JSON Schema。会原样作为 Anthropic tool 的 input_schema 发给模型。"
         },
-        "view_html": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "可选。工具**参数**的沙箱视图 HTML 模板。系统把该次调用的 input 注入为 window.__AGENT_DATA，在 sandbox=\"allow-scripts\" 的 iframe 内渲染（CSP 含 connect-src 'none'，里面连不了 WebSocket）。未提供时前端回退到通用 JSON 展示。"
-        },
         "preview": {
           "type": [
             "boolean",
             "null"
           ],
-          "description": "可选。声明本工具支持 preview 方法，即「执行前先算出会发生什么」。\n\n只有 `auto_run: false` 的工具才有意义 —— 系统**只对需要审批、且声明了预览的工具**发起 preview 调用，其余一律跳过，因此不声明它的插件完全不受影响。\n\n为什么不「每次都试一下」：试错会把 10 秒超时白白加在每一张审批卡片上，而绝大多数工具并不需要预览。"
+          "description": "可选。声明本工具支持 preview 方法，即「执行前先算出会发生什么」。\n\n只有 `auto_run: false` 的工具才有意义 —— 系统**只对需要审批、且声明了预览的工具**发起 preview 调用，其余一律跳过，因此不声明它的插件完全不受影响。\n\n为什么不「每次都试一下」：试错会把一次超时白白加在每一张审批卡片上，而绝大多数工具并不需要预览。"
+        },
+        "tpl": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "可选。渲染模板组（jinja2）—— 本工具自定义展示的**唯一入口**。全部字段可选：preview 渲染预览数据、args 渲染参数、result 渲染结果、args_label / result_label 是各自的单行纯文本版。早先的 view_html / params_text / result_html 已并入 args / args_label / result。产物一律进沙箱 iframe —— 模板来自插件，不可信。",
+          "properties": {
+            "preview": { "type": ["string", "null"] },
+            "args": { "type": ["string", "null"] },
+            "result": { "type": ["string", "null"] },
+            "args_label": { "type": ["string", "null"] },
+            "result_label": { "type": ["string", "null"] }
+          }
         }
       }
     },
@@ -555,7 +562,7 @@
     "PreviewRequest": {
       "type": "object",
       "title": "preview 请求（系统 → 插件）",
-      "description": "问工具「假如执行会怎样」，但不执行。\n\n**必须无副作用**：系统可能在用户最终拒绝之前调用它，也可能调用完之后因为插件离线而永远不调用 invoke。参数与 invoke 完全相同（复用 InvokeParams），应答复用 InvokeResult —— result 是给卡片看的一行摘要，render 是给沙箱 iframe 渲染的 HTML 视图。\n\n系统**只对「需要审批（auto_run: false）且声明了 preview 的工具」**发起此调用，其余一律跳过。\n\n**失败语义与 invoke 不同**：invoke 的 ok:false 是业务失败，会原样回给模型；preview 的 ok:false 表示「无法预览」（比如这个参数下算不出结果），系统把它当作「没有预览」，在卡片上退回显示原始参数 —— 审批流程完全不受影响。因此插件**不要**为「参数非法」之类的可预期情况报协议错误，那会白白拖慢卡片出现。",
+      "description": "问工具「假如执行会怎样」，但不执行。\n\n**必须无副作用**：系统可能在用户最终拒绝之前调用它，也可能调用完之后因为插件离线而永远不调用 invoke。参数与 invoke 完全相同（复用 InvokeParams），应答是 PreviewResult —— 只有一份纯 JSON 预览数据，怎么渲染由工具声明里的 tpl.preview 决定。\n\n系统**只对「需要审批（auto_run: false）且声明了 preview 的工具」**发起此调用，其余一律跳过。\n\n**失败语义**：失败 / 离线 / 超时一律当作「没有预览」—— 卡片退回显示原始参数，审批照常走。所以就预览而言没有「失败」这个概念，插件不要为可预期情况报协议错误。",
       "required": [
         "id",
         "method",
@@ -574,7 +581,7 @@
               "$ref": "#/$defs/InvokeParams"
             }
           ],
-          "description": "与 invoke 相同的形状。timeout_ms 的缺省值不同：preview 是 10000，因为预览挡在审批卡片出现的关键路径上，而它有干净降级，宁可早点放弃。"
+          "description": "与 invoke 相同的形状。timeout_ms 用工具自己声明的 invoke_timeout_ms（缺省 30000）—— preview / invoke / tool.approval 共用同一个超时，没有单独的预览超时。"
         }
       }
     },

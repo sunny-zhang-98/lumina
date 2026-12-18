@@ -1,7 +1,7 @@
 //! 只读工具：读文件、批量读、列目录。三个都不需要预览。
 
 use super::require_str;
-use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome};
+use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolTpl};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -25,9 +25,14 @@ impl Tool for ReadFile {
                 },
                 "required": ["path"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">读取</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
-            params_text: "读取 {{ path }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">读取</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#
+                        .into(),
+                ),
+                args_label: Some("读取 {{ path }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -102,9 +107,14 @@ impl Tool for ReadMany {
                 },
                 "required": ["paths"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">批量读取</span><span>{{ paths }}</span></div>"#.into(),
-            params_text: "批量读取 {{ paths }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">批量读取</span><span>{{ paths }}</span></div>"#
+                        .into(),
+                ),
+                args_label: Some("批量读取 {{ paths }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D
@@ -174,9 +184,14 @@ impl Tool for ListDir {
                 },
                 "required": ["path"]
             }),
-            params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">列出</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#.into(),
-            params_text: "列出 {{ path }}".into(),
-            result_html: String::new(),
+            tpl: ToolTpl {
+                args: Some(
+                    r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">列出</span><code style="font-family:var(--ds-font-mono);font-size:.75rem;background:var(--ds-overlay-soft);padding:1px 6px;border-radius:var(--ds-r-sm)">{{ path }}</code></div>"#
+                        .into(),
+                ),
+                args_label: Some("列出 {{ path }}".into()),
+                ..Default::default()
+            },
         }
         });
         &D

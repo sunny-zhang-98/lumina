@@ -80,7 +80,7 @@ v2 只有**工具**：模型主动调，有入参，结果作为工具结果进�
 `id` 与工具名在**声明时**就校验 —— 名字里带个点这种错应该在
 `@plugin.tool` 那一刻炸掉，而不是等 `register` 被服务端拒。
 
-### `@plugin.tool(name, *, description, parameters=None, chinese_name='', group='', view_html=None)`
+### `@plugin.tool(name, *, description, parameters=None, chinese_name='', group='', tpl=None)`
 
 | 参数 | 必填 | 说明 |
 |---|---|---|
@@ -88,7 +88,7 @@ v2 只有**工具**：模型主动调，有入参，结果作为工具结果进�
 | `parameters` | | 参数 JSON Schema。字段名与协议一致 |
 | `chinese_name` | | 面板上的展示名，缺省用局部名 |
 | `group` | | 面板分组，形如 `'文本编辑.插入'`。见下 |
-| `view_html` | | 参数视图 HTML 模板，在沙箱 iframe 里渲染 |
+| `tpl` | | 渲染模板组（jinja2）：`{"args": ..., "args_label": ..., "result": ..., "preview": ...}`。参数视图走 `args`，在沙箱 iframe 里渲染 |
 
 handler 的签名固定是 `handler(input, ctx)`，`ctx` 是 `ToolContext`。
 **同步和异步都可以**（`async def` 也行）—— 同步的会被丢到线程里跑，

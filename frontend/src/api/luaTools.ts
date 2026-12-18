@@ -4,6 +4,8 @@
 // `(sop, name)` 这一对 key。所以每个写请求都得带上 `sop` —— 页面没有
 // 会话上下文，必须由用户先选好写进哪份 SOP。
 
+import type { ToolTpl } from '@/api/chat'
+
 export interface LuaTool {
   /** 所属 SOP 名。 */
   sop: string
@@ -16,10 +18,8 @@ export interface LuaTool {
   description: string
   parameters: unknown
   script: string
-  params_html: string | null
-  /** 工具卡收起时的单行纯文本摘要模板，空串归一成 null */
-  params_text: string | null
-  result_html: string | null
+  /** 渲染模板组（jinja2）：args / args_label / result / preview / result_label */
+  tpl: ToolTpl | null
   /** 在不在该 SOP 的 `tools` 白名单里。不在 = 模型看不见它。 */
   granted: boolean
 }
@@ -34,9 +34,8 @@ export interface LuaToolBody {
   description: string
   parameters: unknown
   script: string
-  params_html?: string | null
-  params_text?: string | null
-  result_html?: string | null
+  /** 渲染模板组（jinja2）：args / args_label / result / preview / result_label */
+  tpl?: ToolTpl | null
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {

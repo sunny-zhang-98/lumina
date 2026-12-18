@@ -53,10 +53,9 @@ pub(crate) fn check_plugin_ws_auth(
     query: &PluginWsQuery,
 ) -> Result<(), (axum::http::StatusCode, String)> {
     let Some(expected) = state.plugin_register_token.as_deref() else {
-        return Err((
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            "服务端未配置 PLUGIN_REGISTER_TOKEN，插件接入已禁用".to_string(),
-        ));
+        // 本地桌面应用，**没配令牌就直接放行**：不存在开放网络上的风险，
+        // 让用户填一个 token 只是多一道没意义的门槛。
+        return Ok(());
     };
     let provided = headers
         .get(axum::http::header::AUTHORIZATION)
@@ -116,6 +115,20 @@ pub(crate) async fn plugin_socket(state: Arc<AppState>, socket: WebSocket) {
                         Ok(t) => t,
                         Err(e) => {
                             eprintln!("⚠️ 序列化下行请求失败: {e}");
+                            continue;
+                        }
+                    };
+                    if let Err(e) = sink.send(Message::Text(text.into())).await {
+                        eprintln!("⚠️ 向插件发送消息失败: {e}");
+                        break;
+                    }
+                }
+                Some(Outgoing::Notify { method, params }) => {
+                    let frame = proto::SystemNotification { method, params };
+                    let text = match serde_json::to_string(&frame) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            eprintln!("⚠️ 序列化下行通知失败: {e}");
                             continue;
                         }
                     };
@@ -257,12 +270,37 @@ pub(crate) async fn handle_frame(
             }
         }
 
-        // 通知，无 id，不回响应
         proto::method::INSTANCE_UPDATE => {
             match serde_json::from_value::<proto::InstanceUpdateParams>(call.params) {
                 Ok(params) => state.plugins.rename(&connection, params.label),
                 Err(e) => eprintln!(
                     "⚠️ 插件 `{}` 的 instance.update 不合法: {e}",
+                    connection.plugin_id()
+                ),
+            }
+        }
+
+        proto::method::APPROVAL_DECISION => {
+            match serde_json::from_value::<proto::ApprovalDecisionParams>(call.params) {
+                Ok(p) => {
+                    // 和宿主卡片的 `POST /api/chat/approve` 是同一个入口。
+                    // Ok(false) = 已经有人决定过了（宿主先点了、或这条已过期）。
+                    let r = crate::agent::submit_approval(
+                        state,
+                        &p.tool_use_id,
+                        p.approved,
+                        p.reason,
+                        "plugin",
+                    );
+                    if let Err(e) = r {
+                        eprintln!(
+                            "⚠️ 插件 `{}` 的审批决定被忽略：{e}",
+                            connection.plugin_id()
+                        );
+                    }
+                }
+                Err(e) => eprintln!(
+                    "⚠️ 插件 `{}` 的 tool.approval.decision 不合法: {e}",
                     connection.plugin_id()
                 ),
             }

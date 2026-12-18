@@ -4,7 +4,7 @@
 //! AI 光靠系统提示里的静态清单会过时。这个工具直接读注册表，拿的是**当下**的真相。
 
 use super::PolicyCtx;
-use crate::tools::{Tool, ToolDef};
+use crate::tools::{Tool, ToolDef, ToolTpl};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -26,10 +26,13 @@ fn def() -> ToolDef {
                 }
             }
         }),
-        params_html: r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">查询已注册工具</span></div>"#
-            .into(),
-        params_text: String::new(),
-        result_html: String::new(),
+        tpl: ToolTpl {
+            args: Some(
+                r#"<div style="display:flex;align-items:center;gap:8px;font-size:.8rem"><span style="color:var(--ds-text-dim)">查询已注册工具</span></div>"#
+                    .into(),
+            ),
+            ..Default::default()
+        },
     }
 }
 

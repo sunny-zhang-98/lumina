@@ -50,29 +50,24 @@ pub fn sandbox_of(ctx: &ToolContext) -> Result<crate::tools::shell::Sandbox, Str
 }
 
 /// 一次「假如执行会怎样」的完整描述。
+///
+/// 它**只带数据**：怎么渲染是 `tpl.preview` 的事，渲染在前端做。
+/// 预览不参与审批结论 —— 审批是独立一步，宿主与插件两条通道并行。
 pub enum Preview {
-    /// 文件变更 —— 渲染成 diff。
+    /// 文件变更 —— 预览数据里带逐行 diff。
     Change(Change),
-    /// 非文件变更（如即将执行的命令）—— 渲染成说明卡片。
+    /// 非文件变更（如即将执行的命令）—— 数据就是这块 JSON 本身。
     ///
     /// 它**不进** [`Staging`]：没有「落盘」这一步要对齐，也就无所谓失效。
     Note(Note),
 }
 
 impl Preview {
-    /// 给审批卡片看的一行摘要。
-    pub fn summary(&self) -> String {
+    /// 预览数据（纯 JSON），交给 `tpl.preview` 渲染。
+    pub fn to_json(&self) -> Value {
         match self {
-            Preview::Change(c) => c.summary.clone(),
-            Preview::Note(n) => n.summary.clone(),
-        }
-    }
-
-    /// 给沙箱 iframe 渲染的 HTML。
-    pub fn html(&self) -> String {
-        match self {
-            Preview::Change(c) => c.render(),
-            Preview::Note(n) => n.html.clone(),
+            Preview::Change(c) => c.to_json(),
+            Preview::Note(n) => n.data.clone(),
         }
     }
 }
@@ -91,25 +86,50 @@ pub struct Change {
 }
 
 impl Change {
-    pub fn render(&self) -> String {
-        let path = &self.display;
-        match (&self.before, &self.after) {
-            // 新建
-            (None, Some(after)) => crate::tools::shell::diff::render_whole(path, after, true),
-            // 删除
-            (Some(before), None) => crate::tools::shell::diff::render_whole(path, before, false),
-            (Some(before), Some(after)) => crate::tools::shell::diff::render_html(
-                path,
-                &crate::tools::shell::diff::lines(before, after),
-                None,
-            ),
+    /// 预览数据：路径、摘要、逐行 diff（行已经是渲染用的形状，模板直接遍历）。
+    ///
+    /// diff 的计算留在后端 —— 前端只做插值，不做 LCS。
+    pub fn to_json(&self) -> Value {
+        use crate::tools::shell::diff;
+        let (ins, del, rows) = match (&self.before, &self.after) {
+            // 新建：整份内容按「全加」铺开
+            (None, Some(after)) => {
+                let rows = diff::preview_whole_rows(after, true);
+                let ins = rows.len();
+                (ins, 0, rows)
+            }
+            // 删除：整份内容按「全减」铺开
+            (Some(before), None) => {
+                let rows = diff::preview_whole_rows(before, false);
+                let del = rows.len();
+                (0, del, rows)
+            }
+            (Some(before), Some(after)) => {
+                let l = diff::lines(before, after);
+                let (ins, del) = diff::stat(&l);
+                (ins, del, diff::preview_rows(&l))
+            }
             // 两侧都没有：没有内容可看（比如 create_file 建了个空文件）
-            (None, None) => crate::tools::shell::diff::render_html(
-                path,
-                &[],
-                Some("将创建一个空文件（内容不变，无 diff 可显示）"),
+            (None, None) => (
+                0,
+                0,
+                vec![diff::PreviewRow {
+                    cls: "gap",
+                    ln1: String::new(),
+                    ln2: String::new(),
+                    mk: "",
+                    text: "将创建一个空文件（内容不变，无 diff 可显示）".to_string(),
+                }],
             ),
-        }
+        };
+        serde_json::json!({
+            "kind": "change",
+            "path": self.display,
+            "summary": self.summary,
+            "ins": ins,
+            "del": del,
+            "lines": rows,
+        })
     }
 
     /// 把变更落到磁盘上。
@@ -122,11 +142,11 @@ impl Change {
     }
 }
 
-/// 不涉及文件变更的预览。
+/// 不涉及文件变更的预览：只有摘要 + 这块 JSON 数据（模板自己决定怎么画）。
 #[derive(Debug, Clone)]
 pub struct Note {
     pub summary: String,
-    pub html: String,
+    pub data: Value,
 }
 
 /// 一次预览的暂存：`tool_use_id` → 当时算出的变更。
@@ -270,7 +290,11 @@ mod tests {
                 d.name
             );
             // 前端靠它渲染工具卡收起时的那行字
-            assert!(!d.params_text.is_empty(), "{} 缺 params_text", d.name);
+            assert!(
+                d.tpl.args_label.as_deref().is_some_and(|s| !s.is_empty()),
+                "{} 缺 tpl.args_label",
+                d.name
+            );
         }
     }
 
@@ -324,11 +348,21 @@ mod tests {
                 .preview(input.clone(), &c)
                 .await
                 .unwrap_or_else(|| panic!("{name} 声明了预览却算出 None"));
-            assert!(!pv.content.is_empty(), "{name} 的摘要不能为空");
-            assert!(pv.render.is_some(), "{name} 的预览要有渲染描述符");
-            if let Some(crate::tools::ToolRender::View { html, .. }) = pv.render {
-                assert!(html.contains("<style>"), "{name} 的 HTML 必须自包含");
-            }
+            assert!(pv.is_object(), "{name} 的预览数据必须是 JSON 对象: {pv}");
+            assert!(
+                pv["summary"].as_str().is_some_and(|s| !s.is_empty()),
+                "{name} 的摘要不能为空: {pv}"
+            );
+            // 预览只给数据，不给 HTML —— 渲染是模板（tpl.preview）的事
+            assert!(
+                pv.get("html").is_none() && pv.get("render").is_none(),
+                "{name} 的预览不该自带 HTML / render: {pv}"
+            );
+            // 声明了预览就必须有对应的模板，否则前端只能退化成 JSON 展示
+            assert!(
+                tool.tpl().preview.is_some(),
+                "{name} 声明了预览却缺 tpl.preview"
+            );
         }
     }
 

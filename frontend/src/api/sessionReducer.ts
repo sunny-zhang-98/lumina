@@ -78,14 +78,16 @@ export type RunEvent =
   | {
       type: 'tool_approval_required'
       toolUseId: string
-      summary?: string
-      render?: ToolRender
+      /** 预览数据（纯 JSON），配 `tpl.preview` 渲染 */
+      previewData?: unknown
       /** 策略给出的原因（危险 / ask 原因） */
       policy_note?: string
       /** 是否危险升级的审批 */
       danger?: boolean
     }
   | { type: 'tool_approval_settling'; toolUseId: string }
+  /** 某条审批已被决定（宿主按钮 or 插件 `tool.approval`）—— 收起另一侧卡片 */
+  | { type: 'tool_approval_settled'; toolUseId: string; approved: boolean; by: string }
   | { type: 'usage'; usage: TokenUsage }  | { type: 'truncated'; level: number; maxTokens: number; reason: string }
   | { type: 'done' }
   | { type: 'error'; message: string }
@@ -190,8 +192,7 @@ export function sessionReducer(state: RunState, event: RunEvent): RunState {
             ? {
                 ...b,
                 approvalStatus: 'pending' as const,
-                previewRender: event.render ?? b.previewRender,
-                previewSummary: event.summary ?? b.previewSummary,
+                previewData: event.previewData ?? b.previewData,
                 danger: event.danger || undefined,
                 policyNote: event.policy_note || undefined,
               }
@@ -212,6 +213,27 @@ export function sessionReducer(state: RunState, event: RunEvent): RunState {
         blocks: state.blocks.map((b) =>
           b.type === 'tool_use' && b.id === event.toolUseId
             ? { ...b, approvalStatus: 'running' as const }
+            : b,
+        ),
+        pendingApprovals: state.pendingApprovals.filter((id) => id !== event.toolUseId),
+      }
+
+    case 'tool_approval_settled':
+      // 审批已被决定（宿主点了按钮，或插件回了 `tool.approval`）：双通道并行、
+      // 先到先得 —— 这条事件就是让**另一侧**的卡片收起来。结果随后由
+      // `tool_result` 或 `done` 带来，这里只改审批状态。
+      return {
+        ...state,
+        phase:
+          state.pendingApprovals.filter((id) => id !== event.toolUseId).length > 0
+            ? 'awaiting_approval'
+            : 'streaming',
+        blocks: state.blocks.map((b) =>
+          b.type === 'tool_use' && b.id === event.toolUseId
+            ? {
+                ...b,
+                approvalStatus: event.approved ? ('approved' as const) : ('denied' as const),
+              }
             : b,
         ),
         pendingApprovals: state.pendingApprovals.filter((id) => id !== event.toolUseId),

@@ -1,13 +1,10 @@
 //! 活跃连接表 + 实例注册表。
 //!
-//! v1 的 `PluginManager` 是「把 HTTP 注册请求写进 DB、再按 DB 重建工具」。v2 里
-//! 它的职责完全变了：
-//!
 //! * **活跃连接表**：谁现在连着、是哪个插件的哪个实例 —— 这是运行时事实，不进 DB
 //! * **工具注册/摘除**：跟着连接的生死走（最后一个实例断开 → 摘掉该插件的全部工具）
 //!
-//! 「插件在线」在 v2 里就等于「有一条活着的 WebSocket」，不再有 v1 那种滞后的
-//! `status` 字段（「上次调用失败了」）。因此 `restore_from_db` 被删掉了 ——
+//! 「插件在线」就等于「有一条活着的 WebSocket」，不再有 v1 那种滞后的
+//! `status` 字段（「上次调用失败了」）。
 //! 没有可恢复的东西，插件重连即恢复。
 
 use crate::plugins::binding::BindingTable;
@@ -18,7 +15,7 @@ use crate::plugins::protocol::{
 };
 use crate::plugins::tool::PluginTool;
 use crate::repositories::plugin::PluginRepository;
-use crate::tools::{Tool, ToolRegistry};
+use crate::tools::{ToolRegistry};
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -223,8 +220,9 @@ impl PluginManager {
             return Err((
                 ProtocolErrorCode::InvalidInstanceId,
                 format!(
-                    "instance_id `{}` 非法：须匹配 ^[a-zA-Z0-9_-]{{1,64}}$",
-                    hello.instance_id
+                    "instance_id `{}` 非法：不能为空、不能超过 {} 字节、不能有首尾空白或控制字符",
+                    hello.instance_id,
+                    protocol::MAX_INSTANCE_ID_LEN
                 ),
             ));
         }
@@ -354,10 +352,6 @@ impl PluginManager {
 
         for tool in params.tools {
             let full_name = format!("{}.{}", tool.namespace_or(&plugin_id), tool.name);
-            eprintln!(
-                "🔍 [诊断] register {full_name}: approval={:?} timeout={:?}",
-                tool.approval, tool.invoke_timeout_ms
-            );
             if !is_valid_local_name(&tool.name) {
                 rejected.push(RejectedItem {
                     name: full_name,
@@ -381,10 +375,6 @@ impl PluginManager {
                 tool.clone(),
                 self.table(),
                 self.bindings(),
-            );
-            eprintln!(
-                "🔍 [诊断] 构造 {full_name}: approval={:?}",
-                instance.approval_mode()
             );
             match self.registry.register(Arc::new(instance)) {
                 Ok(()) => {
