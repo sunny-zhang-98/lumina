@@ -15,7 +15,7 @@ import { ElDialog } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import type { ToolDef } from '@/api/chat'
 import type { ModeDef } from '@/api/flow'
-import { patchSopMode } from '@/api/flow'
+import { patchSopMode, patchSopPolicies } from '@/api/flow'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
 import SopPolicyDialog from '@/components/policy/SopPolicyDialog.vue'
 
@@ -74,6 +74,17 @@ function isOffline(n: string): boolean {
 /** 正在编辑策略的工具名；null = 策略弹窗关闭。 */
 const policyTool = ref<string | null>(null)
 
+/**
+ * 策略库（顶层 `policies`）的待落盘副本。
+ *
+ * `SopPolicyDialog` 改的是**顶层策略库**（`spec.policies`：策略名 → 定义），
+ * 而本弹窗的「保存」走 `patchSopMode` 只改 `modes[id]` —— 不带顶层库。
+ * 所以要把库的改动先收在这里，保存时再一起 `patchSopPolicies` 落盘。
+ *
+ * `null` = 从没动过策略库，保存时不发那个请求。
+ */
+const policiesDraft = ref<Record<string, import('@/api/flow').PolicyDef> | null>(null)
+
 function policyNamesOf(n: string): string[] {
   return toolPolicies.value[n] ?? []
 }
@@ -87,6 +98,21 @@ function onPolicySave(names: string[]): void {
   else delete next[n]
   toolPolicies.value = next
   policyTool.value = null
+}
+
+/**
+ * 策略弹窗改了顶层策略库。
+ *
+ * 两种模式（见 `sopName` 的说明）分岔：
+ * - 自己保存（`sopName` 有值）：收进 `policiesDraft`，等「保存」时一起落盘；
+ * - 交回父组件（无 `sopName`）：直接把改动往上抛，由父组件合进草稿。
+ */
+function onPoliciesUpdated(p: Record<string, import('@/api/flow').PolicyDef>): void {
+  if (props.sopName) {
+    policiesDraft.value = p
+  } else {
+    emit('update:policies', p)
+  }
 }
 
 /** 工具选择弹窗。 */
@@ -115,6 +141,8 @@ watch(
     name.value = m.name
     autoRun.value = { ...m.auto_run }
     toolPolicies.value = { ...m.policies }
+    // 每次打开都从当前 props 重读 —— 上次未提交的策略库改动不能留到下个模式上。
+    policiesDraft.value = null
   },
   { immediate: true },
 )
@@ -151,6 +179,13 @@ async function save(): Promise<void> {
     saving.value = true
     saveError.value = ''
     try {
+      // 策略库（顶层 `policies`）有改动就先落盘 —— `patchSopMode` 只管
+      // `modes[id]`，不带顶层库。顺序：先库、后模式，因为 `patchSopMode`
+      // 的校验会检查「模式引用的策略名必须在新库里」。
+      if (policiesDraft.value) {
+        await patchSopPolicies(props.sopName, policiesDraft.value, null)
+        policiesDraft.value = null
+      }
       await patchSopMode(props.sopName, props.modeId, patch, null)
       emit('saved')
       visible.value = false
@@ -254,7 +289,7 @@ defineExpose({ snapshot })
     :policies="policies ?? {}"
     @close="policyTool = null"
     @save="onPolicySave"
-    @update:policies="(p) => emit('update:policies', p)"
+    @update:policies="onPoliciesUpdated"
   />
 </template>
 

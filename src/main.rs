@@ -537,6 +537,10 @@ async fn main() {
             axum::routing::patch(api::sops::patch_mode),
         )
         .route(
+            "/api/sops/{name}/policies",
+            axum::routing::patch(api::sops::patch_policies),
+        )
+        .route(
             "/api/lua-tools",
             get(api::lua_tools::list).post(api::lua_tools::create),
         )

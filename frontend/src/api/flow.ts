@@ -219,6 +219,20 @@ export function patchSopMode(
 }
 
 /**
+ * 只改「顶层策略库」`spec.policies`（整表替换）。
+ */
+export function patchSopPolicies(
+  name: string,
+  policies: Record<string, PolicyDef>,
+  expectHash: string | null,
+): Promise<{ saved: boolean; name: string }> {
+  return req(`/api/sops/${encodeURIComponent(name)}/policies`, {
+    method: 'PATCH',
+    body: JSON.stringify({ policies, expect_hash: expectHash }),
+  })
+}
+
+/**
  * 删掉一份 SOP 的整个目录。**不可恢复**，调用方必须先二次确认。
  *
  * 只删磁盘上的文件，不动数据库：已绑这条 SOP 的会话记录还在，

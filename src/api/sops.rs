@@ -3,6 +3,12 @@
 //! 只读。SOP 是纯文件（`<data_dir>/sops/`，开发模式是 `.lumina-dev/sops/`），这里每次请求现扫一遍目录，
 //! 不缓存、不建索引 —— SOP 数量少，扫盘比维护缓存更可靠。
 
+use std::sync::Arc;
+
+use indexmap::IndexMap;
+use reqwest::StatusCode;
+use serde_json::Value;
+
 use crate::sop;
 use axum::Json;
 use uuid::Uuid;
@@ -446,6 +452,54 @@ pub(crate) async fn patch_mode(
             "name": name,
             "mode_id": mode_id,
         }))),
+        Err(sop::StoreError::Stale) => Err((
+            StatusCode::CONFLICT,
+            "磁盘内容已被外部修改，请刷新后再改".to_string(),
+        )),
+        Err(sop::StoreError::NotFound(_)) => {
+            Err((StatusCode::NOT_FOUND, format!("SOP 不存在: {name}")))
+        }
+        Err(sop::StoreError::Invalid(errs)) => Err((StatusCode::BAD_REQUEST, errs.join("\n"))),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+/// PATCH /api/sops/{name}/policies 的请求体。
+/// `nodes` / `modes` / `prompt` / `tools` / 其它一概不碰。
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct PoliciesPatch {
+    /// 策略名 → 策略定义。**整表替换**，保序。
+    policies: IndexMap<String, sop::spec::PolicyDef>,
+    /// 打开时拿到的指纹。传了就先比对，不符返回 409。
+    #[serde(default)]
+    expect_hash: Option<String>,
+}
+
+/// PATCH /api/sops/{name}/policies —— 只替换顶层策略库。
+pub(crate) async fn patch_policies(
+    State(state): State<Arc<crate::AppState>>,
+    Path(name): Path<String>,
+    Json(patch): Json<PoliciesPatch>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    use StatusCode;
+
+    let result = state
+        .sops
+        .update(&name, patch.expect_hash.as_deref(), |spec| {
+            spec.policies = patch.policies.clone();
+
+            // 改完的整份 spec 才谈得上合法（模式里引用的策略名必须在新库里），
+            // 所以校验放在这里，不合格就不写盘。
+            let errs = sop::validate::validate(spec, &name);
+            if errs.is_empty() {
+                Ok(())
+            } else {
+                Err(errs)
+            }
+        });
+
+    match result {
+        Ok(()) => Ok(Json(json!({ "saved": true, "name": name }))),
         Err(sop::StoreError::Stale) => Err((
             StatusCode::CONFLICT,
             "磁盘内容已被外部修改，请刷新后再改".to_string(),

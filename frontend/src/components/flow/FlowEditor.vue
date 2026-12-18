@@ -56,7 +56,24 @@ const { draft, dirty, loading, saving, error, loadErrors, nodeMap, externalChang
   draftApi
 
 const FLOW_ID = 'flow-editor'
-const { fitView, screenToFlowCoordinate, nodes: flowNodes } = useVueFlow(FLOW_ID)
+const { fitView, screenToFlowCoordinate, nodes: flowNodes, onNodesInitialized } = useVueFlow(FLOW_ID)
+
+/**
+ * 首次「节点已初始化」时适配一次视图。
+ *
+ * 必须在 `onNodesInitialized` 里做，不能靠 `onMounted` + `setTimeout`：
+ * 首次打开时 `useVueFlow()` 在 setup 里调用，拿到的还是刚 create 的 store，
+ * 而 `<VueFlow>` 要挂载并量完节点才把数据灌进去 —— 那时再 `fitView` 才是
+ * 对着一张有节点的图画，否则适配的是空图（表现就是首次打开卡住 / 白屏 /
+ * 视图缩到 0，刷新后才好）。
+ */
+let didInitialFit = false
+onNodesInitialized(() => {
+  if (didInitialFit) return
+  didInitialFit = true
+  void fitView({ padding: 0.2 })
+})
+
 
 // shallowRef：vue-flow 的 Node/Edge 是深泛型，用 ref 会触发 UnwrapRef 深度爆炸
 // （TS2589）。这些数据整份替换，不需要深层响应式。
@@ -161,9 +178,8 @@ onMounted(async () => {
   const ok = await draftApi.load(props.sopName)
   if (!ok) return
   await render()
-  // 首帧画布可能还没尺寸，等一帧再适配视图 —— 布局不再是 elk 算的，
-  // 这里只是把视口对上已有坐标。
-  setTimeout(() => void fitView({ padding: 0.2 }), 120)
+  // 视图适配交给上面的 `onNodesInitialized`：这里不能再 `setTimeout -> fitView`，
+  // 首帧节点还没注册进 store，适配的是空图，会和 `fit-view-on-init` 抢跑。
 })
 
 /** 加节点：落在视口中心，只改草稿，立刻打开编辑弹窗。 */
@@ -471,7 +487,6 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
           class="canvas"
           :min-zoom="0.2"
           :max-zoom="1.6"
-          fit-view-on-init
           :default-viewport="{ zoom: 0.9 }"
           :snap-to-grid="true"
           :snap-grid="[18, 18]"
