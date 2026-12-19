@@ -3,11 +3,11 @@
 // 三块左中右：
 //   左 = 一次真实的工具调用请求（参数值）
 //   中 = 工具定义本身（tools.ts）
-//   右 = 四个额外参数各自渲染出的卡片，走一行出一张，累积不撤
+//   右 = 五张卡片（tpl 的五个子字段各渲染出来的样子），走一行出一张，累积不撤
 //
 // 一组连线，各管各的，互不相干：
 //   左线（一根）：整张请求卡 → 定义里的 parameters 那一行
-//   右线（四根）：定义里的四个 ours 行 → 右边各自那张卡片
+//   右线（五根）：tpl 里的 args / args_label / preview / result / result_label 五行 → 右边五张卡
 //
 // 一行的顺序：定义行闪 → 中块让位 → 右圆点走 → 卡片出。
 // 第 1 行之前还有一段：左摇看请求卡，一根线从请求卡连到 parameters。
@@ -18,6 +18,7 @@ import React from 'react';
 import {interpolate} from 'remotion';
 import {COLOR, EASE, FONT} from '../theme';
 import {accumulate} from '../timeline/seg';
+import {tokenize} from './codeColor';
 
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -32,73 +33,65 @@ const rgba = (hex: string, a: number) => {
 };
 
 // ── 代码窗的行 ────────────────────────────────────────────────────────────
+//
+// 直接存真实的 TS 源码行（数组下标 + 1 就是行号），着色交给 codeColor.tokenize。
+// `tpl` 那五行用 findIndex 定位，不再手写行号 —— 前面加行也不会错位。
+//
+// tpl 的五行太长，一行放不下，拆成「键名行 + 模板值行」两段：
+//   键名行（窄，只写 args:）在数据里；值（模板串）另起一行、缩进更深。
 
-type Row = {no: number; text: string; dim: boolean; ours?: number};
-
-const ROWS: Row[] = [
-  {no: 1, text: 'const plugin = definePlugin({', dim: true},
-  {no: 2, text: "  id: 'oa',", dim: true},
-  {no: 3, text: "  label: '请假申请',", dim: true},
-  {no: 4, text: '  tools: {', dim: true},
-  {no: 5, text: '    leave_create: {', dim: true},
-  {no: 6, text: "      chineseName: '提交请假申请',", dim: true},
-  {no: 7, text: "      description: '在 OA 里提交一条请假申请',", dim: true},
-  {no: 8, text: "      parameters: { type: 'object', properties: { … } },", dim: true},
-  {
-    no: 9,
-    text: '        // type 年假/事假/病假 · start 日期 · days 天数 · reason 理由',
-    dim: true,
-  },
-  {no: 10, text: '      async run({type, days}) { … },', dim: true},
-  {no: 11, text: '', dim: true},
-  {
-    no: 12,
-    text: "      paramsText: '请{{ type }} {{ days }} 天，从 {{ start }} 起',",
-    dim: false,
-    ours: 0,
-  },
-  {
-    no: 13,
-    text: '      preview: (a) => ({ result: `将提交：${a.type} ${a.days} 天` }),',
-    dim: false,
-    ours: 1,
-  },
-  {no: 14, text: "      approval: 'plugin',", dim: false, ours: 2},
-  {
-    no: 15,
-    text: "      viewHtml: '<div class=\"leave-form\">…</div>',",
-    dim: false,
-    ours: 3,
-  },
-  {no: 16, text: '    },', dim: true},
-  {no: 17, text: '  },', dim: true},
-  {no: 18, text: '})', dim: true},
-  {
-    no: 19,
-    text: "plugin.connect({ url: 'ws://localhost:3000/api/plugin-ws', token })",
-    dim: true,
-  },
+const CODE: string[] = [
+  'const plugin = definePlugin({',
+  "  id: 'oa',",
+  "  label: '请假申请',",
+  '  tools: {',
+  '    leave_create: {',
+  "      chineseName: '提交请假申请',",
+  "      description: '在 OA 里提交一条请假申请',",
+  "      parameters: { type: 'object', properties: { … } },",
+  '        // type 年假/事假/病假 · start 日期 · days 天数 · reason 理由',
+  '        // approvers 审批人[] · files 附件[]',
+  '      async run({type, days}) { … },',
+  '      // 自定义展示只有一个入口 tpl（jinja2 子集）',
+  '      tpl: {',
+  "        args: '<div>{% for a in approvers %}{{ a.name }}<br>{% endfor %}</div>',",
+  "        args_label: '{{ type }} {{ days }} 天 · 审批 {{ approvers.length }} 人',",
+  "        preview: '<b>将提交 {{ type }} {{ days }} 天</b>',",
+  "        result: '<i>已创建 {{ id }}</i>',",
+  "        result_label: '已创建 {{ id }}',",
+  '      },',
+  '    },',
+  '  },',
+  '})',
+  "plugin.connect({ url: 'ws://localhost:3000/api/plugin-ws', token })",
 ];
+
+/** 一行源码里要定位的行（0-based，就是 CODE 的下标） */
+const lineOf = (needle: string): number => CODE.findIndex((l) => l.includes(needle));
+
+/** 右块五个 tpl 子字段的行 —— 一一对应五张卡片 */
+const TPL_LINES: number[] = ['args:', 'args_label:', 'preview:', 'result:', 'result_label:'].map(
+  lineOf,
+);
+
+/** 左线和第 1 段动画对应的「参数声明」那一行 */
+const PARAM_LINE = lineOf('parameters:');
 
 // 中块几何（画图、算坐标、算连线都用同一组数）
 const WIN_H = 44; // 标题栏
-const PAD_Y = 16; // 代码区上边距
-const LINE_H = 33;
+const PAD_Y = 12; // 代码区上边距
+const LINE_H = 29;
 
-const midRowY = (ours: number): number => {
-  const idx = ROWS.findIndex((r) => r.ours === ours);
-  return WIN_H + PAD_Y + idx * LINE_H + LINE_H / 2;
-};
+// 20px 时那条长的 args 模板行会顶到窗口右边（880 - 56 行号 - 20 内边距 ≈ 800px）。
+// 缩到 16px，最长的行约 700px，留白够。
+const DEFINE_FONT = 16;
 
-/** 按行号取中间那块里那一行的垂直中点（相对中块顶部） */
-const midLineY = (no: number): number => {
-  const idx = ROWS.findIndex((r) => r.no === no);
-  return WIN_H + PAD_Y + idx * LINE_H + LINE_H / 2;
-};
+/** 按行号（0-based）取中间那块里那一行的垂直中点（相对中块顶部） */
+const midLineY = (idx: number): number => WIN_H + PAD_Y + idx * LINE_H + LINE_H / 2;
 
 // 左块几何：一整块 JSON 代码，没有一行行的表单
 const REQ = {title: 44, padY: 18, line: 30};
-const REQ_LINES = 6;
+const REQ_LINES = 8;
 const REQ_H = REQ.title + REQ.padY * 2 + REQ_LINES * REQ.line;
 
 /** 左块垂直中点（左线从这里出发） */
@@ -120,7 +113,7 @@ const leftAnchorY = (): number => BOX.left.y + REQ_H / 2;
 
 const BOX = {
   left: {x: 40, y: 250, w: 380},
-  mid: {x: 550, y: 210, w: 880, h: 680},
+  mid: {x: 550, y: 160, w: 880, h: 780},
   right: {x: 1480, y: 190, w: 400},
 } as const;
 
@@ -140,6 +133,7 @@ const SEGS = [
   {name: 'row2', frames: 44},
   {name: 'row3', frames: 44},
   {name: 'row4', frames: 44},
+  {name: 'row5', frames: 44},
   {name: 'all', frames: 70},
   {name: 'hold', frames: 30},
 ];
@@ -162,7 +156,11 @@ const rowT = (t: number, i: number) => t - S.at(`row${i + 1}`).from;
 // ── 左块：一次真实的工具调用（纯 JSON） ───────────────────────────────────
 
 // 一次调用的参数，就是一段纯 JSON。键名走强调色，数字走暖色。
-type Tok = {t: string; c?: string};
+// 参数故意做得复杂：4 个字段里有两个是结构化的
+//   - 审批人：数组，三个对象（会渲染成三行）
+//   - 附件：数组，两条（会渲染成两行）
+// 这样 args（多块视图）和 args_label（一行摘要）就看得出一眼差别。
+type Tok = {t: string; c?: string; dim?: boolean};
 
 const JSON_LINES: Tok[][] = [
   [{t: '{'}],
@@ -170,6 +168,8 @@ const JSON_LINES: Tok[][] = [
   [{t: '  "start"', c: COLOR.accent}, {t: ': '}, {t: '"2024-06-03"'}],
   [{t: '  "days"', c: COLOR.accent}, {t: ': '}, {t: '3', c: COLOR.accentWarm}],
   [{t: '  "reason"', c: COLOR.accent}, {t: ': '}, {t: '"回老家办事"'}],
+  [{t: '  "approvers"', c: COLOR.accent}, {t: ': ['}, {t: '…', dim: true}],
+  [{t: '  "files"', c: COLOR.accent}, {t: ': ['}, {t: '…', dim: true}],
   [{t: '}'}],
 ];
 
@@ -216,7 +216,13 @@ const RequestCard: React.FC<{hot: boolean}> = ({hot}) => (
           }}
         >
           {toks.map((tk, j) => (
-            <span key={j} style={{color: tk.c ?? COLOR.text}}>
+            <span
+              key={j}
+              style={{
+                color: tk.c ?? (tk.dim ? COLOR.textFaint : COLOR.text),
+                opacity: tk.dim ? 0.7 : 1,
+              }}
+            >
               {tk.t}
             </span>
           ))}
@@ -226,18 +232,18 @@ const RequestCard: React.FC<{hot: boolean}> = ({hot}) => (
   </div>
 );
 
-// ── 右块：四张渲染卡片 ────────────────────────────────────────────────────
+// ── 右块：五张渲染卡片 ────────────────────────────────────────────────────
 //
-// 卡片是正常大小（参数名 + 中文名 + 渲染出来的那一眼），四张竖着排。
+// 卡片是正常大小（参数名 + 中文名 + 渲染出来的那一眼），五张竖着排。
 // 连线的终点是「卡片左边缘的中点」——所以卡片位置怎么排，线就跟着连到哪。
-// 四张卡片等高等距，总高 = 4×H + 3×GAP，右块整体对到中间那四行的垂直中点。
+// 五张卡片等高等距，总高 = 5×H + 4×GAP，右块整体对到中间那五行的垂直中点。
 
 const RIGHT_CARD_W = 400;
 const RIGHT_CARD_H = 110;
 const RIGHT_GAP = 12;
 
-/** 四张卡片总高 */
-const RIGHT_TOTAL_H = 4 * RIGHT_CARD_H + 3 * RIGHT_GAP;
+/** 五张卡片总高 */
+const RIGHT_TOTAL_H = TPL_LINES.length * RIGHT_CARD_H + (TPL_LINES.length - 1) * RIGHT_GAP;
 
 const card: React.CSSProperties = {
   border: `1px solid ${COLOR.border}`,
@@ -313,16 +319,38 @@ const demo = (i: number): React.ReactNode => {
   if (i === 0)
     return (
       <div style={card}>
-        <Kicker en="paramsText" zh="参数简单可视化" />
-        <div style={{fontFamily: FONT.mono, fontSize: 19, color: COLOR.text}}>
-          请年假 <Em>3</Em> 天，从 <Em>6/3</Em> 起
+        <Kicker en="tpl.args" zh="参数视图 · 沙箱 iframe 里渲染" />
+        <div style={{fontFamily: FONT.mono, fontSize: 15, color: COLOR.text, lineHeight: '20px'}}>
+          <div>
+            <span style={{color: COLOR.textDim}}>类型</span> <Em>年假</Em>
+            <span style={{color: COLOR.textFaint}}> · </span>
+            <span style={{color: COLOR.textDim}}>起</span> <Em>6/3</Em>
+            <span style={{color: COLOR.textFaint}}> · </span>
+            <Em>3</Em>
+            <span style={{color: COLOR.textDim}}> 天</span>
+          </div>
+          <div style={{color: COLOR.textDim}}>
+            审批人 <span style={{color: COLOR.text}}>张三 · 李四 · 王五</span>（3 人）
+          </div>
+          <div style={{color: COLOR.textDim}}>
+            附件 <span style={{color: COLOR.text}}>病假条.jpg · 诊断证明.pdf</span>
+          </div>
         </div>
       </div>
     );
   if (i === 1)
     return (
       <div style={card}>
-        <Kicker en="preview" zh="预执行预览" />
+        <Kicker en="tpl.args_label" zh="参数单行摘要 · 一条" />
+        <div style={{fontFamily: FONT.mono, fontSize: 17, color: COLOR.text, whiteSpace: 'nowrap'}}>
+          年假 <Em>3</Em> 天 6/3 起 · 审批 3 人 · 2 个附件
+        </div>
+      </div>
+    );
+  if (i === 2)
+    return (
+      <div style={card}>
+        <Kicker en="tpl.preview" zh="执行前预览" />
         <Bar color={COLOR.accent}>
           <W dim>将提交</W>
           <W>年假</W>
@@ -334,45 +362,22 @@ const demo = (i: number): React.ReactNode => {
         </Bar>
       </div>
     );
-  if (i === 2)
+  if (i === 3)
     return (
       <div style={card}>
-        <Kicker en="approval" zh="审核归属" />
-        <div style={{display: 'flex', gap: 10}}>
-          <span
-            style={{
-              padding: '5px 12px',
-              borderRadius: 6,
-              border: `1px solid ${COLOR.border}`,
-              fontSize: 15,
-              color: COLOR.textDim,
-            }}
-          >
-            宿主审核
-          </span>
-          <span
-            style={{
-              padding: '5px 12px',
-              borderRadius: 6,
-              border: `1px solid ${COLOR.accentPurple}`,
-              background: rgba(COLOR.accentPurple, 0.14),
-              fontSize: 15,
-              fontWeight: 700,
-              color: COLOR.text,
-            }}
-          >
-            业务系统审核
-          </span>
-        </div>
+        <Kicker en="tpl.result" zh="结果渲染" />
+        <Bar color={COLOR.accentGreen}>
+          <span style={{fontSize: 20, fontWeight: 700, color: COLOR.text}}>已创建</span>
+          <Em color={COLOR.accentGreen}>OA-20240603-1024</Em>
+        </Bar>
       </div>
     );
   return (
     <div style={card}>
-      <Kicker en="viewHtml" zh="结果渲染" />
-      <Bar color={COLOR.accentGreen}>
-        <span style={{fontSize: 20, fontWeight: 700, color: COLOR.text}}>已创建</span>
-        <Em color={COLOR.accentGreen}>OA-20240603-1024</Em>
-      </Bar>
+      <Kicker en="tpl.result_label" zh="结果单行摘要" />
+      <div style={{fontFamily: FONT.mono, fontSize: 19, color: COLOR.text}}>
+        已创建 <Em color={COLOR.accentGreen}>OA-20240603-1024</Em>
+      </div>
     </div>
   );
 };
@@ -454,7 +459,7 @@ const camAt = (t: number): Cam => {
   return camAll();
 };
 
-// ── 连线：中间块第 i 个 ours 行 → 右块第 i 张卡片 ─────────────────────────
+// ── 连线：tpl 的第 i 个子字段行 → 右块第 i 张卡片 ─────────────────────────
 
 type Pt = {x: number; y: number};
 type Bez = {p0: Pt; p1: Pt; p2: Pt; p3: Pt};
@@ -474,11 +479,11 @@ const bezPoint = (b: Bez, t: number): Pt => {
 
 /**
  * 右块第一张卡片的 top（世界坐标）。
- * 让四张卡片的垂直中点 = 中间那四行（第 12~15 行）的垂直中点。
+ * 让五张卡片的垂直中点 = tpl 那五行（args / args_label / preview / result / result_label）的垂直中点。
  */
 const rightTop = (): number => {
-  const firstRowY = BOX.mid.y + midRowY(0);
-  const lastRowY = BOX.mid.y + midRowY(3);
+  const firstRowY = BOX.mid.y + midLineY(TPL_LINES[0]);
+  const lastRowY = BOX.mid.y + midLineY(TPL_LINES[TPL_LINES.length - 1]);
   const rowsCenter = (firstRowY + lastRowY) / 2;
   return rowsCenter - RIGHT_TOTAL_H / 2;
 };
@@ -492,13 +497,13 @@ const rightCardAnchor = (i: number): Pt => ({
 /**
  * 左线（只有一根）：整张请求卡 → 定义里的 parameters 那一行。
  * 左边是「一次调用」，中间是「这一条声明的参数」，两边是一对一，
- * 不是左边四个字段分别连到右边四个 ours 行。
+ * 不是左边四个字段分别连到右边那五行。
  */
 const leftLinkOf = (shift: number): Bez => {
   const x1 = BOX.left.x + BOX.left.w;
   const y1 = leftAnchorY();
   const x2 = BOX.mid.x - shift;
-  const y2 = BOX.mid.y + midLineY(9);
+  const y2 = BOX.mid.y + midLineY(PARAM_LINE);
   const dx = (x2 - x1) / 2;
   return {
     p0: {x: x1, y: y1},
@@ -508,10 +513,10 @@ const leftLinkOf = (shift: number): Bez => {
   };
 };
 
-/** 右线：定义第 i 个 ours 行 → 第 i 张卡片左边缘中点 */
+/** 右线：tpl 第 i 个子字段行 → 第 i 张卡片左边缘中点 */
 const rightLinkOf = (i: number, shift: number): Bez => {
   const x1 = BOX.mid.x + BOX.mid.w - shift;
-  const y1 = BOX.mid.y + midRowY(i);
+  const y1 = BOX.mid.y + midLineY(TPL_LINES[i]);
   const p3 = rightCardAnchor(i);
   const dx = (p3.x - x1) / 2;
   return {
@@ -584,7 +589,7 @@ const LeftLinks: React.FC<{t: number; shift: number}> = ({t, shift}) => {
 /** 右线层：定义行 → 卡片。走完（out 结束）之后淡掉 */
 const RightLinks: React.FC<{t: number; shift: number}> = ({t, shift}) => {
   const items: React.ReactNode[] = [];
-  [0, 1, 2, 3].forEach((i) => {
+  TPL_LINES.forEach((_, i) => {
     const d = rowT(t, i);
     if (d < RS.at('out').from) return;
     const p = ease((d - RS.at('out').from) / RS.at('out').frames);
@@ -708,18 +713,17 @@ export const ToolSpec: React.FC<{t: number}> = ({t}) => {
           </div>
 
           <div style={{padding: `${PAD_Y}px 0`}}>
-            {ROWS.map((r) => {
-              // ours 行跟着自己那一行走；第 9 行（parameters 的四个字段）跟着第 1 行走
-              const rowIdx = r.ours ?? (r.no === 9 ? 0 : undefined);
+            {CODE.map((line, idx) => {
+              // tpl 里那五行各跟自己那张卡片走；parameters 那行跟着第 1 段走
+              const tplIdx = TPL_LINES.indexOf(idx);
+              const rowIdx = tplIdx >= 0 ? tplIdx : idx === PARAM_LINE ? 0 : undefined;
               const d = rowIdx === undefined ? -1 : rowT(t, rowIdx);
               const hitAt = rowIdx === undefined ? Infinity : RS.at('hit').from;
               const lit = d >= hitAt;
-              const flash = lit
-                ? pulse((d - hitAt) / RS.at('hit').frames)
-                : 0;
+              const flash = lit ? pulse((d - hitAt) / RS.at('hit').frames) : 0;
               return (
                 <div
-                  key={r.no}
+                  key={idx}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -739,18 +743,16 @@ export const ToolSpec: React.FC<{t: number}> = ({t}) => {
                       color: COLOR.textFaint,
                     }}
                   >
-                    {r.no}
+                    {idx + 1}
                   </span>
                   <span
                     style={{
                       fontFamily: FONT.mono,
-                      fontSize: 20,
-                      color: r.dim ? COLOR.textFaint : COLOR.text,
-                      opacity: r.dim ? 0.55 : 1,
+                      fontSize: DEFINE_FONT,
                       whiteSpace: 'pre',
                     }}
                   >
-                    {r.text}
+                    {tokenize(line, 'ts')}
                   </span>
                 </div>
               );
@@ -758,7 +760,7 @@ export const ToolSpec: React.FC<{t: number}> = ({t}) => {
           </div>
         </div>
 
-        {/* 右：四张卡片，竖排（连线终点由 rightCardAnchor 算，跟着卡片走） */}
+        {/* 右：五张卡片，竖排（连线终点由 rightCardAnchor 算，跟着卡片走） */}
         <div
           style={{
             position: 'absolute',
@@ -771,7 +773,7 @@ export const ToolSpec: React.FC<{t: number}> = ({t}) => {
             opacity: vis.right,
           }}
         >
-          {[0, 1, 2, 3].map((i) => {
+          {TPL_LINES.map((_, i) => {
             const p = ease((rowT(t, i) - RS.at('show').from) / RS.at('show').frames);
             if (p <= 0) return null;
             return (
