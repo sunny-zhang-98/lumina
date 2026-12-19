@@ -647,8 +647,9 @@ const ASSISTANT_EDGE: usize = 200;
 /// `tpl.args_label` 渲染成一句人话），以及助手首个文本的开头与结尾各一段。
 fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
     let mut intent = String::new();
-    let mut tools: Vec<String> = Vec::new();
-    let mut reply = String::new();
+    let mut tools: Vec<(String, String)> = Vec::new(); // (tool_use_id, 调用行)
+    let mut results: HashMap<String, String> = HashMap::new(); // tool_use_id → 结果行
+    let mut reply_parts: Vec<String> = Vec::new();
 
     for m in msgs {
         for b in &m.content {
@@ -656,8 +657,11 @@ fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
                 "text" => {
                     if intent.is_empty() && m.role == "user" {
                         intent = b["text"].as_str().unwrap_or("").to_string();
-                    } else if reply.is_empty() && m.role == "assistant" {
-                        reply = b["text"].as_str().unwrap_or("").to_string();
+                    } else if m.role == "assistant" {
+                        let t = b["text"].as_str().unwrap_or("");
+                        if !t.trim().is_empty() {
+                            reply_parts.push(t.to_string());
+                        }
                     }
                 }
                 // 用户只发了图没配文字时，`intent` 会一直是空的 ——
@@ -670,9 +674,16 @@ fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
                 "tool_use" => {
                     let api = b["name"].as_str().unwrap_or("");
                     let input = &b["input"];
-                    tools.push(render_tool_call(registry, api, input));
+                    let id = b["id"].as_str().unwrap_or("").to_string();
+                    tools.push((id, render_tool_call(registry, api, input)));
                 }
-                "tool_result" => {}
+                "tool_result" => {
+                    let id = b["tool_use_id"].as_str().unwrap_or("").to_string();
+                    let api = tool_api_by_use_id(msgs, &id).unwrap_or_default();
+                    results
+                        .entry(id)
+                        .or_insert_with(|| render_tool_result(registry, &api, b));
+                }
                 _ => {}
             }
         }
@@ -683,12 +694,73 @@ fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
         parts.push(format!("用户：{intent}"));
     }
     if !tools.is_empty() {
-        parts.push(format!("调用：\n{}", tools.join("\n")));
+        // 一行调用 + 紧跟它的一行结果（按 tool_use_id 配对）。
+        // 结果缺失（工具还没跑完 / 被丢）就只出调用行。
+        let lines: Vec<String> = tools
+            .into_iter()
+            .map(|(id, call)| match results.get(&id) {
+                Some(res) => format!("{call}\n  → {res}"),
+                None => call,
+            })
+            .collect();
+        parts.push(format!("调用：\n{}", lines.join("\n")));
     }
-    if !reply.is_empty() {
-        parts.push(format!("助手：{}", head_tail(&reply)));
+    if !reply_parts.is_empty() {
+        parts.push(format!("助手：{}", head_tail(&reply_parts.join("\n"))));
     }
     parts.join("\n")
+}
+
+/// 从同一轮的消息里找 `tool_use_id` 对应的工具名。找不到返回 None。
+fn tool_api_by_use_id(msgs: &[Message], use_id: &str) -> Option<String> {
+    for m in msgs {
+        for b in &m.content {
+            if b["type"] == "tool_use" && b["id"].as_str() == Some(use_id) {
+                return b["name"].as_str().map(str::to_string);
+            }
+        }
+    }
+    None
+}
+
+/// 一次工具结果压成一行：优先用工具的 `tpl.result_label` 渲染
+/// （变量上下文是 `{ result: <tool_result.content> }`，与前端 `tpl.result`
+/// 同一套）；没有模板 / 渲染失败 / 渲染为空，就取结果的纯文本前 200 字。
+fn render_tool_result(registry: &ToolRegistry, api_name: &str, block: &Value) -> String {
+    let content = &block["content"];
+    if let Some(tool) = registry.lookup_by_api_name(api_name) {
+        if let Some(template) = tool.def().tpl.result_label.as_deref() {
+            if !template.trim().is_empty() {
+                let mut ctx = tera::Context::new();
+                ctx.insert("result", content);
+                if let Ok(s) = tera::Tera::one_off(template, &ctx, false) {
+                    let s = s.trim();
+                    if !s.is_empty() {
+                        return s.to_string();
+                    }
+                }
+            }
+        }
+    }
+    // 回落：结果文本。字符串直接取，块数组拼 text 块。
+    let text = match content {
+        Value::String(s) => s.clone(),
+        Value::Array(arr) => arr
+            .iter()
+            .filter(|b| b["type"] == "text")
+            .filter_map(|b| b["text"].as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    if block["is_error"] == true {
+        return format!("失败：{}", text.chars().take(200).collect::<String>());
+    }
+    text.chars().take(200).collect()
 }
 
 /// 一次工具调用压成一行：`fs.read_file: 读取 src/main.rs`。
@@ -1148,5 +1220,93 @@ mod tests {
             !format!("{out:?}").contains("[图片"),
             "不该出现任何 [图片] 占位"
         );
+    }
+
+    /// 一轮简写要保留**全部** assistant 文本 + **每个**工具调用及其配对结果
+    /// （按 `tool_use_id` 配对，跟调用挨着）。
+    ///
+    /// 回归：`summarize_turn` 曾只收第一条 assistant 文本（`reply.is_empty()` 拦），
+    /// 一轮里来回调 37 次工具时，后面的 assistant 文字全丢；`tool_result` 也一概跳过。
+    #[test]
+    fn summarize_keeps_all_assistant_texts_and_pairs_tool_results() {
+        let (u1, a1, r1, a2, r2, a3) = (uid(), uid(), uid(), uid(), uid(), uid());
+        let msgs = vec![
+            msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "改一下"})]),
+            msg(a1, "assistant", vec![
+                serde_json::json!({"type": "text", "text": "第一步：读文件"}),
+                serde_json::json!({"type": "tool_use", "id": "u-A", "name": "unknown_tool_A", "input": {}}),
+            ]),
+            msg(r1, "user", vec![serde_json::json!({
+                "type": "tool_result", "tool_use_id": "u-A", "content": "A 的结果文本"
+            })]),
+            msg(a2, "assistant", vec![
+                serde_json::json!({"type": "text", "text": "第二步：再读"}),
+                serde_json::json!({"type": "tool_use", "id": "u-B", "name": "unknown_tool_B", "input": {}}),
+            ]),
+            msg(r2, "user", vec![serde_json::json!({
+                "type": "tool_result", "tool_use_id": "u-B", "content": "B 的结果文本"
+            })]),
+            msg(a3, "assistant", vec![serde_json::json!({"type": "text", "text": "完成"})]),
+        ];
+
+        let text = summarize_turn(&msgs, &ToolRegistry::default());
+
+        assert!(text.contains("第一步：读文件"), "第一条 assistant 文本在");
+        assert!(text.contains("第二步：再读"), "后续 assistant 文本不能丢: {text}");
+        assert!(text.contains("完成"), "最后一条 assistant 文本在: {text}");
+
+        // 调用行与结果行配对：`call` 之后紧跟 `→ 结果`
+        let lines: Vec<&str> = text.lines().collect();
+        for (call, result) in [("unknown_tool_A", "A 的结果文本"), ("unknown_tool_B", "B 的结果文本")] {
+            let ci = lines.iter().position(|l| l.contains(call)).expect("调用行存在");
+            let ri = lines.iter().position(|l| l.contains(result)).expect("结果行存在");
+            assert_eq!(ri, ci + 1, "{call} 的结果应紧跟调用行: {text}");
+        }
+    }
+
+    /// 工具声明了 `tpl.result_label` 时，结果行用模板渲染而不是原始文本。
+    #[test]
+    fn summarize_uses_result_label_template() {
+        struct Stub(crate::tools::ToolDef);
+
+        #[async_trait::async_trait]
+        impl crate::tools::Tool for Stub {
+            fn def(&self) -> &crate::tools::ToolDef {
+                &self.0
+            }
+            async fn execute(&self, _input: Value) -> Result<String, String> {
+                Ok(String::new())
+            }
+        }
+
+        let def = crate::tools::ToolDef {
+            name: "demo.tool".into(),
+            chinese_name: "demo".into(),
+            group: String::new(),
+            description: String::new(),
+            parameters: serde_json::json!({"type": "object"}),
+            tpl: {
+                let mut t = crate::tools::ToolTpl::default();
+                t.result_label = Some("已写 `{{ result }}` 行".into());
+                t
+            },
+        };
+
+        let registry = ToolRegistry::default();
+        registry.register(std::sync::Arc::new(Stub(def))).expect("注册失败");
+
+        let (u1, a1, r1) = (uid(), uid(), uid());
+        let msgs = vec![
+            msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "写文件"})]),
+            msg(a1, "assistant", vec![serde_json::json!({
+                "type": "tool_use", "id": "u-1", "name": "demo_tool", "input": {}
+            })]),
+            msg(r1, "user", vec![serde_json::json!({
+                "type": "tool_result", "tool_use_id": "u-1", "content": "42"
+            })]),
+        ];
+
+        let text = summarize_turn(&msgs, &registry);
+        assert!(text.contains("已写 `42` 行"), "result_label 模板生效: {text}");
     }
 }
