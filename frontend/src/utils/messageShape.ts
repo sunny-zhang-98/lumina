@@ -71,7 +71,6 @@ function toMessage(row: DbMessage, content: ContentBlock[]): Message {
     content,
     timestamp: new Date(row.created_at).getTime(),
     action: row.action ?? null,
-    compress_summary: row.compress_summary ?? null,
     summarize_text: row.summarize_text ?? null,
     branch: row.branch ?? null,
     step_id: row.step_id ?? null,

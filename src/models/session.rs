@@ -62,10 +62,8 @@ pub struct Message {
     pub cache_read_input_tokens: i64,
     pub cache_creation_input_tokens: i64,
     // ── 消息标记 + 分支（本次新增）──
-    /// 标记：keep / compress / summarize / exclude；NULL = 没标记（等价 keep）。
+    /// 标记：keep / summarize / exclude；NULL = 没标记（等价 keep）。
     pub action: Option<String>,
-    /// compress 压出来的摘要文本。
-    pub compress_summary: Option<String>,
     /// summarize 生成的简写文本。
     pub summarize_text: Option<String>,
     /// 属于哪条分支；NULL = 根分支。

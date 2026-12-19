@@ -9,7 +9,6 @@ mod r#loop;
 mod message;
 pub(crate) mod round_policy;
 mod tool_exec;
-mod view;
 
 pub use turn::{start_turn, TurnRequest};
 
@@ -86,4 +85,3 @@ pub fn submit_approval(
 // 内部实现按职责拆到 loop / context / view / message 各子模块。
 pub use context::{context_entries, context_token_estimate, turn_summaries, TurnSummary};
 pub use r#loop::run_agent_loop;
-pub use view::run_compress_jobs;

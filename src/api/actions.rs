@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct SetActionBody {
-    /// `keep` / `compress` / `summarize` / `exclude`；`null` = 清除标记。
+    /// `keep` / `summarize` / `exclude`；`null` = 清除标记。
     action: Option<String>,
     /// summarize 动作的简写文本（前端可留空，由后端按该轮规则生成）。
     #[serde(default)]
@@ -50,24 +50,6 @@ pub(crate) async fn set_message_action(
         }
     }
 
-    // compress：有客户端就后台起压缩任务。
-    if action == Some("compress") {
-        if let Some(compress_llm) = &state.compress_llm {
-            let Some(msg) = message::find_by_id(&state.sea_db, id)
-                .await
-                .map_err(|e| format!("db: {e}"))?
-            else {
-                return Err("message not found".into());
-            };
-            let db = state.sea_db.clone();
-            let compress_llm = compress_llm.clone();
-            let session_id = msg.session_id;
-            tokio::spawn(async move {
-                crate::agent::run_compress_jobs(&db, &compress_llm, session_id).await;
-            });
-        }
-    }
-
     Ok(Json(serde_json::json!({ "ok": true, "action": action })))
 }
 
@@ -92,7 +74,7 @@ pub(crate) async fn set_windows(
 #[derive(Debug, Deserialize)]
 pub(crate) struct SetActionsBody {
     ids: Vec<Uuid>,
-    /// `keep` / `compress` / `summarize` / `exclude`；`null` = 清除标记。
+    /// `keep` / `summarize` / `exclude`；`null` = 清除标记。
     action: Option<String>,
 }
 
@@ -110,28 +92,10 @@ pub(crate) async fn set_message_actions(
         ),
     };
 
-    let mut compress_session = None;
     for id in &body.ids {
         message::set_action(&state.sea_db, *id, action)
             .await
             .map_err(|e| format!("db: {e}"))?;
-        // 批量只给锚点打标记时，compress 的摘要由后台任务按会话统一补
-        if action == Some("compress") && compress_session.is_none() {
-            if let Some(m) = message::find_by_id(&state.sea_db, *id)
-                .await
-                .map_err(|e| format!("db: {e}"))?
-            {
-                compress_session = Some(m.session_id);
-            }
-        }
-    }
-
-    if let (Some(llm), Some(sid)) = (&state.compress_llm, compress_session) {
-        let db = state.sea_db.clone();
-        let llm = llm.clone();
-        tokio::spawn(async move {
-            crate::agent::run_compress_jobs(&db, &llm, sid).await;
-        });
     }
 
     Ok(Json(

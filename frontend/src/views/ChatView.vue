@@ -26,7 +26,6 @@ import {
   postMessage,
   type Provider,
   type Role,
-  assetUrl,
   uploadAsset,
   setActiveBranch,
   setMessageAction,
@@ -539,13 +538,13 @@ const onlyInContext = ref(false)
 /** 后端算好的上下文视图（「只看未排除」模式下照它渲染）。 */
 const contextMessages = ref<ContextEntry[]>([])
 
-/** 一条列表项：要么是原消息，要么是上下文里的合成条目（简写 / 压缩）。 */
+/** 一条列表项：要么是原消息，要么是上下文里的合成条目（简写）。 */
 type DisplayItem = { key: string; msg?: Message; entry?: ContextEntry }
 
 /**
  * 主列表要渲染的条目。
  *
- * 默认就是原消息；开了「只看未排除」改用后端给的**上下文视图** —— 简写 / 压缩
+ * 默认就是原消息；开了「只看未排除」改用后端给的**上下文视图** —— 简写
  * 的轮在这里是一条合成文本，而不是原消息（若只按「消息在不在上下文里」过滤，
  * 简写轮的助手消息会全部消失，只剩用户消息）。
  */
@@ -574,7 +573,7 @@ const displayItems = computed<DisplayItem[]>(() => {
  * 每条用户消息（= 一轮锚点）的**当前状态**，给右侧目录打标签用。
  *
  * 两个来源拼起来，顺序就是实际优先级：
- * 1. 用户手动标的 action（keep / exclude / compress / summarize）—— 最高优先，
+ * 1. 用户手动标的 action（keep / exclude / summarize）—— 最高优先，
  *    渲染时也是先看标记再看窗口。
  * 2. 没标记的按窗口边界算：轮次 ≤ winFrom 排除，≤ winSummarize 简写，否则原文。
  *
@@ -606,7 +605,7 @@ const navStatuses = computed<Record<string, string>>(() => {
  * 按 `turnIndex` 筛，不按 `role === 'user'` —— 后者混着 `tool_result` 行，
  * 那些不是轮，列出来会和后端轮号错位。
  *
- * 不能从 `displayItems` 反推：简写 / 压缩的轮在主列表里是合成条目（没有原消息
+ * 不能从 `displayItems` 反推：简写的轮在主列表里是合成条目（没有原消息
  * 对象），那样目录会连「没被排除、只是被简写」的轮一起弄丢。
  */
 const navMessages = computed<Message[]>(() => {
@@ -1034,10 +1033,6 @@ async function handleSetAction(messageId: string, action: MessageAction | null):
     const m = messages.value.find(x => x.id === messageId)
     if (m) m.action = action
     await handleSelectSession(sessionId.value)
-    if (action === 'compress') {
-      // 压缩是后台任务，摘要稍后回填，再重载一次让它显示出来。
-      setTimeout(() => void handleSelectSession(sessionId.value ?? ''), 3000)
-    }
   } catch (e) {
     console.error('Failed to set message action:', e)
   }
@@ -1983,7 +1978,7 @@ onBeforeUnmount(() => {
           `msg.content` 里的块属性，流式时只有**正在变的那一条**重渲，
           其余历史条目的组件树完全不参与 diff。详见 `MessageItem.vue` 顶部注释。
 
-          `item.entry` 是上下文里的合成条目（简写 / 压缩），渲染成只读卡片 ——
+          `item.entry` 是上下文里的合成条目（简写），渲染成只读卡片 ——
           它不是任何人说过的话，所以不走 `MessageItem`。
         -->
         <template v-for="item in displayItems" :key="item.key">

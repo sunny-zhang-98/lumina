@@ -12,10 +12,8 @@ export interface Message {
   role: 'user' | 'assistant' | 'scene' | 'mode'
   content: ContentBlock[]
   timestamp: number
-  /** 标记：keep / compress / summarize / exclude；null/undefined = 没标记。 */
+  /** 标记：keep / summarize / exclude；null/undefined = 没标记。 */
   action?: MessageAction | null
-  /** compress 压出来的摘要文本。 */
-  compress_summary?: string | null
   /** summarize 生成的简写文本。 */
   summarize_text?: string | null
   /** 属于哪条分支；null/undefined = 根分支。 */
@@ -288,9 +286,9 @@ export async function fetchProviders(): Promise<Provider[]> {
 
 /** 上下文视图的一条：这次真正喂给模型的内容。 */
 export interface ContextEntry {
-  /** 对应原消息 id；合成条目（简写 / 压缩）是它所在轮的锚点 id。 */
+  /** 对应原消息 id；合成条目（简写）是它所在轮的锚点 id。 */
   id: string
-  kind: 'original' | 'summarize' | 'compress'
+  kind: 'original' | 'summarize'
   /** `original` 时为空字符串。 */
   text: string
 }
@@ -337,7 +335,7 @@ export interface SessionDetail {
   messages: DbMessage[]
   /**
    * 「这次到底喂了什么」的上下文视图。`kind === 'original'` 的条目对应
-   * `messages` 里的一条原消息；`summarize` / `compress` 是后端合成的文本
+   * `messages` 里的一条原消息；`summarize` 是后端合成的文本
    * （`id` 是它所在轮的锚点），前端渲染成一条只读卡片。
    */
   context_messages: ContextEntry[]
@@ -444,10 +442,8 @@ export interface DbMessage {
   output_tokens?: number
   cache_read_input_tokens?: number
   cache_creation_input_tokens?: number
-  /** 标记：keep / compress / summarize / exclude；null = 没标记。 */
+  /** 标记：keep / summarize / exclude；null = 没标记。 */
   action?: MessageAction | null
-  /** compress 压出来的摘要文本。 */
-  compress_summary?: string | null
   /** summarize 生成的简写文本。 */
   summarize_text?: string | null
   /** 属于哪条分支；null = 根分支。 */
@@ -784,7 +780,7 @@ export async function deleteSession(id: string): Promise<void> {
 // ── 消息标记 / 分叉 API ──────────────────────────────────────────────────────
 
 /** 一条消息的处理动作。NULL = 没标记（用户消息走窗口默认；助手跟随同轮）。 */
-export type MessageAction = 'keep' | 'exclude' | 'compress' | 'summarize'
+export type MessageAction = 'keep' | 'exclude' | 'summarize'
 
 /** 会话轮概览：每轮的参考信息。 */
 export interface TurnSummary {

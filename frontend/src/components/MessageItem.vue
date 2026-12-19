@@ -308,7 +308,6 @@ const currentAction = computed<MessageAction | null>(
 const actionOptions: { key: MessageAction; label: string; chip: string }[] = [
   { key: 'keep', label: '保留', chip: 'chip-keep' },
   { key: 'exclude', label: '排除', chip: 'chip-danger' },
-  { key: 'compress', label: '压缩', chip: 'chip-accent' },
   { key: 'summarize', label: '简写', chip: 'chip-warn' },
 ]
 
@@ -1411,7 +1410,7 @@ function toggleAction(key: MessageAction): void {
   color: var(--ds-primary-ink);
 }
 
-/* 各标记激活态配色：保留绿 / 简写黄 / 压缩蓝 / 排除红 */
+/* 各标记激活态配色：保留绿 / 简写黄 / 排除红 */
 .action-chip.chip-keep.active {
   background: var(--ds-success-bg);
   border-color: var(--ds-success);

@@ -76,7 +76,7 @@ The AI then only needs to supply a few parameters to complete a standardized ope
 
 We take a fully manual approach: you must explicitly ask the AI to summarize, or turn summarization into an instruction node in the flow. You manually mark which rounds of messages are no longer needed and which should be kept; we also provide a window feature where you can select a round of messages and mark everything up to it for deletion.
 
-And it is refined message by message, not an all-or-nothing cut: each message can be individually marked as **delete**, **simplify**, **compress**, or **keep**. The window position can be dragged manually, and you can directly see the rendered context that will actually be sent to the model for this round — not guess it.
+And it is refined message by message, not an all-or-nothing cut: each message can be individually marked as **delete**, **simplify**, or **keep**. The window position can be dragged manually, and you can directly see the rendered context that will actually be sent to the model for this round — not guess it.
 
 Each role is defined by one system prompt and one tool whitelist; tools can be set to auto-run or require human approval, and can be built in, provided by external plugins, or composed on the fly with Lua.
 

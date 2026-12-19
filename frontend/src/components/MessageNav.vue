@@ -16,7 +16,7 @@ const props = defineProps<{
   turnIndex: Record<string, number>
   /** 只显示会进上下文的消息。 */
   onlyInContext: boolean
-  /** 每条消息的当前状态：`original` / `summarize` / `compress` / `exclude`。 */
+  /** 每条消息的当前状态：`original` / `summarize` / `exclude`。 */
   statuses: Record<string, string>
 }>()
 
@@ -105,7 +105,6 @@ function statusLabel(status: string): string {
     case 'original': return '原文'
     case 'keep': return '保留'
     case 'summarize': return '简写'
-    case 'compress': return '压缩'
     case 'exclude': return '排除'
     default: return ''
   }
@@ -181,7 +180,6 @@ function applyBulk(action: MessageAction | null): void {
 
 const bulkLabel: Record<MessageAction, string> = {
   keep: '保留',
-  compress: '压缩',
   summarize: '简写',
   exclude: '排除',
 }
@@ -261,7 +259,7 @@ function summarizeToHere(): void {
           v-for="(label, key) in bulkLabel"
           :key="key"
           class="action-chip"
-          :class="{ 'chip-warn': key === 'summarize', 'chip-danger': key === 'exclude', 'chip-accent': key === 'compress' }"
+          :class="{ 'chip-warn': key === 'summarize', 'chip-danger': key === 'exclude' }"
           @click="applyBulk(key)"
         >{{ label }}</button>
         <button class="action-chip" title="清除标记" @click="applyBulk(null)">清除</button>
@@ -384,7 +382,7 @@ function summarizeToHere(): void {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 260px;
+  width: 400px;
   flex-shrink: 0;
   overflow: hidden;
 }
@@ -424,7 +422,6 @@ function summarizeToHere(): void {
 
 .nav-bar.exclude { background: var(--ds-danger); }
 .nav-bar.summarize { background: var(--ds-warning); }
-.nav-bar.compress { background: var(--ds-primary); }
 .nav-bar.keep { background: var(--ds-success); }
 
 .nav-item:hover,
@@ -556,12 +553,6 @@ function summarizeToHere(): void {
   background: var(--ds-warning-bg);
   border: 1px solid var(--ds-warning-border);
   color: var(--ds-warning);
-}
-
-.nav-status.compress {
-  background: var(--ds-primary-bg);
-  border: 1px solid var(--ds-primary-border);
-  color: var(--ds-primary);
 }
 
 .nav-status.keep {

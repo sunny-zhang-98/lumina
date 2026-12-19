@@ -41,7 +41,6 @@ fn to_dto(m: entity::Model) -> MessageDto {
         cache_read_input_tokens: m.cache_read_input_tokens,
         cache_creation_input_tokens: m.cache_creation_input_tokens,
         action: m.action,
-        compress_summary: m.compress_summary,
         summarize_text: m.summarize_text,
         branch: m.branch,
     }
@@ -417,10 +416,10 @@ pub async fn update_content(
     Ok(())
 }
 
-/// 设一条消息的 action 标记。`None` = 清除标记（三列全清）。
+/// 设一条消息的 action 标记。`None` = 清除标记（两列全清）。
 ///
-/// 注意：这里只动 `action` 列。compress / summarize 的产物文本由
-/// `set_compress_summary` / `set_summarize_text` 分别回填。
+/// 注意：这里只动 `action` 列。summarize 的产物文本由
+/// `set_summarize_text` 回填。
 pub async fn set_action(
     db: &DatabaseConnection,
     id: Uuid,
@@ -432,24 +431,8 @@ pub async fn set_action(
     let mut am: entity::ActiveModel = m.into();
     am.action = Set(action.map(|s| s.to_string()));
     if action.is_none() {
-        am.compress_summary = Set(None);
         am.summarize_text = Set(None);
     }
-    am.update(db).await?;
-    Ok(())
-}
-
-/// 回填 compress 摘要（压缩任务完成后调用）。
-pub async fn set_compress_summary(
-    db: &DatabaseConnection,
-    id: Uuid,
-    summary: &str,
-) -> Result<(), sea_orm::DbErr> {
-    let Some(m) = Message::find_by_id(id).one(db).await? else {
-        return Err(sea_orm::DbErr::RecordNotFound(format!("message {id}")));
-    };
-    let mut am: entity::ActiveModel = m.into();
-    am.compress_summary = Set(Some(summary.to_string()));
     am.update(db).await?;
     Ok(())
 }
@@ -467,18 +450,6 @@ pub async fn set_summarize_text(
     am.summarize_text = Set(Some(text.to_string()));
     am.update(db).await?;
     Ok(())
-}
-
-/// 列出某会话所有 `action = 'compress'` 的消息（含已压好与待压）。
-pub async fn list_compress_marked(
-    db: &DatabaseConnection,
-    session_id: Uuid,
-) -> Result<Vec<entity::Model>, sea_orm::DbErr> {
-    Message::find()
-        .filter(entity::Column::SessionId.eq(session_id))
-        .filter(entity::Column::Action.eq("compress"))
-        .all(db)
-        .await
 }
 
 /// 取某个分支的完整消息路径（站在该分支看到的完整对话）。

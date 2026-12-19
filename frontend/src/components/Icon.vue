@@ -33,7 +33,6 @@ import {
   DataAnalysis,
   Delete,
   EditPen,
-  Fold,
   Folder,
   House,
   Lightning,
@@ -118,7 +117,6 @@ const MAP: Record<string, Component> = {
   mute: MuteNotification,
   think: ChatLineRound,
   mode: SetUp,
-  compress: Fold,
   shorten: Scissor,
 }
 

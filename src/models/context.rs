@@ -11,8 +11,6 @@ pub enum MessageAction {
     Keep,
     /// 排除这一条 / 这一轮。
     Exclude,
-    /// 压缩成摘要（摘要文本在 `messages.compress_summary`）。
-    Compress,
     /// 工具简写成一行（文本在 `messages.summarize_text`）。
     Summarize,
 }
@@ -22,7 +20,6 @@ impl MessageAction {
         match self {
             MessageAction::Keep => "keep",
             MessageAction::Exclude => "exclude",
-            MessageAction::Compress => "compress",
             MessageAction::Summarize => "summarize",
         }
     }
@@ -31,7 +28,6 @@ impl MessageAction {
         match s {
             "keep" => Some(MessageAction::Keep),
             "exclude" => Some(MessageAction::Exclude),
-            "compress" => Some(MessageAction::Compress),
             "summarize" => Some(MessageAction::Summarize),
             _ => None,
         }

@@ -2,7 +2,7 @@
 import type { ContextEntry } from '@/api/chat'
 
 /**
- * 上下文里的一条**合成**消息（简写 / 压缩）。只读、不可交互。
+ * 上下文里的一条**合成**消息（简写）。只读、不可交互。
  *
  * 「只看未排除」模式下用它替代整轮原消息 —— 显示的即实际喂给模型的那一行，
  * 所以不会有「用户消息留着、助手消息不见了」的错觉。样式刻意与普通气泡不同
@@ -15,8 +15,7 @@ defineProps<{ entry: ContextEntry }>()
   <div class="digest-message" :data-message-id="entry.id">
     <div class="digest-card">
       <span class="digest-badge">
-        <template v-if="entry.kind === 'compress'"><Icon name="compress" :size="12" /> 已压缩</template>
-        <template v-else><Icon name="shorten" :size="12" /> 已简写</template>
+        <Icon name="shorten" :size="12" /> 已简写
       </span>
       <div class="digest-text">{{ entry.text }}</div>
     </div>

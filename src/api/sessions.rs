@@ -74,7 +74,7 @@ pub(crate) async fn get_session(
         .map_err(|e| format!("db: {e}"))?;
 
     // 「这次到底喂了什么」：上下文视图。前端「只看未排除」直接照它渲染 ——
-    // 简写 / 压缩的轮会是一条合成文本，而不是原消息（否则会出现「用户消息
+    // 简写的轮会是一条合成文本，而不是原消息（否则会出现「用户消息
     // 留着、助手消息不见了」的错觉）。
     let context_messages = crate::agent::context_entries(
         &messages,

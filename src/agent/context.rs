@@ -22,7 +22,7 @@ pub(super) struct TurnSpan {
 /// 就是一条用户输入，它开启新的一轮；之后所有消息（assistant、tool_result）都归
 /// 入当前轮，直到下一条用户输入。
 ///
-/// 首条消息不一定是用户输入（流程自动化工具执行、压缩摘要、异常数据），这种情况
+/// 首条消息不一定是用户输入（流程自动化工具执行、异常数据），这种情况
 /// **显式**建一个兜底轮：以该消息自身为锚点把开头这几条容下。兜底轮至多一个、
 /// 永远是第 1 轮，所以轮号偏移是确定的 —— 不要写成「先攒着等用户输入」的隐式分支。
 pub(super) fn split_turns(msgs: &[Message]) -> Vec<TurnSpan> {
@@ -228,7 +228,7 @@ enum TurnDisposition {
     Exclude,
     /// 压成一条文本（窗口简写）。
     Summarize(String),
-    /// 压成一条文本（锚点标了 compress / summarize）。
+    /// 压成一条文本（锚点标了 summarize 且有现成的 `summarize_text`）。
     Digest(String),
 }
 
@@ -244,10 +244,6 @@ fn disposition(
     match anchor.action.as_deref() {
         Some("keep") => TurnDisposition::Keep,
         Some("exclude") => TurnDisposition::Exclude,
-        Some("compress") => match anchor.compress_summary.as_deref().filter(|s| !s.is_empty()) {
-            Some(text) => TurnDisposition::Digest(text.to_string()),
-            None => TurnDisposition::Keep,
-        },
         Some("summarize") => match anchor.summarize_text.as_deref().filter(|s| !s.is_empty()) {
             Some(text) => TurnDisposition::Digest(text.to_string()),
             // 与窗口简写同一条路：标记只写 action，文本在渲染时现算（不写库、不排队）
@@ -346,15 +342,12 @@ fn flush_segment(
 }
 
 /// 整轮保留原文；助手消息自己的 action 可覆盖（NULL 跟随锚点 = 保留）。
-fn render_keep(out: &mut Vec<Message>, t: &TurnSpan, by_id: &HashMap<Uuid, &Message>) {    for id in &t.db_ids {
+fn render_keep(out: &mut Vec<Message>, t: &TurnSpan, by_id: &HashMap<Uuid, &Message>) {
+    for id in &t.db_ids {
         let Some(m) = by_id.get(id) else { continue };
         if m.role == "assistant" {
             match m.action.as_deref() {
                 Some("exclude") => {}
-                Some("compress") => match m.compress_summary.as_deref().filter(|s| !s.is_empty()) {
-                    Some(text) => out.push(synthetic_text_message(m, text.to_string())),
-                    None => out.push((*m).clone()),
-                },
                 Some("summarize") => match m.summarize_text.as_deref().filter(|s| !s.is_empty()) {
                     Some(text) => out.push(synthetic_text_message(m, text.to_string())),
                     None => out.push((*m).clone()),
@@ -378,7 +371,7 @@ fn is_self_keep(m: &Message) -> bool {
 pub struct ContextEntry {
     /// 对应的原消息 id。合成消息（简写 / 摘要）= 它所在轮的锚点 id。
     pub id: Uuid,
-    /// `original` / `summarize` / `compress`。
+    /// `original` / `summarize`。
     pub kind: String,
     /// `original` 时为空，其余是合成出来的文本。
     pub text: String,
@@ -387,7 +380,7 @@ pub struct ContextEntry {
 /// 「这次到底喂了什么」—— 前端「只看未排除」照它渲染。
 ///
 /// 与 [`render_messages`] 共用 [`disposition`] 判定，所以看到的 == 喂进去的：
-/// 简写 / 压缩的轮显示成**一条合成的只读消息**，而不是原消息，也不会出现
+/// 简写的轮显示成**一条合成的只读消息**，而不是原消息，也不会出现
 /// 「用户消息留着、助手消息全没了」。
 pub fn context_entries(
     msgs: &[Message],
@@ -423,25 +416,13 @@ pub fn context_entries(
             TurnDisposition::Keep => {
                 for id in &t.db_ids {
                     let Some(m) = by_id.get(id) else { continue };
-                    // 自身的标记可覆盖：exclude 丢掉，compress/summarize
+                    // 自身的标记可覆盖：exclude 丢掉，summarize
                     // 换成一条摘要（与 `render_keep` 逐条对齐）。
                     //
                     // `tool_result` 消息的 action 在 `prepare` 里已从配对的
                     // `tool_use` 继承过来，所以这一步对它们是同一套判定。
                     match m.action.as_deref() {
                         Some("exclude") => continue,
-                        Some("compress") if m.role == "assistant" => {
-                            if let Some(t) =
-                                m.compress_summary.as_deref().filter(|s| !s.is_empty())
-                            {
-                                out.push(ContextEntry {
-                                    id: *id,
-                                    kind: "compress".to_string(),
-                                    text: t.to_string(),
-                                });
-                                continue;
-                            }
-                        }
                         Some("summarize") if m.role == "assistant" => {
                             if let Some(t) = m.summarize_text.as_deref().filter(|s| !s.is_empty()) {
                                 out.push(ContextEntry {
@@ -495,14 +476,9 @@ pub fn context_entries(
                 }
             }
             TurnDisposition::Digest(text) => {
-                let kind = if anchor.action.as_deref() == Some("compress") {
-                    "compress"
-                } else {
-                    "summarize"
-                };
                 out.push(ContextEntry {
                     id: anchor.id,
-                    kind: kind.to_string(),
+                    kind: "summarize".to_string(),
                     text,
                 });
             }
@@ -623,7 +599,7 @@ fn head_tail(text: &str) -> String {
 }
 
 /// 合成一条 `user` 文本消息，继承锚点消息的会话/角色/分支信息。
-/// 用于压缩摘要、工具简写这类「把一轮替换成一段文本」的场合。
+/// 用于工具简写这类「把一轮替换成一段文本」的场合。
 fn synthetic_text_message(anchor: &Message, text: String) -> Message {
     Message {
         id: anchor.id,
@@ -638,7 +614,6 @@ fn synthetic_text_message(anchor: &Message, text: String) -> Message {
         cache_read_input_tokens: 0,
         cache_creation_input_tokens: 0,
         action: None,
-        compress_summary: None,
         summarize_text: None,
         branch: anchor.branch,
     }
@@ -751,7 +726,6 @@ mod tests {
             cache_read_input_tokens: 0,
             cache_creation_input_tokens: 0,
             action: None,
-            compress_summary: None,
             summarize_text: None,
             branch: None,
         }

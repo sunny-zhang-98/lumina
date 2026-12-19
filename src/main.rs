@@ -176,8 +176,6 @@ pub(crate) struct AppState {
     /// 默认 32768 —— DeepSeek 没公开 `max_tokens` 上限，所以顶档在实测前
     /// 应当是惰性的。见 `crate::models::trust` 的模块文档。
     pub(crate) max_output_ceiling: u32,
-    /// 压缩专用客户端（OpenAI 兼容接口，默认本地 Ollama）。未配置则压缩不可用。
-    pub(crate) compress_llm: Option<LlmClient>,
     /// 流程引擎（每会话一个队列 + 执行器注册表）。
     pub(crate) flow_engine: flow::FlowEngine,
 }
@@ -382,18 +380,6 @@ async fn main() {
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(32_768);
 
-    // 压缩专用客户端：OpenAI 兼容接口，默认指向本地 Ollama。
-    // 只有配置了 COMPRESS_MODEL 才启用；base_url 默认 Ollama 根地址。
-    let compress_llm = std::env::var("COMPRESS_MODEL")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(|model| {
-            let base_url = std::env::var("COMPRESS_BASE_URL")
-                .unwrap_or_else(|_| "http://localhost:11434".to_string());
-            let api_key = std::env::var("COMPRESS_API_KEY").unwrap_or_default();
-            LlmClient::new(api_key, base_url, model)
-        });
-
     // 流程状态广播：同上是「最新值」语义，容量小即可。
     let flow_state_tx = tokio::sync::broadcast::channel(64).0;
     // 用户消息广播：容量稍大，指令密集的流程别丢帧。
@@ -419,7 +405,6 @@ async fn main() {
         sop_changed_tx,
         plugin_register_token,
         max_output_ceiling,
-        compress_llm,
         flow_engine: flow::FlowEngine::new(),
     });
 

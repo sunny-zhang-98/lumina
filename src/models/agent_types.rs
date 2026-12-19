@@ -596,42 +596,4 @@ impl LlmClient {
             },
         )))
     }
-
-    /// OpenAI 兼容接口的非流式调用（用于压缩，默认指向本地 Ollama）。
-    /// 走 `/v1/chat/completions`，与主 LLM 的 Anthropic 接口是两套协议。
-    /// `api_key` 为空时不带 Authorization 头（Ollama 无需认证）。
-    pub async fn openai_chat_once(
-        &self,
-        system: &str,
-        user_text: &str,
-        max_tokens: u32,
-    ) -> Result<String, String> {
-        let body = serde_json::json!({
-            "model": self.model,
-            "messages": [
-                { "role": "system", "content": system },
-                { "role": "user", "content": user_text }
-            ],
-            "max_tokens": max_tokens,
-            "stream": false
-        });
-        let mut req = self
-            .client
-            .post(format!("{}/v1/chat/completions", self.base_url))
-            .json(&body);
-        if !self.api_key.is_empty() {
-            req = req.header("Authorization", format!("Bearer {}", self.api_key));
-        }
-        let resp = req.send().await.map_err(|e| format!("请求失败: {e}"))?;
-        if !resp.status().is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(format!("API 错误: {body}"));
-        }
-        let json: Value = resp.json().await.map_err(|e| format!("解析响应: {e}"))?;
-        let text = json["choices"][0]["message"]["content"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
-        Ok(text)
-    }
 }
