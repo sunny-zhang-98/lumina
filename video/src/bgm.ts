@@ -97,8 +97,14 @@ const seamless = (buf: Float32Array): Float32Array => {
  *  第 4 小节加一个小「过门」—— 一小节最后一拍多敲两下军鼓，
  *  这是「卡农式推进」的节奏版：每轮有一处不同。
  *  inten：0.7~1.4，主题之间用心率差异拉开。 */
-const drums = (dur: number, dB = -30, inten = 1) =>
-  toWav(
+const drums = (dur: number, dB = -30, inten = 1) => {
+  // 军鼓带通噪声的滤波器状态（跨样本累积 —— 必须放在 render 外面）
+  let lpSnare = 0;
+  let lp2Snare = 0;
+  let hpSnare = 0;
+  let lpKick = 0;
+  let lpHat = 0;
+  return toWav(
     rmsNorm(
       seamless(
         render(dur, (t) => {
@@ -110,25 +116,70 @@ const drums = (dur: number, dB = -30, inten = 1) =>
           const eighth = Math.floor(t / (BEAT / 2)); // 八分音符序号
           const lt8 = t - eighth * (BEAT / 2);
           // 踩镲：每半拍一个极短噪声点（最轻）
-          const hat = noise() * Math.exp(-lt8 * 120) * 0.14;
-          // 大鼓：低频下滑，衰减 0.3s
+          //   高通的噪声（真 hat 是高频金属噪声，不是宽频白噪声）
+          lpHat += (noise() - lpHat) * 0.9;
+          const hat = (noise() - lpHat) * Math.exp(-lt8 * 120) * 0.09;
+          // 大鼓：低频下滑 + 鼓身共鸣，衰减 0.25s
           if (isKick) {
-            const e = Math.exp(-lt * 12) * Math.min(1, lt / 0.004);
-            const f = 95 - 35 * Math.min(1, lt / 0.12);
-            return (Math.sin(2 * Math.PI * f * lt) * e * 0.75 + hat) * inten;
+            const e = Math.exp(-lt * 10) * Math.min(1, lt / 0.004);
+            // 频率下滑用「相位积分」而不是 sin(2π*f*lt)：
+            //   f(t)=95-35*min(1,lt/0.12) 是随 t 变的，直接写 sin(2πf·t)
+            //   相位会跳，听感是「破」。这里改用解析积分：
+            //   ∫f dt = 95t - 17.5·t²/0.12（0~0.12s 内）之后恒定 60Hz
+            const ph =
+              lt < 0.12
+                ? 95 * lt - (35 * lt * lt) / 0.24
+                : 95 * 0.12 - (35 * 0.12 * 0.12) / 0.24 + 60 * (lt - 0.12);
+            // 鼓身：基音 + 一点点 2 次谐波（+「噗」的瞬态噪声）
+            const body = Math.sin(2 * Math.PI * ph) * 0.8 + Math.sin(2 * Math.PI * ph * 2) * 0.08;
+            // 「噗」的瞬态：**要低通**（否则是宽频电火花「嗒」）。
+            //   一阶低通 ≈ 600Hz：只剩「鼓皮的鼓起感」，没有电流味。
+            lpKick += (noise() - lpKick) * 0.085;
+            const thud = lpKick * Math.exp(-lt * 300) * 0.5;
+            return (body * e + thud + hat) * inten;
           }
-          // 军鼓：噪声 + 一点主体；每 4 小节最后 2 拍加「过门」
-          const e = Math.exp(-lt * 22) * Math.min(1, lt / 0.003);
-          const snare = noise() * e * 0.55;
+          // 军鼓：噪声（「沙」）+ 一个 180Hz 的鼓身（「咚」）—— 只有噪声会像雨点不像鼓
+          //   起音 3ms；两个成分都加起音包络，避免 0 点「咔」
+          //   ⚠️ 噪声必须**带通**：纯白噪声平均铺满 20Hz~20kHz，
+          //      听感是「嘶嘶的电流」。真军鼓的沙在 1.5~6kHz。
+          //      这里用一阶低通（截止 4kHz）+ 一阶高通（截止 900Hz）近似带通。
+          const att = Math.min(1, lt / 0.003);
+          const e = Math.exp(-lt * 18) * att;
+          // 带通噪声：一阶低通 + 一阶高通（用状态变量做，因为要跨 i 持续）
+          const nRaw = noise();
+          lpSnare += (nRaw - lpSnare) * 0.55; // 低通 4kHz（0.55 ≈ fc/RATE·2π）
+          lp2Snare += (lpSnare - lp2Snare) * 0.55;
+          hpSnare += (lp2Snare - hpSnare) * 0.15; // 高通 900Hz
+          const bandNoise = lp2Snare - hpSnare;
+          // 军鼓的「沙」= 带通噪声 **+ 3 个高频共振模态**（鼓皮/snare wire 的簧片音色）。
+          //   纯噪声即使带通了还是「嘶」，加上这几个模态才有「鼓」的实体感。
+          //   模态：420 / 680 / 920Hz（衰减快 -> 短促的「哒」），每路独立相位。
+          const wire =
+            (Math.sin(2 * Math.PI * 420 * lt) * 0.5 +
+              Math.sin(2 * Math.PI * 680 * lt) * 0.36 +
+              Math.sin(2 * Math.PI * 920 * lt) * 0.26) *
+            Math.exp(-lt * 52) *
+            att;
+          // 沙的包络：噪声成分衰减更快（保留「击打的那一下」）
+          const snare = bandNoise * Math.exp(-lt * 26) * att * 1.05 + wire * 0.62;
+          // 鼓身（低频「咚」）：180Hz 加一点点 2 次谐波
+          const snareBody =
+            (Math.sin(2 * Math.PI * 180 * lt) * 0.55 + Math.sin(2 * Math.PI * 360 * lt) * 0.12) *
+            Math.exp(-lt * 30) *
+            att;
           // 过门：beat 3 的后半拍多敲两下小的
+          //   ⚠️ 直接用 noise() 是宽频白噪声 → 电流味；过门也该是带通军鼓声
           const bar = beat % 4;
-          const fill = bar === 3 && lt > 0.25 ? noise() * Math.exp(-(lt - 0.25) * 40) * 0.35 : 0;
-          return (snare + fill + hat) * inten;
+          const fill = bar === 3 && lt > 0.25
+            ? bandNoise * Math.exp(-(lt - 0.25) * 45) * 0.5 * Math.min(1, (lt - 0.25) / 0.004)
+            : 0;
+          return (snare + snareBody + fill + hat) * inten;
         }),
       ),
       dB,
     ),
   );
+};
 
 /** 贝斯：**切分节奏**（不再是一拍一个音）+ 起音带一点咬合。
  *  节奏型：0 / 0.75 / 1.5 拍 —— 「哒 ·· 哒 · 哒」，比均匀一拍一音有推动力。
@@ -247,14 +298,63 @@ const arp = (dur: number, notes: number[] | number[][], dB = -34) => {
 // 方向：不写「一条能哼的旋律」，而是把**织体**做厚 —— 更多乐器、更多音色、
 // 更多层次。单音旋律会抢注意力，和弦与音色堆叠反而更像「专业的配乐」。
 //
-// 新增 3 件乐器（都无旋律、只是织体）：
+// 新增 4 件乐器（都无旋律、只是织体）：
 //   bells    铃：稀疏的高频亮点，每 2 拍一下
-//   woodblock 木鱼：极短的节奏点缀
-//   brass    铜管：每小节头的短和弦喷射，有冲击感
-//   加 riser：8 秒一次的上扬扫频 —— 「起势」的经典手法
 //
-// ⚠️ 已删除 strings（弦乐群）：慢起音 0.5s + 5.6Hz 颤音 + 持续和弦长音，
-//    听感是背景里一层「呜呜呜」的闷响 —— 用户要求去掉。
+// ⚠️ brass（方波和弦喷射）已删除：听感是「布布布」的喇叭/电流声。
+//    它用 Math.sign(sin) 做方波，谐波列很亮，起音 0.02s 又陡 → 电流味。
+// ⚠️ woodblock（方波 1600Hz 八分脉冲）已删除：同样是方波电流声。
+// ⚠️ riser 已删除（用户觉得像「飞机起飞」）。原来 8 秒一次的上扬扫频，
+//    只有 main 段有。
+//   strings  弦乐群：**短促拉弓**的和弦断句 —— 补中频（见下）
+//
+// ⚠️ strings 是**第二次**加入。第一次的版本是「慢起音 0.5s + 5.6Hz 颤音
+//    + 持续 2 秒不动的长音」，听感是背景里一层「呜呜呜」闷响，被删了。
+//    这次的写法完全不同：**1 秒一下的短弓**（0.15s 起 + 0.6s 保持），
+//    无颤音，音区抬到 C4~C5 —— 变成「有节奏的中频铺底」而不是嗡嗡响。
+//    中频 200~800Hz 之前是全空的：低频有 bass/pad，高频有 arp/bells/shimmer，
+//    合起来就是「上下有货、中间发虚」。
+
+/** 弦乐群（改写版）：**短促拉弓**的和弦断句。
+ *  与旧版区别（旧版被删，因为听着像「呜呜」闷响）：
+ *    · 旧：0.5s 慢起音、2s 拉满不换、5.6Hz 持续颤音
+ *    · 新：每 1 秒拉一下，0.15s 起音 + 0.6s 保持，**无颤音**
+ *  音区 C4~C5（261~523Hz）：补中频，不和 bass（80~130）或 arp（350~1046）打架。
+ *  chords：每段一组 4 个和弦，每个和弦拉 1 秒。 */
+const strings = (dur: number, chords: number[][], dB = -31, octave = 1) =>
+  toWav(
+    rmsNorm(
+      seamless(
+        render(dur, (t) => {
+          const SEG = 1; // 每个和弦 1 秒
+          const k = Math.floor(t / SEG);
+          const lt = t - k * SEG;
+          const c = chords[k % chords.length];
+          // 起音 0.15s → 保持到 0.6s → 0.6~1s 收（收到 0.4 而不是 0.25）
+          //   ⚠️ 原来 0.35s 就开始衰减，1 秒末只剩 0.25 —— 平均能量太低，
+          //      混音里几乎听不见（比整体低 13dB）。现在保持得更饱满。
+          const a = Math.min(1, lt / 0.15);
+          const r = lt < 0.6 ? 1 : 1 - 0.6 * ((lt - 0.6) / 0.4);
+          const env = a * r;
+          let s = 0;
+          for (const f of c) {
+            // 不加颤音（用户反馈颤音太离谱）。
+            // 原来 `1 + 0.0015*sin(2π*5.6*t)` 是 ±0.15% 的音高摆动 —— 5.6Hz 的
+            // 摆动在连续正弦上特别明显（听感就是「抖」）。去掉，纯静态音高。
+            // octave：1 = 原音区（和 pad 同区，会被盖住）；2 = 高八度
+            const ff = f * octave;
+            // 基音 + 2/3 次谐波（弓弦的泛音列）
+            s +=
+              Math.sin(2 * Math.PI * ff * t) * 0.4 +
+              Math.sin(2 * Math.PI * ff * 2 * t) * 0.12 +
+              Math.sin(2 * Math.PI * ff * 3 * t) * 0.04;
+          }
+          return (s / c.length) * env;
+        }),
+      ),
+      dB,
+    ),
+  );
 
 /** 高技术感的铃声（原 bells）：FM 调频 + 非整数 ratio —— 金属味/电子，
  *  而不是风铃。稀疏（每 every 拍一个音），但音色是「合成器 bell」。 */
@@ -273,76 +373,6 @@ const bells = (dur: number, notes: number[], dB = -33, every = 2) =>
           const idx = 2.4 * (0.25 + 0.75 * Math.exp(-lt * 6));
           const mod = Math.sin(2 * Math.PI * f * 1.414 * lt) * idx;
           return Math.sin(2 * Math.PI * f * lt + mod) * env;
-        }),
-      ),
-      dB,
-    ),
-  );
-
-/** 电子 click（原 woodblock）：方波短脉冲，八分节奏点缀。
- *  替代原来的正弦木鱼 —— 现在干、脆、电子感。 */
-const woodblock = (dur: number, dB = -31, pattern: number[] = [1, 0, 1, 0]) =>
-  toWav(
-    rmsNorm(
-      seamless(
-        render(dur, (t) => {
-          const BEAT = 0.5;
-          const step = Math.floor(t / (BEAT / 2)); // 八分音符序号
-          const lt8 = t - step * (BEAT / 2);
-          if (!pattern[step % pattern.length]) return 0;
-          // 三个音高缓慢上移 → 不是重复的「哔」，有点推进
-          const f = 1600 + 240 * (step % 3);
-          const env = Math.min(1, lt8 / 0.001) * Math.exp(-lt8 * 70);
-          // 方波 = 电子；+ 一点噪声瞬态（咔）
-          const sq = Math.sign(Math.sin(2 * Math.PI * f * lt8));
-          return (sq * 0.5 + noise() * 0.22 * Math.exp(-lt8 * 400)) * env;
-        }),
-      ),
-      dB,
-    ),
-  );
-
-/** 铜管（brass）：每小节头一下的短和弦喷射 —— 「有冲击力」的来源。
- *  方波 + 低通 + 0.3s 衰减；chords 每小节一个和弦（每 4 拍 = 2 秒）。 */
-const brass = (dur: number, chords: number[][], dB = -29) =>
-  toWav(
-    rmsNorm(
-      seamless(
-        render(dur, (t) => {
-          const BAR = 2; // 120BPM 一小节 4 拍 = 2s
-          const k = Math.floor(t / BAR);
-          const lt = t - k * BAR;
-          // 只在每小节头 0.35s 内响（其余时间静音）
-          if (lt > 0.35) return 0;
-          const c = chords[k % chords.length];
-          const env = Math.min(1, lt / 0.02) * Math.exp(-lt * 9);
-          let s = 0;
-          for (const f of c) {
-            // 方波：有「铜管」的明亮泛音
-            s += Math.sign(Math.sin(2 * Math.PI * f * lt)) * 0.3;
-          }
-          return (s / c.length) * env;
-        }),
-      ),
-      dB,
-    ),
-  );
-
-/** riser：8 秒一次的上扬扫频 —— 每段落末尾「起势」。
- *  噪声经过带通，中心频率从 200Hz 扫到 3kHz，音量慢慢涨到顶然后切掉。 */
-const riser = (dur: number, dB = -31) =>
-  toWav(
-    rmsNorm(
-      seamless(
-        render(dur, (t) => {
-          const span = dur / 2; // 每段 8 秒里来一次
-          const lt = t % span;
-          const p = lt / span; // 0..1 进度
-          const env = Math.pow(p, 2.2); // 越往后越响
-          const fc = 200 + 2800 * p;
-          // 简易带通：正弦载波 + 噪声调制（比 IIR 更简单，也够「扫」）
-          const s = Math.sin(2 * Math.PI * fc * lt) * 0.5 + noise() * 0.5;
-          return s * env;
         }),
       ),
       dB,
@@ -533,7 +563,7 @@ export const BGM_THEMES: Record<string, BgmTheme> = {
     ],
   },
   // 预览 5 连：轻快 + 多织体
-  // 鼓 + 贝斯 + arp + bells + woodblock
+  // 鼓 + 贝斯 + arp + bells
   preview: {
     loopFrames: 8 * 30, // 8s
     layers: [
@@ -541,26 +571,28 @@ export const BGM_THEMES: Record<string, BgmTheme> = {
       {src: bass(8, PREVIEW_BASS_4SEG, -28), volume: 0.5, intensity: {from: 0.6, to: 0.85, gain: 1.12, base: 0.88}},
       {src: arp(8, PREVIEW_ARP_4SEG, -29), volume: 0.36, intensity: {from: 0.6, to: 0.85, gain: 1.12, base: 0.88}},
       {src: bells(8, [1174.66, 1396.91, 1760.0, 1396.91], -33, 2), volume: 0.45},
-      {src: woodblock(8, -31, [0, 1, 0, 1]), volume: 0.45, intensity: {from: 0.6, to: 0.85, gain: 1.1, base: 0.9}},
     ],
   },
   // 正片：全片最丰满
-  // 鼓(inten 1.15) + 贝斯 + pad + arp + brass + bells + woodblock + riser
-  // intensity：高潮时 brass/riser 大幅渐入，鼓贝斯加重，pad 略让位
+  // 鼓(inten 1.15) + 贝斯 + pad + strings + arp + bells
+  // intensity：高潮时 strings 大幅渐入，鼓贝斯加重，pad 略让位
   main: {
     loopFrames: 16 * 30, // 16s
     layers: [
       {src: drums(16, -24, 1.15), volume: 0.55, intensity: {from: 0.6, to: 1.15, gain: 1.3, base: 0.85}},
       {src: bass(16, MAIN_BASS_4SEG, -28), volume: 0.5, intensity: {from: 0.6, to: 1.15, gain: 1.25, base: 0.85}},
       {src: pad(16, MAIN_PAD_4SEG, -32), volume: 0.3, intensity: {from: 0.7, to: 1.2, gain: 0.85, base: 1}},
+      // strings：**中高频**铺底（1 秒一个短弓）
+      // 和弦跟着 MAIN_PAD_4SEG 走：把 4 段的和弦摊平 → 16 个和弦位
+      // （C Am F G 循环 4 遍），正好每 1 秒换一个，跟 pad 的 2 秒换一个错开。
+      // ⚠️ octave=2：原来和 pad 同音区（87~329Hz），完全被 pad 长音盖住，
+      //    听感就是「一层低音铺底」。抬一个八度到 175~659Hz 才是「弦乐」的样子。
+      {src: strings(16, MAIN_PAD_4SEG.flat(), -28, 2), volume: 0.6, intensity: {from: 0.75, to: 1.2, gain: 1.15, base: 0.8}},
       {src: arp(16, MAIN_ARP_4SEG, -29), volume: 0.34, intensity: {from: 0.7, to: 1.2, gain: 1.2, base: 0.75}},
-      {src: brass(16, MAIN_PAD_4SEG[0], -29), volume: 0.42, intensity: {from: 0.8, to: 1.2, gain: 1.4, base: 0.3}},
       {src: bells(16, [1174.66, 1396.91, 1760.0, 1396.91, 1174.66, 1396.91], -33, 2), volume: 0.45, intensity: {from: 0.7, to: 1.2, gain: 1.15, base: 0.9}},
-      {src: woodblock(16, -31, [0, 1, 0, 1]), volume: 0.42, intensity: {from: 0.7, to: 1.2, gain: 1.2, base: 0.8}},
-      {src: riser(16, -31), volume: 0.32, intensity: {from: 0.85, to: 1.22, gain: 1.5, base: 0.15}},
     ],
   },
-  // 片尾：去掉鼓和 brass，只留长音 + 铃 —— 安静收尾
+  // 片尾：去掉鼓，只留长音 + 铃 —— 安静收尾
   outro: {
     loopFrames: 8 * 30, // 8s
     layers: [
@@ -576,8 +608,45 @@ export const BGM_THEMES: Record<string, BgmTheme> = {
         ),
         volume: 0.4,
       },
+      // pad：和声铺底（原来 outro 只有 bass + shimmer + bells 三层，
+      // 没有和声长音 → 听着「空」）。C–Am–F–G 按 2 秒一个走，8 秒正好 4 个。
+      // 与 bass 相同的进行（C C A A / F F G G），低音和高音对齐。
+      {
+        src: pad(
+          8,
+          [
+            [130.81, 196.0, 261.63], // C (C3 G3 C4)
+            [110.0, 164.81, 220.0], // Am
+            [87.31, 130.81, 174.61], // F
+            [98.0, 146.83, 196.0], // G
+          ],
+          -32,
+        ),
+        volume: 0.34,
+      },
       {src: shimmer(8, -38), volume: 0.4},
-      {src: bells(8, [1174.66, 1396.91, 1174.66, 880.0], -33, 4), volume: 0.45},
+      // arp：把 bells 的「稀疏亮点」补成流动的线条 —— 八分音符分解，
+      // 音序 = C 大调三和弦上行（C6 D6 E6 G6 → 回落），和 bells 上行呼应。
+      // 用 arp（十六分）但音序稀疏、音量很低 → 只听出「流动」不抢戏。
+      {
+        src: arp(
+          8,
+          [
+            [523.25, 659.25, 783.99, 1046.5, 783.99, 659.25, 523.25, 659.25], // C E G C⑤ G E C E
+            [440.0, 523.25, 659.25, 880.0, 659.25, 523.25, 440.0, 523.25], // Am
+            [349.23, 440.0, 523.25, 698.46, 523.25, 440.0, 349.23, 440.0], // F
+            [392.0, 493.88, 587.33, 783.99, 587.33, 493.88, 392.0, 493.88], // G
+          ],
+          -33,
+        ),
+        volume: 0.24,
+      },
+      // 铃音序：**一路往上收** —— C6 → D6 → E6 → G6。
+      //   原来是 [1174.66, 1396.91, 1174.66, 880.0]：
+      //   最后一下从 D6 掉到 A5（-5 度），是明显的「下沉」，听着像结尾泄气。
+      //   改成 4 个音逐级上行，收在 G6（属和弦音）—— 一个上扬的、悬着的结尾，
+      //   和「片尾急收、以为要结束」的气质一致，但不下坠。
+      {src: bells(8, [1046.5, 1174.66, 1318.51, 1567.98], -33, 4), volume: 0.45},
     ],
   },
 };
@@ -590,7 +659,7 @@ export const BGM_THEMES: Record<string, BgmTheme> = {
 // → CompareDemo 顶到 1.25 峰值 → outro 急收。
 //
 // 强度怎么起作用（见 layerGain）：不是整体调音量（会忽大忽小），
-// 而是按层分级 —— 高潮时 brass/riser 大幅渐入、鼓贝斯加重、
+// 而是按层分级 —— 高潮时 strings 大幅渐入、鼓贝斯加重、
 // pad 略让位。配器密度变化才是「高潮」的听感来源。
 
 /** 每个章节起点的强度锚点（0~1.25）。未列出的章节兜底 0.8。
