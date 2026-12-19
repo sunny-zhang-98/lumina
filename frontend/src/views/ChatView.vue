@@ -529,6 +529,11 @@ const winSummarize = ref(0)
 const totalTurns = ref(0)
 /** 每轮 token：轮锚点 id → 估算值（目录上标注用）。 */
 const turnTokens = ref<Record<string, number>>({})
+/**
+ * 轮号：轮锚点 id → 后端给的 turn_no（1-based）。
+ *
+ * 唯一来源，来自 `GET /api/sessions/:id/turns`。 */
+const turnIndex = ref<Record<string, number>>({})
 /** 只显示会进上下文的消息（主列表 + 右侧目录都过滤）。 */
 const onlyInContext = ref(false)
 /** 后端算好的上下文视图（「只看未排除」模式下照它渲染）。 */
@@ -579,9 +584,9 @@ const displayItems = computed<DisplayItem[]>(() => {
  */
 const navStatuses = computed<Record<string, string>>(() => {
   const s: Record<string, string> = {}
-  const users = messages.value.filter(m => m.role === 'user')
-  users.forEach((m, i) => {
-    const turnNo = i + 1
+  for (const m of messages.value) {
+    const turnNo = turnIndex.value[m.id]
+    if (turnNo === undefined) continue // 不是轮锚点（如 tool_result / 助手消息）
     if (m.action) {
       s[m.id] = m.action
     } else if (turnNo <= winFrom.value) {
@@ -591,20 +596,23 @@ const navStatuses = computed<Record<string, string>>(() => {
     } else {
       s[m.id] = 'original'
     }
-  })
+  }
   return s
 })
 
 /**
- * 右侧目录列的是**所有用户消息**，只把「被排除」的滤掉。
+ * 右侧目录列的是**所有轮锚点**，只把「被排除」的滤掉。
+ *
+ * 按 `turnIndex` 筛，不按 `role === 'user'` —— 后者混着 `tool_result` 行，
+ * 那些不是轮，列出来会和后端轮号错位。
  *
  * 不能从 `displayItems` 反推：简写 / 压缩的轮在主列表里是合成条目（没有原消息
  * 对象），那样目录会连「没被排除、只是被简写」的轮一起弄丢。
  */
 const navMessages = computed<Message[]>(() => {
-  const users = messages.value.filter(m => m.role === 'user')
-  if (!onlyInContext.value) return users
-  return users.filter(m => navStatuses.value[m.id] !== 'exclude')
+  const anchors = messages.value.filter(m => turnIndex.value[m.id] !== undefined)
+  if (!onlyInContext.value) return anchors
+  return anchors.filter(m => navStatuses.value[m.id] !== 'exclude')
 })
 
 /**
@@ -974,19 +982,29 @@ watch(workspaceRoot, () => { void pushLive({ workspace_root: workspaceRoot.value
 /**
  * 拉每轮的轮次编号 + token 估算。总轮数 = 数组长度（1-based 编号，
  * 和窗口边界同一套口径），每轮 token 按目录行显示。
+ *
+ * `turnIndex` 是**唯一的轮号来源**：目录配色、`共 M 轮`、「排除至此 / 简写至此」
+ * 提交的边界全部读它。前端不要再用 `filter(role === 'user')` 的下标去数轮
+ * —— 后端 `split_turns` 的轮与「user 消息」不是一回事（首条非用户输入有兜底轮）。
  */
 async function refreshTotalTurns(): Promise<void> {
   if (!sessionId.value) {
     totalTurns.value = 0
     turnTokens.value = {}
+    turnIndex.value = {}
     return
   }
   try {
     const turns = await fetchSessionTurns(sessionId.value)
     totalTurns.value = turns.length
     const m: Record<string, number> = {}
-    for (const t of turns) m[t.anchor_id] = t.tokens
+    const idx: Record<string, number> = {}
+    for (const t of turns) {
+      m[t.anchor_id] = t.tokens
+      idx[t.anchor_id] = t.turn_no
+    }
     turnTokens.value = m
+    turnIndex.value = idx
   } catch (e) {
     console.error('Failed to fetch session turns:', e)
   }
@@ -1091,8 +1109,15 @@ async function handleSetWindows(from: number, summarize: number): Promise<void> 
 // 上下文估算要跟着对话走：每轮结束（含出错 / 撞上限 / 手动停止）都重拉一次，
 // 否则头部那颗 chip 会停在发消息之前的值。所有结束态都会把 `isStreaming`
 // 置回 false，所以盯这一个信号就够，不必在每个 onDone/onError 里各接一次。
+//
+// 轮表也要一起重拉：`turnIndex` 只在 `/turns` 回来后才填，而这一轮锚点
+// （用户发出的那条）在流式**开始**时就已在 `messages` 里了 —— 不重拉的话
+// 目录里这一轮要等到下一次切会话才冒出来。
 watch(isStreaming, streaming => {
-  if (!streaming) void refreshContextTokens()
+  if (!streaming) {
+    void refreshContextTokens()
+    void refreshTotalTurns()
+  }
 })
 
 /**
@@ -1162,9 +1187,9 @@ async function handleSelectSession(sid: string): Promise<boolean> {
       scrollToBottom(true)
     }
     contextMessages.value = detail.context_messages ?? []
-    // 轮数本地就能数出来（每个用户消息 = 一轮），面板要立刻有数，不等接口
-    totalTurns.value = messages.value.filter(m => m.role === 'user').length
-    // 每轮 token 只有后端算得出，异步补
+    // 轮数 / 轮号**只有后端算得出**（兜底轮、tool_result 不算轮），本地
+    // `filter(role === 'user')` 的下标会跟后端差位 —— 不要在这里自己数。
+    // `refreshTotalTurns` 会填 `totalTurns` + `turnIndex` + `turnTokens`。
     void refreshTotalTurns()
     // 预览**不进 DB**（历史里只有原始参数），所以上面这一行只能重建出「有待审批」，
     // 重建不出卡片上那块效果 —— 逐个补取回来。异步、不 await、失败静默：补不上
@@ -1282,6 +1307,7 @@ function handleNewSession(): void {
   winSummarize.value = 0
   totalTurns.value = 0
   turnTokens.value = {}
+  turnIndex.value = {}
   contextTokens.value = null
   contextMessages.value = []
   branches.value = []
@@ -1931,6 +1957,7 @@ onBeforeUnmount(() => {
           :winFrom="winFrom"
           :totalTurns="totalTurns"
           :turnTokens="turnTokens"
+          :turnIndex="turnIndex"
           :winSummarize="winSummarize"
           :onlyInContext="onlyInContext"
           :statuses="navStatuses"

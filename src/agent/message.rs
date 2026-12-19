@@ -76,6 +76,10 @@ pub(super) fn convert_messages(msgs: &[Message], vision: bool) -> Vec<AnthropicM
         }
         // 合并连续同 role 消息，避免 LLM API 拒绝连续的 user/user 或 assistant/assistant
         if let Some(last) = result.last_mut().filter(|lm| lm.role == m.role) {
+            // 合并处插分隔，让模型看出这是两段内容（不合并时不插）
+            let sep = ContentBlock::Text {
+                text: "\n-- 消息合并分隔符\n".to_string(),
+            };
             // user 消息合并时，`tool_result` 必须排在文本 / 图片块之前 ——
             // Anthropic 与 DeepSeek 兼容层都这么要求（见 `push_tool_results`）。
             // 落库里工具结果本来就是单独一行、时间上在后，直接 extend 会让它
@@ -85,6 +89,7 @@ pub(super) fn convert_messages(msgs: &[Message], vision: bool) -> Vec<AnthropicM
                 merged.append(&mut last.content);
                 last.content = merged;
             } else {
+                last.content.push(sep);
                 last.content.extend(content);
             }
         } else {

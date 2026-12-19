@@ -4,7 +4,7 @@ use crate::repositories::session::{MessageRepository, SessionRepository};
 use crate::tools::ToolRegistry;
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::message::convert_messages;
@@ -21,35 +21,40 @@ pub(super) struct TurnSpan {
 /// 规则：`role == "user"` 且 content 里含 `text` 块（而非纯 tool_result）的消息
 /// 就是一条用户输入，它开启新的一轮；之后所有消息（assistant、tool_result）都归
 /// 入当前轮，直到下一条用户输入。
+///
+/// 首条消息不一定是用户输入（流程自动化工具执行、压缩摘要、异常数据），这种情况
+/// **显式**建一个兜底轮：以该消息自身为锚点把开头这几条容下。兜底轮至多一个、
+/// 永远是第 1 轮，所以轮号偏移是确定的 —— 不要写成「先攒着等用户输入」的隐式分支。
 pub(super) fn split_turns(msgs: &[Message]) -> Vec<TurnSpan> {
     let mut turns: Vec<TurnSpan> = Vec::new();
-    let mut current: Option<TurnSpan> = None;
+    let Some(first) = msgs.first() else {
+        return turns;
+    };
 
-    for m in msgs {
-        let is_user_input = m.role == "user" && m.content.iter().any(|b| b["type"] == "text");
-        if is_user_input {
-            if let Some(t) = current.take() {
-                turns.push(t);
-            }
-            current = Some(TurnSpan {
+    let mut current = TurnSpan {
+        anchor_id: first.id,
+        db_ids: vec![first.id],
+    };
+
+    for m in &msgs[1..] {
+        if is_user_input(m) {
+            turns.push(current);
+            current = TurnSpan {
                 anchor_id: m.id,
                 db_ids: vec![m.id],
-            });
-        } else if let Some(t) = current.as_mut() {
-            t.db_ids.push(m.id);
+            };
         } else {
-            // 理论上第一条消息必是用户输入（对话从提问开始）。真遇到异常数据，
-            // 归入一个以该消息为锚点的轮，保证不丢消息。
-            current = Some(TurnSpan {
-                anchor_id: m.id,
-                db_ids: vec![m.id],
-            });
+            current.db_ids.push(m.id);
         }
     }
-    if let Some(t) = current {
-        turns.push(t);
-    }
+    turns.push(current);
     turns
+}
+
+/// 一条消息算不算「用户输入」：`user` 且带 `text` 块（纯 `tool_result` 不算）。
+/// 独立成函数，`split_turns` 与别的判定共用同一个口径，别再各写一遍。
+fn is_user_input(m: &Message) -> bool {
+    m.role == "user" && m.content.iter().any(|b| b["type"] == "text")
 }
 
 /// 轮概览：给「上下文视图」弹窗的轮列表做参考信息。
@@ -71,10 +76,11 @@ pub struct TurnSummary {
 /// `input_tokens` 是「那一次 LLM 调用整个上下文」的量，逐条累加会把历史
 /// 重复计很多遍（越靠后的轮越夸张），这正是这一列曾经算错的原因。
 pub fn turn_summaries(msgs: &[Message]) -> Vec<TurnSummary> {
+    let msgs = prepare(msgs);
     let by_id: HashMap<Uuid, &Message> = msgs.iter().map(|m| (m.id, m)).collect();
     let mut out = Vec::new();
 
-    for (idx, t) in split_turns(msgs).iter().enumerate() {
+    for (idx, t) in split_turns(&msgs).iter().enumerate() {
         let mut preview = String::new();
         let mut tool_count = 0usize;
         let mut tokens: i64 = 0;
@@ -104,16 +110,9 @@ pub fn turn_summaries(msgs: &[Message]) -> Vec<TurnSummary> {
     out
 }
 
-/// 应用窗口裁剪 + 消息标记，把 DB 原始消息转成喂 LLM 的消息列表。
+/// 应用窗口裁剪 + 消息标记，把 DB 原始消息转成喂 LLM 的消息列表（规则见 `plan/多视图融合进消息轮.md`）。
 ///
-/// 规则（见 `plan/多视图融合进消息轮.md`）：
-/// - 锚点（用户输入）的 action 决定整轮基调；助手消息自己的 action 只覆盖自身。
-/// - 助手 NULL 跟随锚点；助手 keep 能对抗锚点 exclude（自保）。
-/// - 锚点 NULL 走窗口默认：轮次 ≤ `win_from` 排除 / ≤ `win_summarize` 简写 / 之后保留原文。
-///   窗口按**绝对轮次**（1-based）算，不随新轮次滑动，历史前缀才稳定、缓存才命中。
-///
-/// `vision`：本轮模型吃不吃图。吃不下就把图片块降级成 `[图片]` 文字占位，
-/// 而不是让「曾经发过图的会话」在不支持视觉的模型上整个用不了。
+/// `vision`：模型不吃图时，图片块降级成 `[图片]` 文字占位。
 pub(super) fn apply_actions(
     msgs: &[Message],
     win_from: i32,
@@ -121,21 +120,115 @@ pub(super) fn apply_actions(
     registry: &ToolRegistry,
     vision: bool,
 ) -> Vec<AnthropicMessage> {
+    let msgs = prepare(msgs);
     convert_messages(
-        &render_messages(msgs, win_from, win_summarize, registry),
+        &render_messages(&msgs, win_from, win_summarize, registry),
         vision,
     )
 }
 
-/// 一轮的最终处置。**判定只在这里做**，渲染与「上下文视图」都调它，不各写一份。
+/// 拿到消息后的预处理：按 `tool_use_id` 配对，并让 `tool_result` 跟随 `tool_use` 的标记。
+///
+/// 必须在切轮 / 渲染之前做：
+/// 1. 丢弃没有对应 `tool_use` 的孤儿 `tool_result`（要求 use 在前）。
+/// 2. `tool_result` 消息的 action 抄自配对 `tool_use` 所在消息 —— 用户只标 use，
+///    否则整轮排除时 use 被丢、result 留下成孤儿。
+fn prepare(msgs: &[Message]) -> Vec<Message> {
+    // ── 第一趟：配对。use 先出现才认配对，配不上的 tool_result 丢弃。
+    let mut use_at: HashMap<String, usize> = HashMap::new();
+    let mut fresh: Vec<Message> = Vec::with_capacity(msgs.len());
+
+    for m in msgs {
+        let mut content: Vec<Value> = Vec::with_capacity(m.content.len());
+        for b in &m.content {
+            match b["type"].as_str().unwrap_or("") {
+                "tool_use" => {
+                    // 记下 use 所在位置，后面的 result 靠它判配对成功。
+                    if let Some(id) = b["id"].as_str() {
+                        use_at.insert(id.to_string(), fresh.len());
+                    }
+                    content.push(b.clone());
+                }
+                "tool_result" => {
+                    // 只看「前面出现过同 id 的 use」，不看顺序之外的其它条件。
+                    let paired = b["tool_use_id"]
+                        .as_str()
+                        .map(|id| use_at.contains_key(id))
+                        .unwrap_or(false);
+                    if paired {
+                        content.push(b.clone());
+                    } else {
+                        eprintln!(
+                            "⚠️ [context] 丢弃孤儿 tool_result: tool_use_id={:?}",
+                            b["tool_use_id"]
+                        );
+                    }
+                }
+                _ => content.push(b.clone()),
+            }
+        }
+        // 块全被丢光的消息不留（否则切轮会多出一条空轮锚点）。
+        if content.is_empty() && !m.content.is_empty() {
+            continue;
+        }
+        fresh.push(Message {
+            content,
+            ..m.clone()
+        });
+    }
+
+    // ── 第二趟：标记跟随。下标要拿上一步过滤后的 `fresh` 重算（`continue` 掉了行）。
+    let mut use_at: HashMap<String, usize> = HashMap::new();
+    for (i, m) in fresh.iter().enumerate() {
+        for b in &m.content {
+            if b["type"] == "tool_use" {
+                if let Some(id) = b["id"].as_str() {
+                    use_at.insert(id.to_string(), i);
+                }
+            }
+        }
+    }
+
+    fresh
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            // 只看整条都是 tool_result 的（混了 text 的是用户输入，不盖）。
+            let results: Vec<&str> = m
+                .content
+                .iter()
+                .filter(|b| b["type"] == "tool_result")
+                .filter_map(|b| b["tool_use_id"].as_str())
+                .collect();
+            if results.is_empty() || results.len() != m.content.len() {
+                return m.clone();
+            }
+            let inherited = results
+                .iter()
+                .filter_map(|id| use_at.get(*id))
+                .filter_map(|&u| fresh[u].action.as_deref())
+                .next()
+                .map(|s| s.to_string());
+            if inherited.is_none() || m.action == inherited {
+                return m.clone();
+            }
+            Message {
+                action: inherited,
+                ..m.clone()
+            }
+        })
+        .collect()
+}
+
+/// 一轮的最终处置。判定只在这里做，渲染与「上下文视图」共用。
 enum TurnDisposition {
     /// 整轮保留原文。
     Keep,
     /// 整轮排除。
     Exclude,
-    /// 整轮压成一条文本（窗口简写层）。
+    /// 压成一条文本（窗口简写）。
     Summarize(String),
-    /// 整轮压成一条文本（锚点标了 compress / summarize 且文本已就绪）。
+    /// 压成一条文本（锚点标了 compress / summarize）。
     Digest(String),
 }
 
@@ -173,7 +266,7 @@ fn disposition(
     }
 }
 
-/// 渲染（窗口 + 标记 + 清洗）后的消息列表，未转成 AnthropicMessage。
+/// 渲染（窗口 + 标记）后的消息列表，未转成 AnthropicMessage。
 /// 供 `apply_actions` 与 token 估算共用。
 fn render_messages(
     msgs: &[Message],
@@ -181,8 +274,9 @@ fn render_messages(
     win_summarize: i32,
     registry: &ToolRegistry,
 ) -> Vec<Message> {
+    let msgs = prepare(msgs);
     let by_id: HashMap<Uuid, &Message> = msgs.iter().map(|m| (m.id, m)).collect();
-    let turns = split_turns(msgs);
+    let turns = split_turns(&msgs);
     let mut out: Vec<Message> = Vec::new();
 
     for (idx, t) in turns.iter().enumerate() {
@@ -201,17 +295,58 @@ fn render_messages(
         ) {
             TurnDisposition::Keep => render_keep(&mut out, t, &by_id),
             TurnDisposition::Exclude => render_exclude(&mut out, t, &by_id),
-            TurnDisposition::Summarize(text) | TurnDisposition::Digest(text) => {
+            TurnDisposition::Summarize(text) => render_summarize(&mut out, t, anchor, &by_id, registry),
+            TurnDisposition::Digest(text) => {
                 out.push(synthetic_text_message(anchor, text))
             }
         }
     }
-    clean_tool_pairs(out)
+    out
+}
+
+/// 整轮简化：按 `keep` 切段，每段压成一条合成文本；`keep` 消息原文输出。
+///
+/// `exclude` 的消息直接丢弃，不参与分段（前后段不因此分开，也不合并）。
+/// 整轮没有 `keep` 时就是一段（= 整轮一条合成文本）。
+fn render_summarize(
+    out: &mut Vec<Message>,
+    t: &TurnSpan,
+    anchor: &Message,
+    by_id: &HashMap<Uuid, &Message>,
+    registry: &ToolRegistry,
+) {
+    let mut seg: Vec<Message> = Vec::new();
+    for id in &t.db_ids {
+        let Some(m) = by_id.get(id) else { continue };
+        match m.action.as_deref() {
+            Some("keep") => {
+                flush_segment(out, &mut seg, anchor, registry);
+                out.push((*m).clone());
+            }
+            Some("exclude") => {}
+            _ => seg.push((*m).clone()),
+        }
+    }
+    flush_segment(out, &mut seg, anchor, registry);
+}
+
+/// 把已攒的「非 keep」段压成一条合成文本追加到 `out` 并清空；空段不产出。
+fn flush_segment(
+    out: &mut Vec<Message>,
+    seg: &mut Vec<Message>,
+    anchor: &Message,
+    registry: &ToolRegistry,
+) {
+    if seg.is_empty() {
+        return;
+    }
+    let text = summarize_turn(seg, registry);
+    out.push(synthetic_text_message(anchor, text));
+    seg.clear();
 }
 
 /// 整轮保留原文；助手消息自己的 action 可覆盖（NULL 跟随锚点 = 保留）。
-fn render_keep(out: &mut Vec<Message>, t: &TurnSpan, by_id: &HashMap<Uuid, &Message>) {
-    for id in &t.db_ids {
+fn render_keep(out: &mut Vec<Message>, t: &TurnSpan, by_id: &HashMap<Uuid, &Message>) {    for id in &t.db_ids {
         let Some(m) = by_id.get(id) else { continue };
         if m.role == "assistant" {
             match m.action.as_deref() {
@@ -260,8 +395,9 @@ pub fn context_entries(
     win_summarize: i32,
     registry: &ToolRegistry,
 ) -> Vec<ContextEntry> {
+    let msgs = prepare(msgs);
     let by_id: HashMap<Uuid, &Message> = msgs.iter().map(|m| (m.id, m)).collect();
-    let turns = split_turns(msgs);
+    let turns = split_turns(&msgs);
     let mut out: Vec<ContextEntry> = Vec::new();
 
     let original = |id: Uuid| ContextEntry {
@@ -287,37 +423,36 @@ pub fn context_entries(
             TurnDisposition::Keep => {
                 for id in &t.db_ids {
                     let Some(m) = by_id.get(id) else { continue };
-                    // 助手自身的标记可覆盖：exclude 丢掉，compress/summarize
+                    // 自身的标记可覆盖：exclude 丢掉，compress/summarize
                     // 换成一条摘要（与 `render_keep` 逐条对齐）。
-                    if m.role == "assistant" {
-                        match m.action.as_deref() {
-                            Some("exclude") => continue,
-                            Some("compress") => {
-                                if let Some(t) =
-                                    m.compress_summary.as_deref().filter(|s| !s.is_empty())
-                                {
-                                    out.push(ContextEntry {
-                                        id: *id,
-                                        kind: "compress".to_string(),
-                                        text: t.to_string(),
-                                    });
-                                    continue;
-                                }
+                    //
+                    // `tool_result` 消息的 action 在 `prepare` 里已从配对的
+                    // `tool_use` 继承过来，所以这一步对它们是同一套判定。
+                    match m.action.as_deref() {
+                        Some("exclude") => continue,
+                        Some("compress") if m.role == "assistant" => {
+                            if let Some(t) =
+                                m.compress_summary.as_deref().filter(|s| !s.is_empty())
+                            {
+                                out.push(ContextEntry {
+                                    id: *id,
+                                    kind: "compress".to_string(),
+                                    text: t.to_string(),
+                                });
+                                continue;
                             }
-                            Some("summarize") => {
-                                if let Some(t) =
-                                    m.summarize_text.as_deref().filter(|s| !s.is_empty())
-                                {
-                                    out.push(ContextEntry {
-                                        id: *id,
-                                        kind: "summarize".to_string(),
-                                        text: t.to_string(),
-                                    });
-                                    continue;
-                                }
-                            }
-                            _ => {}
                         }
+                        Some("summarize") if m.role == "assistant" => {
+                            if let Some(t) = m.summarize_text.as_deref().filter(|s| !s.is_empty()) {
+                                out.push(ContextEntry {
+                                    id: *id,
+                                    kind: "summarize".to_string(),
+                                    text: t.to_string(),
+                                });
+                                continue;
+                            }
+                        }
+                        _ => {}
                     }
                     out.push(original(*id));
                 }
@@ -329,11 +464,36 @@ pub fn context_entries(
                     }
                 }
             }
-            TurnDisposition::Summarize(text) => out.push(ContextEntry {
-                id: anchor.id,
-                kind: "summarize".to_string(),
-                text,
-            }),
+            TurnDisposition::Summarize(_) => {
+                // 与 `render_summarize` 逐条对齐：按 keep 切段，
+                // keep 消息 → original 条目，非 keep 段 → 一条 summarize 条目。
+                let mut seg: Vec<Message> = Vec::new();
+                for id in &t.db_ids {
+                    let Some(m) = by_id.get(id) else { continue };
+                    match m.action.as_deref() {
+                        Some("keep") => {
+                            if !seg.is_empty() {
+                                out.push(ContextEntry {
+                                    id: anchor.id,
+                                    kind: "summarize".to_string(),
+                                    text: summarize_turn(&seg, registry),
+                                });
+                                seg.clear();
+                            }
+                            out.push(original(*id));
+                        }
+                        Some("exclude") => {}
+                        _ => seg.push((*m).clone()),
+                    }
+                }
+                if !seg.is_empty() {
+                    out.push(ContextEntry {
+                        id: anchor.id,
+                        kind: "summarize".to_string(),
+                        text: summarize_turn(&seg, registry),
+                    });
+                }
+            }
             TurnDisposition::Digest(text) => {
                 let kind = if anchor.action.as_deref() == Some("compress") {
                     "compress"
@@ -462,59 +622,6 @@ fn head_tail(text: &str) -> String {
     format!("{head}…{tail}")
 }
 
-/// 清洗孤立的 tool_use / tool_result：删掉没有对应配对的块。
-/// 裁剪后可能出现「tool_use 留了、tool_result 被排除」（或反过来），
-/// 这些孤立块会让 LLM 困惑，这里按 id 配对过滤。
-fn clean_tool_pairs(msgs: Vec<Message>) -> Vec<Message> {
-    let mut use_ids: HashSet<String> = HashSet::new();
-    let mut result_ids: HashSet<String> = HashSet::new();
-    for m in &msgs {
-        for b in &m.content {
-            match b["type"].as_str().unwrap_or("") {
-                "tool_use" => {
-                    if let Some(id) = b["id"].as_str() {
-                        use_ids.insert(id.to_string());
-                    }
-                }
-                "tool_result" => {
-                    if let Some(id) = b["tool_use_id"].as_str() {
-                        result_ids.insert(id.to_string());
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    msgs.into_iter()
-        .filter_map(|m| {
-            let blocks: Vec<serde_json::Value> = m
-                .content
-                .into_iter()
-                .filter(|b| match b["type"].as_str().unwrap_or("") {
-                    "tool_use" => b["id"]
-                        .as_str()
-                        .map(|id| result_ids.contains(id))
-                        .unwrap_or(false),
-                    "tool_result" => b["tool_use_id"]
-                        .as_str()
-                        .map(|id| use_ids.contains(id))
-                        .unwrap_or(false),
-                    _ => true,
-                })
-                .collect();
-            if blocks.is_empty() {
-                None
-            } else {
-                Some(Message {
-                    content: blocks,
-                    ..m
-                })
-            }
-        })
-        .collect()
-}
-
 /// 合成一条 `user` 文本消息，继承锚点消息的会话/角色/分支信息。
 /// 用于压缩摘要、工具简写这类「把一轮替换成一段文本」的场合。
 fn synthetic_text_message(anchor: &Message, text: String) -> Message {
@@ -629,6 +736,39 @@ pub async fn context_token_estimate(
 mod tests {
     use super::*;
 
+    /// 造一条测试消息：只给 id / role / 内容，其余字段用默认值。
+    fn msg(id: Uuid, role: &str, blocks: Vec<Value>) -> Message {
+        Message {
+            id,
+            session_id: Uuid::nil(),
+            role: role.into(),
+            content: blocks,
+            step_id: None,
+            model_id: None,
+            created_at: chrono::Utc::now(),
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            action: None,
+            compress_summary: None,
+            summarize_text: None,
+            branch: None,
+        }
+    }
+
+    /// `msg` 的简化版：单个内容块，且 action 可选。
+    fn msg_act(id: Uuid, role: &str, block: Value, action: Option<&str>) -> Message {
+        Message {
+            action: action.map(|s| s.to_string()),
+            ..msg(id, role, vec![block])
+        }
+    }
+
+    fn uid() -> Uuid {
+        Uuid::new_v4()
+    }
+
     /// 图片有两种落点：消息自身的 `image` 块，和 `tool_result` 里的块数组。
     /// **两处都必须算进 token**，否则带图工具会话的预算完全失真。
     ///
@@ -637,89 +777,40 @@ mod tests {
     /// 无视觉模型带着图发出去直接 400。
     #[test]
     fn estimate_image_tokens_sees_both_locations() {
-        use chrono::Utc;
-        fn m(content: serde_json::Value) -> Message {
-            Message {
-                id: Uuid::new_v4(),
-                session_id: Uuid::nil(),
-                role: "user".into(),
-                content: vec![content],
-                step_id: None,
-                model_id: None,
-                created_at: Utc::now(),
-                input_tokens: 0,
-                output_tokens: 0,
-                cache_read_input_tokens: 0,
-                cache_creation_input_tokens: 0,
-                action: None,
-                compress_summary: None,
-                summarize_text: None,
-                branch: None,
-            }
-        }
-
         // 用户直接发的图
-        let user_img = m(serde_json::json!({"type":"image","w":800,"h":600}));
+        let user_img = msg(uid(), "user", vec![serde_json::json!({"type":"image","w":800,"h":600})]);
         assert!(estimate_image_tokens(&user_img) > 0);
 
         // 工具结果里的图 —— 这条曾经被漏掉
-        let tool_img = m(serde_json::json!({
+        let tool_img = msg(uid(), "user", vec![serde_json::json!({
             "type": "tool_result",
             "tool_use_id": "t1",
             "content": [
                 {"type":"text","text":"图片 a.png"},
                 {"type":"image","asset_id":"x","w":800,"h":600},
             ],
-        }));
+        })]);
         assert!(
             estimate_image_tokens(&tool_img) > 0,
             "tool_result 里的图必须被算进去"
         );
 
         // 纯文本工具结果不该被误判成有图
-        let text_only = m(serde_json::json!({
+        let text_only = msg(uid(), "user", vec![serde_json::json!({
             "type": "tool_result", "tool_use_id": "t1", "content": "42",
-        }));
+        })]);
         assert_eq!(estimate_image_tokens(&text_only), 0);
     }
 
     #[test]
     fn split_turns_groups_by_user_input() {
-        use chrono::Utc;
-
-        fn m(id: Uuid, role: &str, kind: &str) -> Message {
-            Message {
-                id,
-                session_id: Uuid::nil(),
-                role: role.into(),
-                content: vec![serde_json::json!({ "type": kind, "text": "x" })],
-                step_id: None,
-                model_id: None,
-                created_at: Utc::now(),
-                input_tokens: 0,
-                output_tokens: 0,
-                cache_read_input_tokens: 0,
-                cache_creation_input_tokens: 0,
-                action: None,
-                compress_summary: None,
-                summarize_text: None,
-                branch: None,
-            }
-        }
-
-        let (u1, a1, t1, u2, a2) = (
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-        );
+        let (u1, a1, t1, u2, a2) = (uid(), uid(), uid(), uid(), uid());
         let msgs = vec![
-            m(u1, "user", "text"),
-            m(a1, "assistant", "tool_use"),
-            m(t1, "user", "tool_result"),
-            m(u2, "user", "text"),
-            m(a2, "assistant", "text"),
+            msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "x"})]),
+            msg(a1, "assistant", vec![serde_json::json!({"type": "tool_use"})]),
+            msg(t1, "user", vec![serde_json::json!({"type": "tool_result"})]),
+            msg(u2, "user", vec![serde_json::json!({"type": "text", "text": "y"})]),
+            msg(a2, "assistant", vec![serde_json::json!({"type": "text", "text": "z"})]),
         ];
 
         let turns = split_turns(&msgs);
@@ -730,45 +821,68 @@ mod tests {
         assert_eq!(turns[1].db_ids, vec![u2, a2]);
     }
 
+    /// 首条消息不是用户输入（流程自动化工具执行写入的 `tool_result` / 摘要）时，
+    /// 显式建一个兜底轮：它**永远是第 1 轮**，后续轮号整体 +1，但偏移确定。
+    #[test]
+    fn split_turns_first_message_not_user_input_gets_fallback_turn() {
+        let (a0, r0, u1, a1) = (uid(), uid(), uid(), uid());
+        let msgs = vec![
+            // 自动化工具执行先写了 assistant + tool_result，没有开头的用户输入
+            msg(a0, "assistant", vec![serde_json::json!({"type": "tool_use", "id": "t1"})]),
+            msg(r0, "user", vec![serde_json::json!({"type": "tool_result", "tool_use_id": "t1"})]),
+            msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "第一轮问题"})]),
+            msg(a1, "assistant", vec![serde_json::json!({"type": "text", "text": "回答"})]),
+        ];
+
+        let turns = split_turns(&msgs);
+        assert_eq!(turns.len(), 2, "兜底轮 + 正常的用户输入轮");
+        assert_eq!(turns[0].anchor_id, a0, "兜底轮锚点 = 首条消息");
+        assert_eq!(turns[0].db_ids, vec![a0, r0]);
+        assert_eq!(turns[1].anchor_id, u1);
+        assert_eq!(turns[1].db_ids, vec![u1, a1]);
+    }
+
+    /// `prepare` 丢掉没有配对 `tool_use` 的孤儿 `tool_result`（而且必须是**先有 use**）。
+    #[test]
+    fn prepare_drops_orphan_tool_results() {
+        let (r0, a1, r1) = (uid(), uid(), uid());
+        let msgs = vec![
+            // 孤儿：前面根本没有 use
+            msg(r0, "user", vec![serde_json::json!({"type": "tool_result", "tool_use_id": "t0"})]),
+            msg(a1, "assistant", vec![serde_json::json!({"type": "tool_use", "id": "t1"})]),
+            msg(r1, "user", vec![serde_json::json!({"type": "tool_result", "tool_use_id": "t1"})]),
+        ];
+
+        let out = prepare(&msgs);
+        assert_eq!(out.len(), 2, "孤儿 result 那一行整行被丢");
+        assert_eq!(out[0].id, a1);
+        assert_eq!(out[1].id, r1);
+    }
+
+    /// 标在 `tool_use` 所在消息上的 action 会被 `tool_result` 消息继承。
+    /// 这样「排除一轮」不会出现「use 被丢、result 留下」的孤儿。
+    #[test]
+    fn prepare_inherits_action_from_paired_tool_use() {
+        let (a1, r1) = (uid(), uid());
+        let msgs = vec![
+            msg_act(a1, "assistant", serde_json::json!({"type": "tool_use", "id": "t1"}), Some("exclude")),
+            msg(r1, "user", vec![serde_json::json!({"type": "tool_result", "tool_use_id": "t1"})]),
+        ];
+
+        let out = prepare(&msgs);
+        assert_eq!(out[1].action.as_deref(), Some("exclude"), "result 跟着 use 一起被排除");
+    }
+
     #[test]
     fn apply_actions_excludes_and_replaces() {
-        use chrono::Utc;
-
-        fn m(id: Uuid, role: &str, text: &str) -> Message {
-            Message {
-                id,
-                session_id: Uuid::nil(),
-                role: role.into(),
-                content: vec![serde_json::json!({ "type": "text", "text": text })],
-                step_id: None,
-                model_id: None,
-                created_at: Utc::now(),
-                input_tokens: 0,
-                output_tokens: 0,
-                cache_read_input_tokens: 0,
-                cache_creation_input_tokens: 0,
-                action: None,
-                compress_summary: None,
-                summarize_text: None,
-                branch: None,
-            }
-        }
-
-        let (u1, a1, u2, a2, u3, a3) = (
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-        );
+        let (u1, a1, u2, a2, u3, a3) = (uid(), uid(), uid(), uid(), uid(), uid());
         let mut msgs = vec![
-            m(u1, "user", "问题1"),
-            m(a1, "assistant", "回答1"),
-            m(u2, "user", "问题2"),
-            m(a2, "assistant", "回答2"),
-            m(u3, "user", "问题3"),
-            m(a3, "assistant", "回答3"),
+            msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "问题1"})]),
+            msg(a1, "assistant", vec![serde_json::json!({"type": "text", "text": "回答1"})]),
+            msg(u2, "user", vec![serde_json::json!({"type": "text", "text": "问题2"})]),
+            msg(a2, "assistant", vec![serde_json::json!({"type": "text", "text": "回答2"})]),
+            msg(u3, "user", vec![serde_json::json!({"type": "text", "text": "问题3"})]),
+            msg(a3, "assistant", vec![serde_json::json!({"type": "text", "text": "回答3"})]),
         ];
         // u2 整轮排除；u3 简写替换。
         msgs[2].action = Some("exclude".into());

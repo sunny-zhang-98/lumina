@@ -12,6 +12,8 @@ const props = defineProps<{
   totalTurns: number
   /** 每轮 token：轮锚点 id → 估算值。 */
   turnTokens: Record<string, number>
+  /** 轮号：轮锚点 id → 后端给的 turn_no（1-based）。所有轮号判定都读它。 */
+  turnIndex: Record<string, number>
   /** 只显示会进上下文的消息。 */
   onlyInContext: boolean
   /** 每条消息的当前状态：`original` / `summarize` / `compress` / `exclude`。 */
@@ -82,9 +84,9 @@ watch(expanded, open => {
 onBeforeUnmount(clearHoverTimer)
 
 const userMessages = computed(() =>
-  // 不用再操心「后端把工具返回存成了 role='user'」—— 那是数据库的行布局，
-  // 加载时已经由 `toUiMessages` 并回它所属的 assistant 气泡了。
-  props.messages.filter(m => m.role === 'user'),
+  // 只列**轮锚点**（后端 `split_turns` 认的那些），不按 role 猜 ——
+  // `role === 'user'` 里混着 `tool_result` 行，它们不是轮，列出来轮号就错位了。
+  props.messages.filter(m => props.turnIndex[m.id] !== undefined),
 )
 
 // 轮数一变就把目录贴到底：从上往下是旧→新，最新那一轮在最下面，
@@ -119,6 +121,11 @@ function formatTokens(n: number): string {
 function getPreview(msg: Message): string {  const textBlock = msg.content.find(b => b.type === 'text')
   if (!textBlock || textBlock.type !== 'text') return '(非文本消息)'
   return textBlock.text.slice(0, 50) + (textBlock.text.length > 50 ? '...' : '')
+}
+
+/** 这一行的轮号（后端口径）。不是轮锚点就退 0 —— 正常情况下不会出现。 */
+function turnOf(msg: Message): number {
+  return props.turnIndex[msg.id] ?? 0
 }
 
 // ── 拖选（按住一行拖到另一行 = 区间多选）───────────────────────────────────
@@ -179,12 +186,12 @@ const bulkLabel: Record<MessageAction, string> = {
   exclude: '排除',
 }
 
-/** 选中区间开头的轮号（1-based）。 */
+/** 选中区间开头的轮号（1-based，后端口径）。 */
 function selectedFirstTurn(): number {
   const nums = [...selectedIds.value]
-    .map(id => userMessages.value.findIndex(m => m.id === id) + 1)
-    .filter(n => n > 0)
-  return Math.min(...nums)
+    .map(id => props.turnIndex[id])
+    .filter((n): n is number => n !== undefined)
+  return nums.length ? Math.min(...nums) : 0
 }
 
 /**
@@ -193,12 +200,14 @@ function selectedFirstTurn(): number {
  */
 function excludeFromHere(): void {
   const from = selectedFirstTurn()
+  if (!from) return
   emit('setWindows', from, Math.max(from, props.winSummarize))
 }
 
 /** 把「简写终点」设在选中范围的开头：这一轮及更早的简写，再往后保留原文。 */
 function summarizeToHere(): void {
   const to = selectedFirstTurn()
+  if (!to) return
   // 简写终点必须 > 排除边界，否则窗口里没有可简写的区间。选中范围比边界靠前时
   // 把排除边界一起收窄到 to-1。
   emit('setWindows', Math.min(props.winFrom, to - 1), to)
@@ -214,22 +223,22 @@ function summarizeToHere(): void {
   >
     <div class="nav-list" v-if="userMessages.length" ref="listEl">
       <div
-        v-for="(msg, i) in userMessages"
+        v-for="msg in userMessages"
         :key="msg.id"
         class="nav-item"
         :class="{ selected: selectedIds.has(msg.id) }"
         :data-msg-id="msg.id"
         :title="expanded
           ? '单击选中这一轮（再点取消）；按住拖到另一行 = 区间多选'
-          : `第 ${i + 1} 轮 · ${statusLabel(statuses[msg.id] ?? 'original')}`"
+          : `第 ${turnOf(msg)} 轮 · ${statusLabel(statuses[msg.id] ?? 'original')}`"
         @mousedown="expanded && onItemDown($event, msg)"
       >
         <!-- 左列：序号 / 预览 / token / 状态，折叠时整块隐藏 -->
         <span class="nav-main">
           <span
             class="nav-index"
-            :class="{ 'idx-exclude': i + 1 <= winFrom, 'idx-summary': i + 1 > winFrom && i + 1 <= winSummarize }"
-          >{{ i + 1 }}</span>
+            :class="{ 'idx-exclude': turnOf(msg) <= winFrom, 'idx-summary': turnOf(msg) > winFrom && turnOf(msg) <= winSummarize }"
+          >{{ turnOf(msg) }}</span>
           <span class="nav-preview">{{ getPreview(msg) }}</span>
           <span v-if="turnTokens[msg.id] !== undefined" class="nav-tokens" title="这一轮自身内容的 token 估算">{{ formatTokens(turnTokens[msg.id] ?? 0) }}</span>
           <span
