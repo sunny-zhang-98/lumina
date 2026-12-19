@@ -360,7 +360,7 @@ mod tests {
             );
             // 声明了预览就必须有对应的模板，否则前端只能退化成 JSON 展示
             assert!(
-                tool.tpl().preview.is_some(),
+                tool.def().tpl.preview.is_some(),
                 "{name} 声明了预览却缺 tpl.preview"
             );
         }

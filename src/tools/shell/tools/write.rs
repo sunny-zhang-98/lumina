@@ -766,8 +766,11 @@ mod tests {
     /// 而且要真的用得上 `{% for %}` 遍历行。
     #[test]
     fn diff_template_is_self_contained_and_iterates_rows() {
-        let t = Tool::tpl(&WriteFile)
+        let t = WriteFile
+            .def()
+            .tpl
             .preview
+            .as_deref()
             .expect("写工具必须有 diff 模板");
         assert!(t.contains("<style>"), "样式必须内联");
         for bad in ["src=\"http", "href=\"http", "<script"] {
@@ -784,12 +787,12 @@ mod tests {
     fn write_tools_declare_preview_tpl_and_params_text() {
         fn assert_ok<T: Tool>(t: &T) {
             assert!(
-                t.tpl().preview.is_some(),
+                t.def().tpl.preview.is_some(),
                 "{} 缺 tpl.preview",
                 t.def().name
             );
             assert!(
-                t.tpl().args_label.is_some(),
+                t.def().tpl.args_label.is_some(),
                 "{} 缺 tpl.args_label",
                 t.def().name
             );

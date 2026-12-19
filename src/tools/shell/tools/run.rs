@@ -250,7 +250,7 @@ mod tests {
     /// （插值时会被转义，模板里不预先拼 HTML）。
     #[test]
     fn preview_template_is_self_contained() {
-        let t = RunCommand.tpl().preview.expect("必须有命令预览模板");
+        let t = RunCommand.def().tpl.preview.as_deref().expect("必须有命令预览模板");
         assert!(t.contains("<style>"), "样式必须内联");
         assert!(t.contains("{{ command }}"), "命令走插值，不预先拼 HTML");
         for bad in ["src=\"http", "href=\"http", "<script"] {

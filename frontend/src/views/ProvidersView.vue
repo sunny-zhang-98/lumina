@@ -33,7 +33,7 @@ function blankProvider(): ProviderDef {
 }
 
 function blankModel(): ModelDef {
-  return { id: '', label: '' }
+  return { id: '', label: '', vision: false }
 }
 
 async function load(): Promise<void> {
@@ -54,14 +54,20 @@ async function save(): Promise<void> {
   try {
     // `kind` 的空串归一成「不传」：后端是 Option<String>，收到 "" 会变成 Some("")，
     // 那样「没选类别」就不再是 chat 了。
+    //
+    // 模型对象**整份展开**而不是逐字段重建 —— 上次就是因为白名单只挑了
+    // id/label/kind，把 `vision` 静默丢了，保存一次全模型的图都变 `[图片]`。
     const payload = {
       providers: providers.value.map((p) => ({
         ...p,
-        models: p.models.map((m) => ({
-          id: m.id,
-          label: m.label,
-          ...(m.kind ? { kind: m.kind } : {}),
-        })),
+        models: p.models.map((m) => {
+          const { kind, ...rest } = m
+          return {
+            ...rest,
+            ...(kind ? { kind } : {}),
+            vision: Boolean(m.vision),
+          }
+        }),
       })),
     }
     const r = await saveProviders(payload)
@@ -177,6 +183,7 @@ onMounted(load)
                 <el-option label="chat" value="" />
                 <el-option label="embedding" value="embedding" />
               </el-select>
+              <el-switch v-model="m.vision" title="支持图片输入（vision）" />
               <el-button link type="danger" @click="removeModel(p, mi)">删</el-button>
             </div>
             <el-button link type="primary" @click="addModel(p)">+ 添加模型</el-button>
@@ -237,7 +244,7 @@ onMounted(load)
 }
 .model-row {
   display: grid;
-  grid-template-columns: 1fr 1fr 120px 40px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px 48px 40px;
   gap: 8px;
   align-items: center;
 }

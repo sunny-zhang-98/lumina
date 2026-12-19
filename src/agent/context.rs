@@ -4,7 +4,7 @@ use crate::repositories::session::{MessageRepository, SessionRepository};
 use crate::tools::ToolRegistry;
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use super::message::convert_messages;
@@ -127,13 +127,147 @@ pub(super) fn apply_actions(
     )
 }
 
+/// 把 **纯 `tool_result`** 的 user 消息重排到它配对的 `tool_use` 紧跟之后。
+///
+/// 为什么会乱序：并发工具执行时，落库顺序是**完成顺序**而不是调用顺序。
+/// 一条 `tool_result` 可能落在别的 assistant / mode 记录后面 → `use` 与
+/// `result` 不再紧邻 → API 400 `tool_use ids were found without
+/// tool_result blocks immediately after`。
+///
+/// 规则（尽量少动，保证排序稳定）：
+/// - 只有「整条消息全是 tool_result 块」的 user 消息才参与重排（混了 text
+///   的是用户输入，动它就改了对话）。
+/// - 它归到**它自己那个 tool_use 所在的 assistant 消息**之后，紧跟其后。
+/// - 一条 user 消息里若有多个 `tool_use_id` 且属于**不同的** assistant，
+///   拆成多条（每条一个 result）分别归位。
+///
+/// 找不到对应 `tool_use` 的（孤儿）不再管 —— 第一趟 `prepare` 会丢并打日志。
+fn reorder_tool_results(msgs: &[Message]) -> Vec<Message> {
+    // 一条 user 消息全是 tool_result 块吗？是的话返回它的 tool_use_id 列表。
+    fn result_ids(m: &Message) -> Option<Vec<String>> {
+        if m.role != "user" || m.content.is_empty() {
+            return None;
+        }
+        m.content
+            .iter()
+            .map(|b| match b["type"].as_str() {
+                Some("tool_result") => b["tool_use_id"].as_str().map(str::to_string),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // 1. 把所有「纯 result 的 user 消息」中的块，按 tool_use_id 归集。
+    //    **只摘能配对上的**：找不到同 id `tool_use` 的孤儿块**留在原消息里**，
+    //    交给第一趟 `prepare` 去丢（它会打 ⚠️ 日志）。
+    let mut known_uses: HashSet<String> = HashSet::new();
+    for m in msgs {
+        if m.role != "assistant" {
+            continue;
+        }
+        for b in &m.content {
+            if b["type"] == "tool_use" {
+                if let Some(id) = b["id"].as_str() {
+                    known_uses.insert(id.to_string());
+                }
+            }
+        }
+    }
+
+    let mut results: HashMap<String, (Value, Message)> = HashMap::new();
+    // 被摘掉的「原消息下标」→ 留在原位（仅孤儿块）的消息
+    let mut leftover: HashMap<usize, Message> = HashMap::new();
+    let mut displaced: HashSet<usize> = HashSet::new();
+
+    for (i, m) in msgs.iter().enumerate() {
+        let Some(ids) = result_ids(m) else { continue };
+        let mut rest: Vec<Value> = Vec::new();
+        for (b, id) in m.content.iter().zip(ids) {
+            if known_uses.contains(&id) {
+                results.entry(id).or_insert((b.clone(), m.clone()));
+            } else {
+                rest.push(b.clone());
+            }
+        }
+        if rest.len() == m.content.len() {
+            continue; // 全是孤儿 → 整条不动
+        }
+        displaced.insert(i);
+        if !rest.is_empty() {
+            leftover.insert(
+                i,
+                Message {
+                    content: rest,
+                    ..m.clone()
+                },
+            );
+        }
+    }
+    if displaced.is_empty() {
+        return msgs.to_vec();
+    }
+
+    // 2. 原序重建：遇到带 tool_use 的 assistant，把它名下「还没被用过」的
+    //    result 块合成一条 user 消息紧跟其后。
+    //
+    //    这样「result 落库乱序 / 跑到别的 assistant 后面」自动被抹平 ——
+    //    不管原顺序，输出永远是 assistant → user(result 们)。
+    let mut out: Vec<Message> = Vec::with_capacity(msgs.len());
+
+    for (i, m) in msgs.iter().enumerate() {
+        if displaced.contains(&i) {
+            // 原位置上若有孤儿块，留着（第一趟 prepare 会丢并告警）
+            if let Some(r) = leftover.remove(&i) {
+                out.push(r);
+            }
+            continue; // 已配对块被摘走了，稍后按 owner 补回
+        }
+        out.push(m.clone());
+
+        // 这条消息带 tool_use 吗？
+        let use_ids: Vec<String> = m
+            .content
+            .iter()
+            .filter(|b| b["type"] == "tool_use")
+            .filter_map(|b| b["id"].as_str().map(str::to_string))
+            .collect();
+        if use_ids.is_empty() {
+            continue;
+        }
+
+        // 它名下所有已出现的 result 块 → 一条 user 消息
+        let mut blocks: Vec<Value> = Vec::new();
+        let mut template: Option<&Message> = None;
+        for id in &use_ids {
+            if let Some((b, src)) = results.get(id) {
+                blocks.push(b.clone());
+                template.get_or_insert(src);
+            }
+        }
+        if let Some(src) = template {
+            out.push(Message {
+                content: blocks,
+                ..src.clone()
+            });
+        }
+    }
+
+    out
+}
+
 /// 拿到消息后的预处理：按 `tool_use_id` 配对，并让 `tool_result` 跟随 `tool_use` 的标记。
 ///
 /// 必须在切轮 / 渲染之前做：
+/// 0. **先把 `tool_result` 归位到它的 `tool_use` 紧跟之后**（重排）。
+///    并发工具执行时 result 按完成顺序落库，可能跑到别的 tool_use / mode 记录
+///    之后，导致 `use` 和 `result` 不再紧邻 —— API 直接 400。
 /// 1. 丢弃没有对应 `tool_use` 的孤儿 `tool_result`（要求 use 在前）。
 /// 2. `tool_result` 消息的 action 抄自配对 `tool_use` 所在消息 —— 用户只标 use，
 ///    否则整轮排除时 use 被丢、result 留下成孤儿。
 fn prepare(msgs: &[Message]) -> Vec<Message> {
+    // ── 第零趟：把 `tool_result` 重排回它 `tool_use` 的紧邻位置。
+    let msgs = reorder_tool_results(msgs);
+
     // ── 第一趟：配对。use 先出现才认配对，配不上的 tool_result 丢弃。
     let mut use_at: HashMap<String, usize> = HashMap::new();
     let mut fresh: Vec<Message> = Vec::with_capacity(msgs.len());
@@ -816,6 +950,100 @@ mod tests {
         assert_eq!(turns[1].db_ids, vec![u1, a1]);
     }
 
+    /// 并发工具执行时 result 按**完成顺序**落库，会跑到别的 use / mode 记录
+    /// 之后。`prepare` 必须把 result 重排回它 use 的紧邻位置，否则发出去就是
+    /// 400 `tool_use ids were found without tool_result blocks immediately
+    /// after`（真实案例：rowid 130315 的 use，result 被挤到 130319，中间夹了
+    /// 一条 mode 记录和一次 flow.get_mode）。
+    #[test]
+    fn reorder_tool_results_moves_result_back_next_to_its_use() {
+        let (a1, mode, a2, r1) = (uid(), uid(), uid(), uid());
+        let msgs = vec![
+            // assistant 带 use A
+            msg(a1, "assistant", vec![serde_json::json!({
+                "type": "tool_use", "id": "call_A", "name": "fs.edit_file", "input": {}
+            })]),
+            // 中途插进来的 mode 切换记录（role=mode，不是 user）
+            msg(mode, "mode", vec![serde_json::json!({"mode_id": "m1"})]),
+            // 另一次 flow.get_mode 的 use
+            msg(a2, "assistant", vec![serde_json::json!({
+                "type": "tool_use", "id": "call_B", "name": "flow.get_mode", "input": {}
+            })]),
+            // A 的 result（被挤到 B 之后了）
+            msg(r1, "user", vec![serde_json::json!({
+                "type": "tool_result", "tool_use_id": "call_A", "content": "ok"
+            })]),
+        ];
+
+        let out = reorder_tool_results(&msgs);
+        // 期望：A 的 use 之后紧跟 A 的 result，再是 mode / B 的 use。
+        let ids: Vec<Uuid> = out.iter().map(|m| m.id).collect();
+        assert_eq!(ids[0], a1, "use 在前");
+        assert_eq!(ids[1], r1, "result 必须紧跟在它的 use 之后");
+        assert_eq!(ids.len(), 4, "不增不减");
+    }
+
+    /// 一条 assistant 有两个 use（A、B），A 的 result 被挤到 B 的 result 后面。
+    /// 重排后必须仍是「一条 assistant + 一条 user(result A + B)」，
+    /// 不能变成两条连续 user（API 不收）。
+    #[test]
+    fn reorder_merges_into_existing_result_message() {
+        let (a1, rB, rA) = (uid(), uid(), uid());
+        let msgs = vec![
+            msg(a1, "assistant", vec![
+                serde_json::json!({"type": "tool_use", "id": "call_A", "name": "x", "input": {}}),
+                serde_json::json!({"type": "tool_use", "id": "call_B", "name": "y", "input": {}}),
+            ]),
+            msg(rB, "user", vec![serde_json::json!({
+                "type": "tool_result", "tool_use_id": "call_B", "content": "B"
+            })]),
+            msg(rA, "user", vec![serde_json::json!({
+                "type": "tool_result", "tool_use_id": "call_A", "content": "A"
+            })]),
+        ];
+
+        let out = reorder_tool_results(&msgs);
+        assert_eq!(out.len(), 2, "必须是 assistant + 一条合并的 result");
+        assert_eq!(out[0].id, a1);
+        assert_eq!(out[1].role, "user");
+        let ids: Vec<&str> = out[1]
+            .content
+            .iter()
+            .filter_map(|b| b["tool_use_id"].as_str())
+            .collect();
+        assert_eq!(ids.len(), 2, "两条 result 都在");
+        assert!(ids.contains(&"call_A") && ids.contains(&"call_B"));
+    }
+
+    /// 已经排好对的序列，重排应该是**幂等**的（不动它）。
+    #[test]
+    fn reorder_tool_results_is_idempotent_on_already_paired() {
+        let (a1, r1) = (uid(), uid());
+        let msgs = vec![
+            msg(a1, "assistant", vec![serde_json::json!({
+                "type": "tool_use", "id": "call_A", "name": "x", "input": {}
+            })]),
+            msg(r1, "user", vec![serde_json::json!({
+                "type": "tool_result", "tool_use_id": "call_A", "content": "ok"
+            })]),
+        ];
+        let out = reorder_tool_results(&msgs);
+        let ids: Vec<Uuid> = out.iter().map(|m| m.id).collect();
+        assert_eq!(ids, vec![a1, r1]);
+    }
+
+    /// 一条 result 的 use 找不到 → 不动它，交给第一趟 `prepare` 去丢孤儿。
+    #[test]
+    fn reorder_leaves_orphans_to_prepare() {
+        let r1 = uid();
+        let msgs = vec![msg(r1, "user", vec![serde_json::json!({
+            "type": "tool_result", "tool_use_id": "nope", "content": "ok"
+        })])];
+        let out = reorder_tool_results(&msgs);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, r1);
+    }
+
     /// `prepare` 丢掉没有配对 `tool_use` 的孤儿 `tool_result`（而且必须是**先有 use**）。
     #[test]
     fn prepare_drops_orphan_tool_results() {
@@ -874,5 +1102,51 @@ mod tests {
         assert!(!joined.contains("问题2"));
         assert!(!joined.contains("回答2"));
         assert!(joined.contains("[摘要3]"));
+    }
+
+    /// 用户发的图片在「未简写、未排除」的轮里必须原样保留到出站消息里。
+    ///
+    /// 回归：`render_messages` / `prepare` 重写之后，有人反馈「未简写的消息
+    /// 图片丢了，变成 [图片]」。这里钉住整条链路：
+    /// `apply_actions(vision=true)` → 出站仍是 `image` 块，不是 `[图片]` 文本。
+    ///
+    /// 注意区分两个 `[图片]`：
+    /// - `convert_messages` 的 `!vision` 分支（模型不吃图）→ 降级文本，合理；
+    /// - `summarize_turn` 里给「纯图用户输入」补 intent 占位 → 只该出现在
+    ///   Summarize 分支的合成文本里。
+    /// 本测试验的是**未简写的 Keep 轮**，它一个字都不该变成 `[图片]`。
+    #[test]
+    fn keep_turn_preserves_user_image_block() {
+        // 造一张最小 PNG 落盘（真实 asset_id），否则 `inflate_image_source`
+        // 读不到文件会退化成 `[图片已丢失]`，测不出真问题。
+        let png = {
+            let img = image::RgbImage::from_pixel(16, 16, image::Rgb([255, 0, 0]));
+            let mut buf = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+                .unwrap();
+            buf
+        };
+        let stored = crate::assets::store(&png).expect("落盘失败");
+
+        let (u1, a1) = (uid(), uid());
+        let msgs = vec![
+            msg(u1, "user", vec![
+                serde_json::json!({"type": "image", "asset_id": stored.asset_id, "media_type": stored.media_type, "w": 16, "h": 16}),
+                serde_json::json!({"type": "text", "text": "看看这张图"}),
+            ]),
+            msg(a1, "assistant", vec![serde_json::json!({"type": "text", "text": "好的"})]),
+        ];
+
+        // 窗口 0/0 = 不裁剪；无标记 = Keep。
+        let out = apply_actions(&msgs, 0, 0, &ToolRegistry::default(), true);
+
+        let has_image = out.iter().any(|m| {
+            m.content.iter().any(|b| matches!(b, crate::models::agent_types::ContentBlock::Image { .. }))
+        });
+        assert!(has_image, "未简写的轮里用户图片必须还在，不能变成 [图片] 文本；实际输出：{out:?}");
+        assert!(
+            !format!("{out:?}").contains("[图片"),
+            "不该出现任何 [图片] 占位"
+        );
     }
 }

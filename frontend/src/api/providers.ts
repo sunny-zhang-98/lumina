@@ -5,6 +5,8 @@ export interface ModelDef {
   label: string
   /** chat（缺省）/ embedding */
   kind?: string
+  /** 是否接受图片输入。缺省 = false（见 src/config.rs ModelDef）。 */
+  vision?: boolean
 }
 
 export interface ProviderDef {
