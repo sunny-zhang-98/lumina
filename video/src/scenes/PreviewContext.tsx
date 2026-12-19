@@ -14,7 +14,12 @@ import {useCurrentFrame} from 'remotion';
 import {COLOR} from '../theme';
 import {hexA, PreviewShell, ease, rise} from '../components/PreviewShell';
 
-export const PREVIEW_CONTEXT_FRAMES = 230;
+// 230 → 243：多停 13 帧。
+// 为什么：main 主题段（OpeningDemo 起）的起点要落在 BGM 鼓点网格（15 帧）
+// 上，不然 main 段里所有「关键 cue 踩点」都会整体差 2 帧。preview 段
+// 末尾多停 13 帧，main 段起点 1307 → 1320（15 的倍数）。
+// 这 13 帧是画面静止的停顿 —— 不影响任何分镜内容。
+export const PREVIEW_CONTEXT_FRAMES = 243;
 
 const BUBBLE_H = 44;
 const GAP = 10;

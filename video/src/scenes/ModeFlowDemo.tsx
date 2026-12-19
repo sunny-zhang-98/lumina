@@ -14,6 +14,7 @@ import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {ContextCompare} from '../components/ContextCompare';
 import {StorySfx} from '../components/StorySfx';
+import {SPARSE_SFX} from '../sfxTrack';
 import {PolicyEditor} from '../components/PolicyEditor';
 import {PolicyPipeline} from '../components/PolicyPipeline';
 import type {EditorState} from '../components/policyKinds';
@@ -355,6 +356,13 @@ export const MODE_FLOW_STORY = makeStory<ContextState, Action>(
     },
   ),
   ],
+  {
+    // 节拍对齐：和 OpeningDemo 同一段（main 主题）—— send / advance 踩鼓点网格。
+    // phase=7：ModeFlowDemo 在 main 段里的起始偏移（mod 15）。
+    grid: 15,
+    keyTypes: ['send', 'advance', 'pickChoice'],
+    phase: 7,
+  },
 );
 
 export const MODE_FLOW_DEMO_FRAMES = MODE_FLOW_STORY.frames;
@@ -500,7 +508,8 @@ export const ModeFlowDemo: React.FC = () => {
         </div>
       </div>
 
-      <StorySfx story={MODE_FLOW_STORY} defs={MODE_FLOW_DEFS} />
+      {/* 精简档：和 OpeningDemo 一样，只留 send / reply */}
+      <StorySfx story={MODE_FLOW_STORY} defs={MODE_FLOW_DEFS} only={SPARSE_SFX} />
 
       {/* 光标挂在画布根里，坐标才和内容对得上 */}
       <div style={{position: 'absolute', inset: 0, opacity: 1 - cardOp, pointerEvents: 'none'}}>

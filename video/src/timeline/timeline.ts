@@ -8,6 +8,7 @@
 
 import {clickSpans, dragSpans} from './click';
 import {accumulate} from './seg';
+import {alignStepsToGrid} from './align';
 import type {SfxName} from '../sfx';
 
 /** 框架内置的类型：只演时间，不进状态机 */
@@ -113,8 +114,32 @@ export function makeStory<S, A extends {type: string}>(
   reduce: (s: S, a: A, at: number) => S,
   defs: Partial<Record<A['type'], ActionDef<A>>>,
   steps: Step<A>[],
+  align?: {grid: number; keyTypes: string[]; phase?: number},
 ): Story<S, A> {
   if (!steps.length) throw new Error('时间线是空的');
+
+  // ── 节拍对齐（可选）：让关键 step 的起点落在鼓点网格上 ────────────────
+  //   先按原 frames 累加出 starts，再交给 alignStepsToGrid 微调。
+  //   对齐后再重新累加 —— 所有 starts / at() / now() 用的是**对齐后**的。
+  if (align) {
+    const durs0 = steps.map((s) => (s.frames !== undefined ? s.frames : 0));
+    const {spans: sp0} = accumulate(
+      steps.map((s, i) => ({name: s.id ?? `#${i}`, frames: durs0[i]})),
+    );
+    const st0 = sp0.map((x) => x.from);
+    const total0 = sp0.length ? sp0[sp0.length - 1].to : 0;
+    const res = alignStepsToGrid(
+      steps as unknown as A[],
+      st0,
+      total0,
+      align.grid,
+      align.keyTypes,
+      align.phase ?? 0,
+    );
+    steps = res.steps as unknown as Step<A>[];
+    // eslint-disable-next-line no-console
+    if (res.changed) console.log(`[align] ${res.changed} 步调整, 净 ${res.totalDelta} 帧`);
+  }
 
   // ── 每步多长：写了 frames 用它；否则问登记表
   const durOf = (s: Step<A>): number => {

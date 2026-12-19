@@ -21,6 +21,7 @@ import {contextUsage} from '../components/contextActions';
 import {FlowModal, PAN_MAX} from '../components/FlowModal';
 import {GRAPH_W} from '../components/flowGraph';
 import {StorySfx} from '../components/StorySfx';
+import {SPARSE_SFX} from '../sfxTrack';
 import {CANVAS_ID, ClickCursor, targetBox, useClickCursor} from '../components/ClickCursor';
 import {DragCursor, useDragCursor} from '../components/DragCursor';
 import {EMPTY_STATE, reduce} from '../components/contextActions';
@@ -469,7 +470,15 @@ export const OPENING_STORY = makeStory<ContextState, Action>(
   // 先在最左边停一下，再往右跳：图比弹窗宽，一格一格跳着看完
   beat(SCROLL_FRAMES, {type: 'modalPan'}),
   hold(10),
-]);
+], {
+  // 节拍对齐：send / advance 踩 BGM 鼓点网格（15 帧 = 0.5s @120BPM）。
+  // phase=0：OpeningDemo 是 main 主题段的第一章，段首即网格 0。
+  // pickChoice 也要算 —— 它的 cue 名是 advance（sfxTrack 里映射），
+  // 但 step 的 type 是 pickChoice，所以两边都得列。
+  grid: 15,
+  keyTypes: ['send', 'advance', 'pickChoice'],
+  phase: 0,
+});
 
 /** 片长由 story 自己决定；timeline 里写死一个不小于它的值 */
 export const OPENING_DEMO_FRAMES = OPENING_STORY.frames;
@@ -765,7 +774,9 @@ export const OpeningDemo: React.FC<OpeningDemoProps> = () => {
         </div>
       </div>
 
-      <StorySfx story={OPENING_STORY} defs={OPENING_DEFS} />
+      {/* 精简档：只留 send / reply —— 原来 93 个 cue 太吵
+          （0.9 个/秒，click 占 39 个） */}
+      <StorySfx story={OPENING_STORY} defs={OPENING_DEFS} only={SPARSE_SFX} />
 
       {/* 字幕：一句，贴在画面下方。和幕间字卡不一样 —— 它不清屏，
           画面照常演，字只是说一句。位置 / 字号跟 LuaPack 那套一致 */}
