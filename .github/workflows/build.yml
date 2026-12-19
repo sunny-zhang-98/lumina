@@ -50,15 +50,15 @@ jobs:
             bin: lumina
             package: tar
             musl: true
-          # macos-13 是 Intel 机器，编 x86_64 原生；macos-14 是 arm64，编 arm64 原生。
+          # macos-15-intel 是 Intel 机器，编 x86_64 原生；macos-15 是 arm64，编 arm64 原生。
           # 不用 macos-latest 是因为它随 GitHub 迁移换机器，交叉编译容易出意外。
           - name: macOS x86_64 (Intel)
-            os: macos-13
+            os: macos-15-intel
             target: x86_64-apple-darwin
             artifact: lumina-macos-x86_64
             bin: lumina
           - name: macOS arm64 (Apple Silicon)
-            os: macos-14
+            os: macos-15
             target: aarch64-apple-darwin
             artifact: lumina-macos-arm64
             bin: lumina
