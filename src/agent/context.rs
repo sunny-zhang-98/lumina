@@ -758,9 +758,9 @@ fn render_tool_result(registry: &ToolRegistry, api_name: &str, block: &Value) ->
         return String::new();
     }
     if block["is_error"] == true {
-        return format!("失败：{}", text.chars().take(200).collect::<String>());
+        return format!("失败：{}", text.chars().take(30).collect::<String>());
     }
-    text.chars().take(200).collect()
+    text.chars().take(30).collect()
 }
 
 /// 一次工具调用压成一行：`fs.read_file: 读取 src/main.rs`。
