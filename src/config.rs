@@ -20,17 +20,37 @@ pub fn db_file() -> String {
 /// 定位数据目录的环境变量名（容器 / 便携部署 / 测试用）。
 pub const DATA_DIR_ENV: &str = "LUMINA_DATA_DIR";
 
+/// 强制指定运行模式的开关：`dev` / `prod`（也接受 `development` / `production`）。
+///
+/// 不设时按构建类型判断（`cargo run` = debug = 开发模式）。
+/// 设了就能在 debug 构建里跑正式模式（真实数据目录 + `~/.lumina/sops`）。
+pub const MODE_ENV: &str = "LUMINA_MODE";
+
 /// 开发模式（`cargo run`）下把数据目录整个挪到这里，不污染真实用户数据。
 ///
 /// 这是**项目内**的目录（相对仓库根），只用于本地开发。
 pub const DEV_ROOT: &str = ".lumina-dev";
 
-/// 当前是不是开发构建。
+/// 当前是不是开发模式。
 ///
-/// `debug_assertions` 才对应「`cargo run` / `cargo build`」，`cfg!(debug)` 不是
-/// —— 后者只是「有没有调试信息」，release 带 debuginfo 时也为真。
+/// 优先级：
+/// 1. 环境变量 `LUMINA_MODE`（`dev` / `prod`，大小写不敏感）
+/// 2. 兜底看构建类型：`debug_assertions` 才对应「`cargo run` / `cargo build`」，
+///    `cfg!(debug)` 不是 —— 后者只是「有没有调试信息」，release 带 debuginfo 时也为真。
+///
+/// 值不认识时忽略该变量并打一条警告，回落到构建类型判断。
 pub fn is_dev() -> bool {
-    cfg!(debug_assertions)
+    match std::env::var(MODE_ENV) {
+        Ok(v) => match v.trim().to_ascii_lowercase().as_str() {
+            "dev" | "development" => true,
+            "prod" | "production" => false,
+            other => {
+                eprintln!("⚠️ {MODE_ENV}={other:?} 不认识（只支持 dev / prod），按构建类型判断");
+                cfg!(debug_assertions)
+            }
+        },
+        Err(_) => cfg!(debug_assertions),
+    }
 }
 
 /// 仓库根目录（编译期常量）。
@@ -44,7 +64,7 @@ fn dev_dir() -> PathBuf {
 /// 解析顺序：
 ///
 /// 1. `LUMINA_DATA_DIR` 环境变量（便携部署 / 测试用）——**优先级最高**，开发模式也尊重它
-/// 2. 开发构建 → `<仓库根>/.lumina-dev`（见 [`DEV_ROOT`]）
+/// 2. 开发模式（见 [`is_dev`]，可用 `LUMINA_MODE=prod` 覆盖）→ `<仓库根>/.lumina-dev`（见 [`DEV_ROOT`]）
 /// 3. 系统约定目录（Linux `~/.local/share/lumina`、macOS `~/Library/Application Support/lumina`、
 ///    Windows `%APPDATA%\lumina`）
 /// 4. 都没有 → 退回当前目录，并打一条警告
@@ -66,8 +86,9 @@ pub fn data_dir() -> PathBuf {
 
 /// SOP 根目录。
 ///
-/// **它是独立的一套规则，不跟着数据目录走**：release 下固定是 `~/.lumina/sops`。
-/// 开发构建下才落到 `<仓库根>/.lumina-dev/sops`，免得调试时读写用户真实 SOP。
+/// **它是独立的一套规则，不跟着数据目录走**：正式模式下固定是 `~/.lumina/sops`。
+/// 开发模式下才落到 `<仓库根>/.lumina-dev/sops`，免得调试时读写用户真实 SOP。
+/// 模式同样受 `LUMINA_MODE` 控制，见 [`is_dev`]。
 pub fn sops_dir() -> PathBuf {
     if is_dev() {
         dev_dir().join("sops")
