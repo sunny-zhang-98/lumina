@@ -628,6 +628,10 @@ async fn main() {
             get(experience_graph_api::goals_graph),
         )
         .route(
+            "/api/exp/goals/ready",
+            get(experience_graph_api::goals_ready),
+        )
+        .route(
             "/api/exp/goals/{id}",
             get(experience_graph_api::get_goal)
                 .put(experience_graph_api::update_goal)

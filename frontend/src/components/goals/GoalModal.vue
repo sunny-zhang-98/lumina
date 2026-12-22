@@ -5,6 +5,7 @@
  */
 import { ref } from 'vue'
 import { ElDialog } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import { createGoal, listGoals, setGoalStatus, updateGoal, type ExpGoal } from '@/api/experience-graph'
 import { useModal } from '@/composables/useModalScope'
@@ -130,8 +131,49 @@ async function changeStatus(s: string): Promise<void> {
     await setGoalStatus(editId.value, s)
     status.value = s
     emit('saved')
+    if (s === 'done') void confirmAncestors(editId.value)
   } catch (e) {
     error.value = (e as Error).message
+  }
+}
+
+/** 本次会话已经问过的父目标 —— 同一个父只问一次，不反复烦。 */
+const askedParents = new Set<number>()
+
+/**
+ * 子目标刚变 done：沿父链往上检查「子目标全部完成但自己还没 done」的父目标，
+ * 弹确认窗问要不要一起标完成，确认后接着问它自己的父。
+ */
+async function confirmAncestors(startId: number): Promise<void> {
+  let cur = startId
+  for (let depth = 0; depth < 20; depth++) {
+    const all = await listGoals().catch(() => null)
+    if (!all) return
+    const pid = all.goals.find((g) => g.id === cur)?.parent_id ?? null
+    if (pid === null) return
+    const parent = all.goals.find((g) => g.id === pid)
+    if (!parent || parent.status === 'done' || askedParents.has(pid)) return
+    const kids = all.goals.filter((g) => g.parent_id === pid)
+    // 没有子目标（不该发生）或有子目标还没完成 → 不打扰
+    if (!kids.length || kids.some((k) => k.status !== 'done')) return
+    askedParents.add(pid)
+    try {
+      await ElMessageBox.confirm(
+        `「${parent.title}」的子目标已全部完成，是否把它也标记为已完成？`,
+        '子目标已全部完成',
+        { confirmButtonText: '标记为已完成', cancelButtonText: '先不', type: 'success' },
+      )
+    } catch {
+      return // 用户选「先不」→ 到此为止
+    }
+    try {
+      await setGoalStatus(pid, 'done')
+      emit('saved')
+    } catch (e) {
+      error.value = (e as Error).message
+      return
+    }
+    cur = pid
   }
 }
 

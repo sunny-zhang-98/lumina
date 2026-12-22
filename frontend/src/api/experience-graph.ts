@@ -57,6 +57,36 @@ export interface GoalGraph {
   current: ExpGoal | null
 }
 
+/** 目标的最小投影（就绪报告里用来指代「还差谁」）。 */
+export interface GoalBrief {
+  id: number
+  title: string
+  status: string
+}
+
+/** 可执行目标。`finish_only = true` 表示子目标已全完成，只剩把状态翻成 done。 */
+export interface ReadyGoalItem {
+  goal: ExpGoal
+  finish_only: boolean
+  /** 祖先链（从顶到父） */
+  ancestors: GoalBrief[]
+}
+
+/** 被阻塞的目标：缺什么一并给出。 */
+export interface BlockedGoalItem {
+  goal: ExpGoal
+  /** 还没完成的前置依赖（自身 + 祖先链上的） */
+  missing_deps: GoalBrief[]
+  /** 还没完成的直接子目标 */
+  pending_children: GoalBrief[]
+  ancestors: GoalBrief[]
+}
+
+export interface GoalReadyReport {
+  ready: ReadyGoalItem[]
+  blocked: BlockedGoalItem[]
+}
+
 // ── 灵感 ──
 
 export function listIdeas(): Promise<{ ideas: ExpIdea[] }> {
@@ -94,6 +124,11 @@ export function listGoals(): Promise<{ goals: ExpGoal[] }> {
 export function getGoalGraph(parentId?: number | null): Promise<GoalGraph> {
   const q = parentId == null ? '' : `?parent_id=${parentId}`
   return req<GoalGraph>(`/api/exp/goals/graph${q}`)
+}
+
+/** 跨层的可执行 / 被阻塞目标清单（一张列表看全部层）。 */
+export function getReadyGoals(): Promise<GoalReadyReport> {
+  return req<GoalReadyReport>('/api/exp/goals/ready')
 }
 
 export function getGoal(

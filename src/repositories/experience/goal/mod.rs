@@ -2,10 +2,12 @@
 //!
 //! - [`entity`]：`exp_goals` 主表
 //! - [`dep`]：`exp_goal_deps` 依赖边
+//! - [`ready`]：就绪判定（可执行 / 被阻塞）纯算法
 //! - [`crate::repositories::experience::dag`]：防环纯算法
 
 pub mod dep;
 pub mod entity;
+pub mod ready;
 
 pub use dep::Entity as GoalDep;
 pub use entity::Entity as Goal;
@@ -357,4 +359,21 @@ pub async fn ancestors(
     }
     out.reverse();
     Ok(out)
+}
+
+/// 全量就绪报告：哪些目标现在可以动手（含只剩翻状态的「收尾项」）、哪些被阻塞。
+///
+/// 只读 `exp_goals` + `exp_goal_deps`，判定逻辑在 [`ready::compute`]。
+pub async fn readiness(db: &DatabaseConnection) -> Result<ready::Report, sea_orm::DbErr> {
+    let all = list(db).await?;
+    let edges = all_edges(db).await?;
+    let lite: Vec<ready::GoalLite> = all
+        .iter()
+        .map(|g| ready::GoalLite {
+            id: g.id,
+            parent_id: g.parent_id,
+            status: g.status.clone(),
+        })
+        .collect();
+    Ok(ready::compute(&lite, &edges))
 }

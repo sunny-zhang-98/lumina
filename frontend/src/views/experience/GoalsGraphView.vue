@@ -29,6 +29,7 @@ import { useModal } from '@/composables/useModalScope'
 import GoalNode from '@/components/goals/GoalNode.vue'
 import GoalModal from '@/components/goals/GoalModal.vue'
 import GoalListView from '@/components/goals/GoalListView.vue'
+import GoalReadyList from '@/components/goals/GoalReadyList.vue'
 import CommandPalette, { type PaletteItem } from '@/components/CommandPalette.vue'
 
 /** 目标节点 / 行动节点各自的数据形状（`data` 是 VueFlow 唯一放业务字段的地方）。 */
@@ -75,16 +76,26 @@ const {
 /** 展开开关：不隐藏已完成。纯 bool，URL 只在读写 query 时转换。 */
 const hideDoneGoals = ref(readToggles(route.query).hideDoneGoals)
 
-/** 展示模式：图 / 列表（列表只显示当前层的目标）。 */
-type ViewMode = 'graph' | 'list'
-const viewMode = ref<ViewMode>(route.query.view === 'list' ? 'list' : 'graph')
+/** 展示模式：图 / 列表（当层）/ 可执行（跨层，按就绪判定排序）。 */
+type ViewMode = 'graph' | 'list' | 'ready'
+const VIEW_MODES: ViewMode[] = ['graph', 'list', 'ready']
+const VIEW_LABEL: Record<ViewMode, string> = { graph: '图', list: '列表', ready: '可执行' }
+const viewMode = ref<ViewMode>(
+  route.query.view === 'list' ? 'list' : route.query.view === 'ready' ? 'ready' : 'graph',
+)
 
 function setViewMode(m: ViewMode): void {
   if (viewMode.value === m) return
   viewMode.value = m
   router.replace({
-    query: { ...route.query, view: m === 'list' ? 'list' : undefined },
+    query: { ...route.query, view: m === 'graph' ? undefined : m },
   })
+}
+
+/** 轮换 图 → 列表 → 可执行 → 图。 */
+function cycleViewMode(): void {
+  const i = VIEW_MODES.indexOf(viewMode.value)
+  setViewMode(VIEW_MODES[(i + 1) % VIEW_MODES.length])
 }
 
 /** 从 URL query 读回开关状态（query 只有字符串，转换集中在这里）。 */
@@ -517,6 +528,15 @@ function openGoalModal(goal?: ExpGoal): void {
   goalModal.value?.open(goal, currentParentId.value)
 }
 
+/** 可执行列表的实例号（改完目标要让它也重拉）。 */
+const readyList = ref<InstanceType<typeof GoalReadyList> | null>(null)
+
+/** 弹窗保存 / 改状态后：重拉当前层；在「可执行」视图下连就绪清单一起刷新。 */
+async function onGoalSaved(): Promise<void> {
+  await load()
+  if (viewMode.value === 'ready') void readyList.value?.reload()
+}
+
 onMounted(load)
 /** 快捷键：g 新目标、a 新行动（弹窗带上当前选中的目标）。 */
 const { register: registerCommands } = useCommands()
@@ -619,8 +639,8 @@ registerCommands(
     id: 'exp.toggleView',
     keys: ['v'],
     scope: 'chat',
-    desc: '切换 图/列表 视图',
-    run: () => setViewMode(viewMode.value === 'graph' ? 'list' : 'graph'),
+    desc: '切换 图/列表/可执行 视图',
+    run: () => cycleViewMode(),
   },
   {
     id: 'exp.toggleCollapse',
@@ -681,7 +701,7 @@ registerCommands(
 
   <div v-if="error" class="alert alert-error">{{ error }}</div>
   <div v-if="!ready && !error" class="empty">加载中…</div>
-  <div v-if="ready && !error && nodes.length === 0" class="empty layer-hint">
+  <div v-if="ready && !error && viewMode !== 'ready' && nodes.length === 0" class="empty layer-hint">
     这一层还没有目标 —— 点下方「＋ 新目标」建一个（会自动挂到当前层）。
   </div>
 
@@ -692,11 +712,15 @@ registerCommands(
       </button>
       <label class="toggle"><el-checkbox v-model="hideDoneGoals" @change="relayout" /> 隐藏已完成目标 <kbd>d</kbd></label>
       <button class="btn btn-ghost" @click="relayout"><Icon name="magic" :size="13" /> 自动布局 <kbd>a</kbd></button>
-      <button
-        class="btn btn-sm"
-        :class="viewMode === 'list' ? 'btn-ghost' : 'btn-primary'"
-        @click="setViewMode(viewMode === 'graph' ? 'list' : 'graph')"
-      ><Icon :name="viewMode === 'graph' ? 'list' : 'target'" :size="13" /> {{ viewMode === 'graph' ? '列表' : '图' }}</button>
+      <div class="view-switch">
+        <button
+          v-for="m in VIEW_MODES"
+          :key="m"
+          class="btn btn-sm"
+          :class="viewMode === m ? 'btn-primary' : 'btn-ghost'"
+          @click="setViewMode(m)"
+        >{{ VIEW_LABEL[m] }}</button>
+      </div>
       <template v-if="selectedDep">
         <button class="btn btn-primary" @click="depToParent">↳ 改为子目标</button>
         <button class="btn btn-ghost" @click="selectedDep = null">取消</button>
@@ -732,10 +756,15 @@ registerCommands(
         <MiniMap pannable zoomable :node-color="miniColor" />
       </VueFlow>
     </div>
-    <GoalListView v-else :goals="graph?.goals ?? []" @pick="openGoalModal" />
+    <GoalListView
+      v-else-if="viewMode === 'list'"
+      :goals="graph?.goals ?? []"
+      @pick="openGoalModal"
+    />
+    <GoalReadyList v-else ref="readyList" @pick="openGoalModal" />
   </div>
 
-  <GoalModal ref="goalModal" @saved="load" />
+  <GoalModal ref="goalModal" @saved="onGoalSaved" />
 
   <CommandPalette
     v-model:visible="searchOpen"
@@ -812,6 +841,11 @@ registerCommands(
 .toggle.off {
   opacity: 0.4;
   cursor: not-allowed;
+}
+/* 视图切换：图 / 列表 / 可执行 三段 */
+.view-switch {
+  display: inline-flex;
+  gap: 2px;
 }
 .sel-tip {
   font-size: 12px;

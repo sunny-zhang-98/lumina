@@ -162,6 +162,57 @@ pub struct GraphQuery {
     pub parent_id: Option<i32>,
 }
 
+/// GET /api/exp/goals/ready — 跨层的「可执行目标」清单。
+///
+/// 可执行 = 状态 open/doing + 直接子目标全部 done（无子目标视为满足）+ 自身与祖先链的依赖全部 done。
+/// 子目标全完成、只差翻状态的那些，`finish_only = true`（收尾项）。
+/// 同时返回被阻塞的目标：缺哪些依赖、哪些子目标还没完成。
+pub async fn goals_ready(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let all = goal::list(&state.sea_db).await.map_err(db_err)?;
+    let report = goal::readiness(&state.sea_db).await.map_err(db_err)?;
+
+    // id → 目标本体，用于把 id 补成 {id,title,status}
+    let by_id: std::collections::HashMap<i32, &goal::entity::Model> =
+        all.iter().map(|g| (g.id, g)).collect();
+    let brief = |id: i32| -> Value {
+        match by_id.get(&id) {
+            Some(g) => json!({ "id": g.id, "title": g.title, "status": g.status }),
+            None => json!({ "id": id, "title": format!("#{id}"), "status": "" }),
+        }
+    };
+    let briefs = |ids: &[i32]| -> Vec<Value> { ids.iter().map(|&i| brief(i)).collect() };
+
+    let ready: Vec<Value> = report
+        .ready
+        .iter()
+        .filter_map(|r| {
+            let g = by_id.get(&r.id)?;
+            Some(json!({
+                "goal": g,
+                "finish_only": r.finish_only,
+                "ancestors": briefs(&r.ancestors),
+            }))
+        })
+        .collect();
+    let blocked: Vec<Value> = report
+        .blocked
+        .iter()
+        .filter_map(|b| {
+            let g = by_id.get(&b.id)?;
+            Some(json!({
+                "goal": g,
+                "missing_deps": briefs(&b.missing_deps),
+                "pending_children": briefs(&b.pending_children),
+                "ancestors": briefs(&b.ancestors),
+            }))
+        })
+        .collect();
+
+    Ok(Json(json!({ "ready": ready, "blocked": blocked })))
+}
+
 /// GET /api/exp/goals/:id — 目标详情（含该目标下的结论）。
 pub async fn get_goal(
     State(state): State<Arc<AppState>>,
