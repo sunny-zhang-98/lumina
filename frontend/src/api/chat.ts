@@ -489,6 +489,15 @@ export interface PluginStatusEvent {
   label?: string
 }
 
+/** 后端错误分类（见 `models/agent_types.rs` 的 `ErrorCode`）。 */
+export type ErrorCode =
+  | 'api_key'
+  | 'rate_limit'
+  | 'model_config'
+  | 'network'
+  | 'stream'
+  | 'unknown'
+
 export interface WsEvent {
   type:
     | 'session'
@@ -516,6 +525,8 @@ export interface WsEvent {
   /** 只有 `tool_result` 有。结果附带的图片（`fs.read_image`），空/缺省 = 纯文本结果。 */
   images?: ToolResultImage[]
   message?: string
+  /** 只有 `error` 有。错误分类，前端据此决定展示哪种引导 UI */
+  code?: ErrorCode
   render?: ToolRender
   /** 只有 `tool_result` 有。工具未成功执行（被拒 / 中断）时为 true。 */
   is_error?: boolean

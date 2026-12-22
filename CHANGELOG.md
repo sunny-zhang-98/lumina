@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-01-09
+
+### Added
+- 错误分类：`error` 事件带上 `code`（api_key / rate_limit / model_config / network / stream / unknown），前端据此给出对应引导
+
+### Changed
+- 聊天页头部：去掉会话 id 徽章；会话 / 角色配置 / 插件 改为无边框文字链接并排在标题后
+- 分支切换按钮改为同风格的无边框文字样式
+- 上下文 token 与累计消耗合并为一个读数组件，前置「总消耗」「上下文」文字
+
+### Fixed
+- 行内代码（markdown `code`）与工具名的底色误用了弹窗遮罩色 `--ds-overlay-soft`，导致显示成深灰块
+
 ## [0.1.1] - 2026-12-19
 
 ### Added
@@ -32,5 +45,6 @@
 - 首次开源发布准备：MIT 许可证、贡献指南、CHANGELOG
 - CI：三平台构建，推送 `v*` tag 自动发 GitHub Release 与 npm 包
 
-[Unreleased]: https://github.com/sunny-zhang-98/lumina/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/sunny-zhang-98/lumina/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/sunny-zhang-98/lumina/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/sunny-zhang-98/lumina/compare/0.1.0...v0.1.1

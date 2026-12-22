@@ -836,7 +836,7 @@ function toggleAction(key: MessageAction): void {
 }
 .markdown-body :deep(a) { color: var(--ds-primary); }
 .markdown-body :deep(code) {
-  background: var(--ds-overlay-soft);
+  background: var(--ds-surface-2);
   padding: 1px 5px;
   border-radius: var(--ds-r-sm);
   font-family: var(--ds-font-mono);
@@ -965,7 +965,8 @@ function toggleAction(key: MessageAction): void {
   font-size: 0.75rem;
   font-family: var(--ds-font-mono);
   color: var(--ds-text-soft);
-  background: var(--ds-overlay-soft);
+  /* 淡标签底：`--ds-overlay-soft` 是弹窗遮罩色，用在这里会变成一块深灰 */
+  background: var(--ds-surface-2);
   padding: 1px 6px;
   border-radius: var(--ds-r-sm);
   margin-left: 8px;

@@ -67,19 +67,20 @@ function pick(id: string | null): void {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: var(--ds-surface-2);
-  border: 1px solid var(--ds-border);
-  color: var(--ds-text);
-  padding: 4px 11px;
+  background: transparent;
+  border: none;
+  color: var(--ds-text-soft);
+  padding: 2px 4px;
   border-radius: var(--ds-r-sm);
-  font-size: 0.8rem;
+  font-size: 0.85rem;
+  font-family: inherit;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: color 0.15s;
 }
 .branch-chip:hover, .branch-chip.active {
-  background: var(--ds-surface-3);
-  border-color: var(--ds-border-strong);
+  color: var(--ds-text-strong);
+  background: transparent;
 }
 
 .branch-count {

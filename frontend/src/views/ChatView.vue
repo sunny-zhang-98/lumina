@@ -280,6 +280,18 @@ const runError = computed<string | null>(() => {
   return run.error
 })
 
+/**
+ * 本轮错误里需要引导用户去修的那类（目前只有 key / 模型配置要去设置页）。
+ * 其余错误只显示文案，不给「修」的入口 —— 它们不是用户在这个页面能解决的。
+ */
+const errorAction = computed<{ label: string; to: string } | null>(() => {
+  if (localRunError.value) return null
+  const code = sessionId.value ? chatSessions.get(sessionId.value).run.errorCode : null
+  if (code === 'api_key') return { label: '去配置 API Key', to: '/settings/providers' }
+  if (code === 'model_config') return { label: '检查模型设置', to: '/settings/providers' }
+  return null
+})
+
 agentEvents({
   socket: agentSocket,
   sessions: chatSessions,
@@ -1339,12 +1351,6 @@ const previewBlock = ref<{ block: ToolUseBlock; messageId: string } | null>(null
 /** 预览弹窗实例：Esc 的层级判定在它内部（先退理由输入、再退出弹窗） */
 const previewModalRef = ref<{ onKeydown: (e: KeyboardEvent) => void } | null>(null)
 
-// ── 命令面板 / 键位表 ──────────────────────────────────────────────���────────
-//
-// 两者都是「浮在所有东西上面」的层，所以打开时都占 `modal` 作用域 —— 背后的
-// `y` / `t` 自动失效，不需要在这里再写一遍「面板开着就别响应」。
-const showPalette = ref(false)
-
 /**
  * 把当前会话里**待审批、且库里没带预览**的工具重新问一遍预览。
  *
@@ -1769,15 +1775,6 @@ registerCommands(
     run: () => inputEl.value?.blur(),
   },
   {
-    id: 'chat.openPalette',
-    keys: ['/'],
-    scope: 'chat',
-    desc: '选择角色',
-    run: () => {
-      showPalette.value = true
-    },
-  },
-  {
     id: 'chat.voice',
     keys: ['v'],
     scope: 'chat',
@@ -1801,7 +1798,7 @@ registerCommands(
     // 弹窗里的输入框（拒绝理由、面板搜索框）也要能 Esc 关掉
     allowInInput: true,
     /*
-     * 谁开着就关谁，从深到浅：预览 → 面板 → 键位表。
+     * 谁开着就关谁，从深到浅：预览 → 会话列表。
      *
      * 全屏预览内部还有「理由输入」这一层，Esc 要先退那一层再退弹窗 —— 层级
      * 判定留在组件里，这里只转发。注册表管「谁收到」，组件管「收到之后退哪一层」。
@@ -1809,8 +1806,6 @@ registerCommands(
     run: () => {
       if (previewBlock.value) {
         previewModalRef.value?.onKeydown(new KeyboardEvent('keydown', { key: 'Escape' }))
-      } else if (showPalette.value) {
-        showPalette.value = false
       } else if (showSessions.value) {
         // el-dialog 自己也认 Esc，但只在焦点在弹窗内时才生效 ——
         // 焦点还留在输入框的话，只有这里关得掉它
@@ -1873,19 +1868,14 @@ onBeforeUnmount(() => {
     <main v-else class="chat-view">
       <div class="chat-header">
         <h1><Icon name="agent" :size="18" /> {{ sessionSopTitle || sessionSopName || '未绑定 SOP' }}</h1>
-        <span class="session-badge" v-if="sessionId">
-          {{ sessionId.slice(0, 8) }}
-        </span>
-
-        <!-- 会话列表入口：没有按钮的话用户只能靠快捷键 `s` 摸到它 -->
-        <button class="btn btn-sm" title="切换会话（快捷键 s）" @click="showSessions = true">
-          <Icon name="list" :size="13" /> 会话
-        </button>
 
         <!-- 角色 = 流：提示词就是这张流的「人设」，放在顶部随手可改 -->
-        <button class="btn btn-sm" title="编辑当前角色的提示词与工具" @click="openRoleEditor">
-          <Icon name="user" :size="13" /> 角色设置
-        </button>
+        <button class="hdr-link" title="编辑当前角色的提示词与工具" @click="openRoleEditor">角色配置</button>
+
+        <!-- 会话列表入口：没有按钮的话用户只能靠快捷键 `s` 摸到它 -->
+        <button class="hdr-link" title="切换会话（快捷键 s）" @click="showSessions = true">会话</button>
+
+        <button class="hdr-link" title="查看插件与实例绑定" @click="showPluginModal = true">插件</button>
 
         <BranchSwitcher
           v-if="sessionId"
@@ -1896,8 +1886,8 @@ onBeforeUnmount(() => {
         />
 
         <!--
-          token 消耗：头里常驻**一个**数字（合计），明细按需展开。
-          摊成四行常驻会把头部堆满，而这四行不是每分钟都要看的东西。
+          token 消耗：一个块里两段读数 —— 总消耗（本会话累计）与上下文
+          （下一次发消息实际带进去的量）。点「总消耗」展开明细。
         -->
         <div v-if="sessionId" class="usage-meter">
           <button
@@ -1905,7 +1895,12 @@ onBeforeUnmount(() => {
             :class="{ active: showUsage }"
             title="本会话累计 token 消耗，点击查看明细"
             @click="showUsage = !showUsage"
-          ><Icon name="coin" :size="12" /> {{ formatTokens(totalTokens(sessionUsage)) }}</button>
+          ><span class="usage-label">总消耗</span> {{ formatTokens(totalTokens(sessionUsage)) }}</button>
+
+          <button
+            class="usage-chip context-chip"
+            title="当前上下文视图下的 token 估算（下一次发消息实际带进去的量）"
+          ><span class="usage-label">上下文</span> {{ contextTokens === null ? '—' : formatTokens(contextTokens) }}</button>
 
           <div v-if="showUsage" class="usage-panel">
             <div class="usage-row usage-total">
@@ -1936,21 +1931,6 @@ onBeforeUnmount(() => {
             <div class="usage-note">四项相加即合计（输入与缓存命中互不重叠）</div>
           </div>
         </div>
-
-        <!--
-          上下文 token 估算：按当前激活视图裁剪后，下一次发消息实际会喂进去的量。
-          与「累计消耗」是两回事 —— 累计是所有历史调用的账，这是「这次会带多少」。
-        -->
-        <div v-if="sessionId" class="usage-meter">
-          <button
-            class="usage-chip context-chip"
-            title="当前上下文视图下的 token 估算（下一次发消息实际带进去的量）"
-          ><Icon name="box" :size="12" /> {{ contextTokens === null ? '—' : formatTokens(contextTokens) }}</button>
-        </div>
-
-        <button class="btn btn-sm" @click="showPluginModal = true">
-          <Icon name="plugin" :size="13" /> 插件
-        </button>
       </div>
 
       <div class="messages-wrap">
@@ -1978,6 +1958,9 @@ onBeforeUnmount(() => {
         <div v-if="runError" class="run-error">
           <span class="run-error__icon"><Icon name="warnFilled" :size="14" /></span>
           <span class="run-error__text">{{ runError }}</span>
+          <el-button v-if="errorAction" link type="primary" @click="router.push(errorAction.to)">
+            {{ errorAction.label }}
+          </el-button>
         </div>
         <div class="messages" ref="messagesContainer" @scroll="onMessagesScroll">
         <div v-if="messages.length === 0" class="empty-hint">
@@ -2479,52 +2462,80 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-.session-badge {
-  font-size: 0.72rem;
+/* 顶部文字链接：无边框无底色，hover 才变淡 → 深，靠颜色变化提示可点 */
+.hdr-link {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 0.85rem;
+  font-family: inherit;
   color: var(--ds-text-soft);
-  background: var(--ds-surface-2);
-  padding: 2px 8px;
-  border-radius: var(--ds-r-sm);
-  font-family: var(--ds-font-mono);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.hdr-link:hover {
+  color: var(--ds-text-strong);
 }
 
 /* ── token 消耗 ─────────────────────────────────────────────────────────── */
 
-/* 面板相对它定位，所以量器本身是定位上下文 */
+/* 面板相对它定位，所以量器本身是定位上下文。
+   两段读数并排成一个块：中间只留一条分隔，不再各自占一个 `.usage-meter` */
 .usage-meter {
   position: relative;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-sm);
+  background: var(--ds-surface-2);
+  overflow: visible;
+}
+
+/* 前置文字（「总消耗」「上下文」）：比数字淡一档，避免和数字抢注意力 */
+.usage-label {
+  color: var(--ds-text-soft);
+  font-family: var(--ds-font-sans, inherit);
+  font-weight: 400;
 }
 
 .usage-chip {
   font-size: 0.8rem;
   color: var(--ds-text);
-  background: var(--ds-surface-2);
-  border: 1px solid var(--ds-border);
+  background: transparent;
+  border: none;
   padding: 4px 11px;
-  border-radius: var(--ds-r-sm);
+  border-radius: 0;
   font-family: var(--ds-font-mono);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background 0.15s;
+}
+
+/* 两段读数之间一条竖向分隔线，拼成同一个块 */
+.usage-chip + .usage-chip {
+  border-left: 1px solid var(--ds-border);
 }
 
 .usage-chip:hover,
 .usage-chip.active {
   background: var(--ds-surface-3);
-  border-color: var(--ds-border-strong);
 }
 
-/* 上下文 token 估算的 chip 用不同配色，和累计消耗区分开 */
+.usage-chip:first-child { border-radius: var(--ds-r-sm) 0 0 var(--ds-r-sm); }
+.usage-chip:last-child { border-radius: 0 var(--ds-r-sm) var(--ds-r-sm) 0; }
+
+/* 上下文 token 估算用不同配色，和累计消耗区分开 */
 .context-chip {
   color: var(--ds-primary);
   background: var(--ds-primary-bg);
-  border-color: var(--ds-primary-border-soft);
 }
 
-.context-chip:hover {
+.context-chip:hover,
+.context-chip.active {
   background: var(--ds-primary-bg);
-  border-color: var(--ds-primary);
 }
 
 .usage-panel {

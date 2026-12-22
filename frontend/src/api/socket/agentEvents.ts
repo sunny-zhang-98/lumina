@@ -78,7 +78,7 @@ export function toRunEvent(event: WsEvent): RunEvent | null {
     case 'done':
       return { type: 'done' }
     case 'error':
-      return { type: 'error', message: event.message ?? 'unknown' }
+      return { type: 'error', message: event.message ?? 'unknown', code: event.code }
     default:
       // `session` 的 id 早由 POST 返回，`plugin_status` 是连接级的
       return null

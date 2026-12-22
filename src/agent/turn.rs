@@ -191,7 +191,8 @@ pub async fn start_turn(
             // `Err` 来自 loop 里 `?` 冒上去的调用（如 LLM 请求直接被拒），那条路径
             // 不走 `SseEvent::Error`，只能在这里补。流中途的错误由 `stream.rs` 自己发。
             let _ = err_tx.send(crate::models::agent_types::SseEvent::Error {
-                message: e.clone(),
+                message: e.message.clone(),
+                code: Some(e.code),
             }).await;
         }
         done2.notify_waiters();

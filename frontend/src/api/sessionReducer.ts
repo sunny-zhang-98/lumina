@@ -7,7 +7,7 @@
 // 状态只描述**正在进行的一轮**，不装历史消息（历史在 DB，刷新后重新 load）。
 // 这样刷新时的恢复路径只有一条：load 历史 → 若 run 还活着就订阅它。
 
-import type { ContentBlock, TokenUsage, ToolRender, ToolResultImage } from './chat'
+import type { ContentBlock, ErrorCode, TokenUsage, ToolRender, ToolResultImage } from './chat'
 import { renderMarkdown } from '../utils/markdown'
 
 export type RunPhase = 'idle' | 'streaming' | 'awaiting_approval' | 'done' | 'error'
@@ -41,6 +41,8 @@ export interface RunState {
   pendingApprovals: string[]
   /** `phase === 'error'` 时的原因 */
   error: string | null
+  /** 错误的分类，决定错误块里显示哪种引导 */
+  errorCode: ErrorCode | null
 }
 
 export const IDLE: RunState = {
@@ -51,6 +53,7 @@ export const IDLE: RunState = {
   usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
   pendingApprovals: [],
   error: null,
+  errorCode: null,
 }
 
 /**
@@ -90,7 +93,7 @@ export type RunEvent =
   | { type: 'tool_approval_settled'; toolUseId: string; approved: boolean; by: string }
   | { type: 'usage'; usage: TokenUsage }  | { type: 'truncated'; level: number; maxTokens: number; reason: string }
   | { type: 'done' }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; code?: ErrorCode }
 
 /**
  * 追加或就地更新最后一个块。
@@ -268,7 +271,12 @@ export function sessionReducer(state: RunState, event: RunEvent): RunState {
       return { ...state, phase: 'done', pendingApprovals: [] }
 
     case 'error':
-      return { ...state, phase: 'error', error: event.message }
+      return {
+        ...state,
+        phase: 'error',
+        error: event.message,
+        errorCode: event.code ?? null,
+      }
   }
 }
 

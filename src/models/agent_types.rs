@@ -391,7 +391,31 @@ pub enum SseEvent {
     #[serde(rename = "done")]
     Done,
     #[serde(rename = "error")]
-    Error { message: String },
+    Error {
+        message: String,
+        /// 机器可读的错误分类。前端据此决定展示哪种引导 UI，而不是去解析 `message`。
+        /// 旧前端忽略该字段。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<ErrorCode>,
+    },
+}
+
+/// 错误分类。前端按它决定「展示什么引导」，不靠文本匹配。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// 401/403、authentication_error —— 去配 API Key
+    ApiKey,
+    /// 429、rate_limit_error
+    RateLimit,
+    /// 未知模型 / max_tokens / 模型不支持某能力
+    ModelConfig,
+    /// 连接不上（DNS / TLS / 拒绝连接）
+    Network,
+    /// 流读取中断、SSE 解析失败
+    Stream,
+    /// 其它（空响应、轮次上限、db 等）
+    Unknown,
 }
 
 /// 发给前端的图片引用。**带 id 不带字节** —— 前端用 `assetUrl()` 去
@@ -485,7 +509,62 @@ impl SopConfig {
 // ── LLM 客户端 ────────────────────────────────────────────────────────────
 // 封装对 Anthropic 兼容 API（如 DeepSeek）的 HTTP 调用，支持流式和非流式两种模式
 
-#[derive(Clone)]
+/// 带分类的错误。`message` 给人看，`code` 给程序判断。
+#[derive(Debug, Clone)]
+pub struct AgentError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl AgentError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+    /// 没有更具体的分类时用：`unknown` + 原因原文。
+    pub fn unknown(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Unknown, message)
+    }
+}
+
+impl std::fmt::Display for AgentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+/// 让 `?` 能直接接老的 `String` 错误（db、session not found 之类）。
+impl From<String> for AgentError {
+    fn from(s: String) -> Self {
+        Self::unknown(s)
+    }
+}
+
+/// 从 HTTP 状态码 + 响应体判定分类。
+///
+/// 先认响应体里的 `error.type`（Anthropic 风格），比状态码精确 —— 同样是 400，
+/// max_tokens 超限和鉴权失败的处置完全不同。
+///
+/// 400 只认「用户能在设置页修掉」的那几种（max_tokens 超限、模型不支持某能力）：
+/// 别的 400 多半是请求体本身的问题，给个「去改配置」的按钮只会把人带偏。
+fn classify_http_error(status: u16, body: &str) -> ErrorCode {
+    if body.contains("authentication_error") || body.contains("permission_error") {
+        return ErrorCode::ApiKey;
+    }
+    if body.contains("rate_limit_error") {
+        return ErrorCode::RateLimit;
+    }
+    match status {
+        401 | 403 => ErrorCode::ApiKey,
+        429 => ErrorCode::RateLimit,
+        400 if body.contains("max_tokens") || body.contains("image") => ErrorCode::ModelConfig,
+        _ => ErrorCode::Unknown,
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct LlmClient {
     client: reqwest::Client,
     api_key: String,
@@ -519,7 +598,7 @@ impl LlmClient {
         max_tokens: u32,
     ) -> Result<
         std::pin::Pin<Box<dyn futures::Stream<Item = Result<SseData, String>> + Send>>,
-        String,
+        AgentError,
     > {
         use futures::StreamExt;
 
@@ -542,13 +621,25 @@ impl LlmClient {
             .json(&req)
             .send()
             .await
-            .map_err(|e| format!("请求失败: {e}"))?;
+            .map_err(|e| {
+                // 只有「连不上 / 超时」才算 Network：其余（如请求体序列化失败）
+                // 归 unknown —— 前者用户查网络和地址，后者是代码问题。
+                let code = if e.is_timeout() || e.is_connect() {
+                    ErrorCode::Network
+                } else {
+                    ErrorCode::Unknown
+                };
+                AgentError::new(code, format!("请求失败: {e}"))
+            })?;
 
         if !resp.status().is_success() {
+            let status = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();
             // 带上 max_tokens：provider 上限配错时报的 400 只有把请求值一起
             // 报出来才能自我诊断，否则只看到一句「invalid max_tokens」无从对账。
-            return Err(format!("API 错误 (max_tokens={max_tokens}): {body}"));
+            let msg = format!("API 错误 (max_tokens={max_tokens}): {body}");
+            let code = classify_http_error(status, &body);
+            return Err(AgentError::new(code, msg));
         }
 
         let buffer = String::new();

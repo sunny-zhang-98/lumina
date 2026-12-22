@@ -1,4 +1,4 @@
-use crate::models::agent_types::{ContentBlock, Delta, SseData, SseEvent, TokenUsage};
+use crate::models::agent_types::{ContentBlock, Delta, ErrorCode, SseData, SseEvent, TokenUsage};
 use futures::StreamExt;
 use serde_json::Value;
 
@@ -143,7 +143,12 @@ pub async fn collect_stream(
             Err(e) => {
                 eprintln!("❌ [stream] 流错误: {e}");
                 outcome.had_error = true;
-                let _ = tx.send(SseEvent::Error { message: e }).await;
+                let _ = tx
+                    .send(SseEvent::Error {
+                        message: e,
+                        code: Some(ErrorCode::Stream),
+                    })
+                    .await;
             }
         }
     }

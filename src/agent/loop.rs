@@ -1,6 +1,6 @@
 use crate::models::agent_types::{
-    AnthropicMessage, ContentBlock, LlmClient, ModeConfig, SopConfig, SseEvent, SystemBlock,
-    ThinkingConfig, TokenUsage,
+    AgentError, AnthropicMessage, ContentBlock, ErrorCode, LlmClient, ModeConfig, SopConfig,
+    SseEvent, SystemBlock, ThinkingConfig, TokenUsage,
 };
 use crate::repositories::session::{MessageRepository, SessionRepository};
 use crate::tools::ToolRegistry;
@@ -16,7 +16,7 @@ use super::stream::collect_stream;
 // ── Agent Loop ───────────────────────────────────────────────────────────────
 
 /// 跑一轮对话的主循环。
-pub async fn run_agent_loop(env: &RunEnv) -> Result<(), String> {
+pub async fn run_agent_loop(env: &RunEnv) -> Result<(), AgentError> {
     AgentLoop::new(env).run().await
 }
 
@@ -61,7 +61,7 @@ impl<'a> AgentLoop<'a> {
     ///
     /// `done` 事件不在这里发 —— 由 `hub` 的 `RunGuard::drop` 统一补，连 panic
     /// 也能让前端收到结束。
-    async fn run(&mut self) -> Result<(), String> {
+    async fn run(&mut self) -> Result<(), AgentError> {
         self.load_history().await?;
         self.finish_pending_tools().await?;
 
@@ -130,7 +130,7 @@ impl<'a> AgentLoop<'a> {
     /// 从 DB 载入当前分支的历史消息，按窗口 + 标记渲染后作为上下文。
     ///
     /// caller（`chat_stream` / `approve_tool`）已经事先把用户消息 / 审批结果写入了 DB。
-    async fn load_history(&mut self) -> Result<(), String> {
+    async fn load_history(&mut self) -> Result<(), AgentError> {
         let env = self.env;
         let session = SessionRepository::find_by_id(&env.state.sea_db, env.spec.session_id)
             .await
@@ -165,7 +165,7 @@ impl<'a> AgentLoop<'a> {
     ///
     /// 刷新 / 重启之后审批结果已经落库，但工具本身还没执行 —— 这里把它们补上，
     /// 否则历史里会留下悬空的 `tool_use`，下一轮请求会被 API 拒掉。
-    async fn finish_pending_tools(&mut self) -> Result<(), String> {
+    async fn finish_pending_tools(&mut self) -> Result<(), AgentError> {
         let env = self.env;
         let pending: Vec<_> = self
             .messages
@@ -219,7 +219,7 @@ impl<'a> AgentLoop<'a> {
     async fn stream_round(
         &mut self,
         policy: &RoundPolicy<'_>,
-    ) -> Result<Option<RoundOutcome>, String> {
+    ) -> Result<Option<RoundOutcome>, AgentError> {
         let env = self.env;
 
         // 下发只看角色层（不合并工作模式）—— 模式里的工具靠 `tool.list` 被发现、
@@ -356,6 +356,7 @@ impl<'a> AgentLoop<'a> {
                 .tx
                 .send(SseEvent::Error {
                     message: "LLM 返回空响应".to_string(),
+                    code: Some(ErrorCode::Unknown),
                 })
                 .await;
             return Ok(None);
@@ -385,7 +386,7 @@ impl<'a> AgentLoop<'a> {
         content: &[ContentBlock],
         truncated: Option<&'static str>,
         usage: &TokenUsage,
-    ) -> Result<(), String> {
+    ) -> Result<(), AgentError> {
         let env = self.env;
         let mut content_json: Vec<Value> = content
             .iter()
@@ -462,7 +463,7 @@ impl<'a> AgentLoop<'a> {
         content: &[ContentBlock],
         policy: &RoundPolicy<'_>,
         message_id: Uuid,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, AgentError> {
         // `kind == Tools` 时截断必为 `None`，所以 `stream_round` 的 retain 没删过
         // 东西，这里提取到的就是完整的工具调用。
         let tool_uses: Vec<_> = content
@@ -537,16 +538,17 @@ impl<'a> AgentLoop<'a> {
             .tx
             .send(SseEvent::Error {
                 message: format!("达到最大循环次数（{} 轮）", limit),
+                code: Some(ErrorCode::Unknown),
             })
             .await;
         true
     }
 
     /// 刷新会话的 `updated_at`。
-    async fn touch(&self) -> Result<(), String> {
+    async fn touch(&self) -> Result<(), AgentError> {
         SessionRepository::touch(&self.env.state.sea_db, self.env.spec.session_id)
             .await
-            .map_err(|e| format!("db: {e}"))
+            .map_err(|e| AgentError::unknown(format!("db: {e}")))
     }
 }
 
