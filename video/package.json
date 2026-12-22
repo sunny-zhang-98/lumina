@@ -4,10 +4,10 @@
   "private": true,
   "description": "Lumina 功能讲解视频（Remotion）",
   "scripts": {
-    "studio": "remotion studio",
-    "render": "remotion render Main out/main.mp4",
-    "render:scene": "remotion render",
-    "still": "remotion still",
+    "studio": "NODE_OPTIONS=--max-old-space-size=32768 remotion studio",
+    "render": "NODE_OPTIONS=--max-old-space-size=32768 remotion render Main out/main.mp4",
+    "render:scene": "NODE_OPTIONS=--max-old-space-size=32768 remotion render",
+    "still": "NODE_OPTIONS=--max-old-space-size=32768 remotion still",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

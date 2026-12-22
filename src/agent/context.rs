@@ -269,47 +269,7 @@ fn prepare(msgs: &[Message]) -> Vec<Message> {
     let msgs = reorder_tool_results(msgs);
 
     // ── 第一趟：配对。use 先出现才认配对，配不上的 tool_result 丢弃。
-    let mut use_at: HashMap<String, usize> = HashMap::new();
-    let mut fresh: Vec<Message> = Vec::with_capacity(msgs.len());
-
-    for m in msgs {
-        let mut content: Vec<Value> = Vec::with_capacity(m.content.len());
-        for b in &m.content {
-            match b["type"].as_str().unwrap_or("") {
-                "tool_use" => {
-                    // 记下 use 所在位置，后面的 result 靠它判配对成功。
-                    if let Some(id) = b["id"].as_str() {
-                        use_at.insert(id.to_string(), fresh.len());
-                    }
-                    content.push(b.clone());
-                }
-                "tool_result" => {
-                    // 只看「前面出现过同 id 的 use」，不看顺序之外的其它条件。
-                    let paired = b["tool_use_id"]
-                        .as_str()
-                        .map(|id| use_at.contains_key(id))
-                        .unwrap_or(false);
-                    if paired {
-                        content.push(b.clone());
-                    } else {
-                        eprintln!(
-                            "⚠️ [context] 丢弃孤儿 tool_result: tool_use_id={:?}",
-                            b["tool_use_id"]
-                        );
-                    }
-                }
-                _ => content.push(b.clone()),
-            }
-        }
-        // 块全被丢光的消息不留（否则切轮会多出一条空轮锚点）。
-        if content.is_empty() && !m.content.is_empty() {
-            continue;
-        }
-        fresh.push(Message {
-            content,
-            ..m.clone()
-        });
-    }
+    let fresh = drop_orphan_tool_results(&msgs, "prepare");
 
     // ── 第二趟：标记跟随。下标要拿上一步过滤后的 `fresh` 重算（`continue` 掉了行）。
     let mut use_at: HashMap<String, usize> = HashMap::new();
@@ -430,6 +390,60 @@ fn render_messages(
                 out.push(synthetic_text_message(anchor, text))
             }
         }
+    }
+    // 出站前**再配一次**：`prepare` 的配对跑在「排除 / 简写」之前，那时
+    // assistant 的 `tool_use` 还在。`render_keep` 把它 exclude 丢掉（或
+    // summarize 换成纯文本、`tool_use` 一起没了）后，名下的 `tool_result`
+    // 就成了孤儿 —— API 会 400 `unexpected tool_use_id found in
+    // tool_result blocks`。判据只有一份，见 `drop_orphan_tool_results`。
+    drop_orphan_tool_results(&out, "render")
+}
+
+/// 丢掉没有配对 `tool_use` 的 `tool_result` 块 —— **配对判据的唯一实现**。
+///
+/// `prepare`（切轮前）与 `render_messages`（出站前）都调它，两处必须同判据：
+/// `tool_use` 的 id **先出现过**才认配对（use 在前）。
+///
+/// 块级删除：混了文本的只删孤儿 block，文本留下；整条只剩孤儿块的整条丢
+/// （否则会留下空轮锚点 / 空 user 消息）。`stage` 只用于日志定位。
+fn drop_orphan_tool_results(msgs: &[Message], stage: &str) -> Vec<Message> {
+    let mut known: HashSet<String> = HashSet::new();
+    let mut out: Vec<Message> = Vec::with_capacity(msgs.len());
+
+    for m in msgs {
+        let mut content: Vec<Value> = Vec::with_capacity(m.content.len());
+        for b in &m.content {
+            match b["type"].as_str().unwrap_or("") {
+                "tool_use" => {
+                    if let Some(id) = b["id"].as_str() {
+                        known.insert(id.to_string());
+                    }
+                    content.push(b.clone());
+                }
+                "tool_result" => {
+                    let paired = b["tool_use_id"]
+                        .as_str()
+                        .map(|id| known.contains(id))
+                        .unwrap_or(false);
+                    if paired {
+                        content.push(b.clone());
+                    } else {
+                        eprintln!(
+                            "⚠️ [context] 丢弃孤儿 tool_result（{stage}）: tool_use_id={:?}",
+                            b["tool_use_id"]
+                        );
+                    }
+                }
+                _ => content.push(b.clone()),
+            }
+        }
+        if content.is_empty() && !m.content.is_empty() {
+            continue;
+        }
+        out.push(Message {
+            content,
+            ..m.clone()
+        });
     }
     out
 }
@@ -1145,6 +1159,58 @@ mod tests {
 
         let out = prepare(&msgs);
         assert_eq!(out[1].action.as_deref(), Some("exclude"), "result 跟着 use 一起被排除");
+    }
+
+    /// 回归：assistant 被 `exclude` 时，它名下的 `tool_result` 必须一起消失。
+    ///
+    /// `prepare` 里的配对跑在排除之前，管不到这一步；若不在渲染后再配一次，
+    /// 出站就出现「tool_result 找不到 tool_use」，API 直接 400
+    /// （`unexpected tool_use_id found in tool_result blocks`）。
+    #[test]
+    fn render_drops_tool_result_when_its_tool_use_was_excluded() {
+        let (u1, a1, r1, a2, u2) = (uid(), uid(), uid(), uid(), uid());
+        let mut msgs = vec![
+            msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "问题"})]),
+            msg(a1, "assistant", vec![
+                serde_json::json!({"type": "tool_use", "id": "t1", "name": "x", "input": {}})
+            ]),
+            msg(r1, "user", vec![serde_json::json!({
+                "type": "tool_result", "tool_use_id": "t1", "content": "ok"
+            })]),
+            msg(a2, "assistant", vec![serde_json::json!({"type": "text", "text": "回答"})]),
+            msg(u2, "user", vec![serde_json::json!({"type": "text", "text": "下一个问题"})]),
+        ];
+        // 用户把带 tool_use 的那条 assistant 排除了（截图里「已拒绝」的 vscode.apply_edit）
+        msgs[1].action = Some("exclude".into());
+
+        let out = apply_actions(&msgs, 0, 0, &ToolRegistry::default(), true);
+        let joined = format!("{out:?}");
+        assert!(out.iter().all(|m| m.role == "user" || m.role == "assistant"));
+        assert!(joined.contains("回答"), "助手文本回复要留着");
+        assert!(joined.contains("下一个问题"), "用户输入要留着");
+        assert!(!joined.contains("t1"), "use 被排除后，它的 tool_result 不能留在出站消息里");
+    }
+
+    /// 同上，但走 `summarize` —— 它把 assistant 整条换成纯文本，`tool_use` 同样没了。
+    #[test]
+    fn render_drops_tool_result_when_its_tool_use_was_summarized() {
+        let (u1, a1, r1) = (uid(), uid(), uid());
+        let mut msgs = vec![
+            msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "问题"})]),
+            msg(a1, "assistant", vec![
+                serde_json::json!({"type": "tool_use", "id": "t1", "name": "x", "input": {}})
+            ]),
+            msg(r1, "user", vec![serde_json::json!({
+                "type": "tool_result", "tool_use_id": "t1", "content": "ok"
+            })]),
+        ];
+        msgs[1].action = Some("summarize".into());
+        msgs[1].summarize_text = Some("[摘要]".into());
+
+        let out = apply_actions(&msgs, 0, 0, &ToolRegistry::default(), true);
+        let joined = format!("{out:?}");
+        assert!(joined.contains("[摘要]"), "摘要要留着");
+        assert!(!joined.contains("t1"), "use 变成摘要后，它的 tool_result 不能留下");
     }
 
     #[test]

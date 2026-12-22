@@ -20,6 +20,8 @@ FROM alpine:3.20
 ENV HOME=/data
 ENV AGENT_DATA_DIR=/data
 ENV PORT=3000
+# 容器里没有浏览器，启动时不要去尝试拉起
+ENV LUMINA_OPEN_BROWSER=0
 
 # 非 root 运行。uid/gid 固定，方便宿主机绑定时对齐权限。
 RUN mkdir -p /data \

@@ -260,6 +260,11 @@ export function sessionReducer(state: RunState, event: RunEvent): RunState {
     case 'done':
       // 保留 blocks / usage —— 调用方还要拿它们把这一轮并进消息列表。
       // 只把「还在进行中」的标志收掉。
+      //
+      // 出错时 `done` 紧跟在 `error` 后面来（`RunGuard::drop` 补的），**不能**
+      // 把 `phase` 从 'error' 覆盖成 'done' —— 界面就是靠 `phase === 'error'`
+      // 才显示那条错误提示的（`ChatView` 的 `runError`）。覆盖掉了错误就没了。
+      if (state.phase === 'error') return { ...state, pendingApprovals: [] }
       return { ...state, phase: 'done', pendingApprovals: [] }
 
     case 'error':

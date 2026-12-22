@@ -276,7 +276,8 @@ const runError = computed<string | null>(() => {
   if (localRunError.value) return localRunError.value
   if (!sessionId.value) return null
   const run = chatSessions.get(sessionId.value).run
-  return run.phase === 'error' ? run.error : null
+  // 直接看 `error` 有没有值，不依赖 `phase` —— `done` 等后续事件都可能改 phase
+  return run.error
 })
 
 agentEvents({
@@ -290,11 +291,17 @@ agentEvents({
     if (sid === sessionId.value) {
       // 报错也走这里（`done` / `error` 都算结束）。出错时**不**响「完成音」：
       // 那一下等于告诉用户「好了」，而实际什么都没拿到。
-      if (chatSessions.get(sid).run.phase !== 'error') playSound('done')
+      if (!chatSessions.get(sid).run.error) playSound('done')
     }
     // 结束后重新读库：落库的是真相，本地攒的那份只是过程。
     // 注意顺序 —— 先 reload 再 clearRun，否则界面会先闪一下空白再填上。
     if (sid === sessionId.value) void handleSelectSession(sid)
+    // 出错时**不能 clearRun**：`run.error` 就是界面上那条错误提示 (`runError`)
+    // 的唯一来源。清掉等于刚显示就被抹掉，用户什么都看不到。错误状态留到下一轮
+    // 开始（新一轮的 `message_start` 会把 state 重置成 IDLE）。
+    // 判 `error` 不判 `phase`：`error` 之后紧跟着的 `done` 事件也已经无条件
+    // 保留了 error（见 sessionReducer 的 done 分支）。
+    if (chatSessions.get(sid).run.error) return
     chatSessions.clearRun(sid)
   },
   onAttention(sid) {
@@ -1869,6 +1876,11 @@ onBeforeUnmount(() => {
         <span class="session-badge" v-if="sessionId">
           {{ sessionId.slice(0, 8) }}
         </span>
+
+        <!-- 会话列表入口：没有按钮的话用户只能靠快捷键 `s` 摸到它 -->
+        <button class="btn btn-sm" title="切换会话（快捷键 s）" @click="showSessions = true">
+          <Icon name="list" :size="13" /> 会话
+        </button>
 
         <!-- 角色 = 流：提示词就是这张流的「人设」，放在顶部随手可改 -->
         <button class="btn btn-sm" title="编辑当前角色的提示词与工具" @click="openRoleEditor">

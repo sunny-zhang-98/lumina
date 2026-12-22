@@ -178,6 +178,7 @@ pub async fn start_turn(
         max_iterations: req.max_iterations,
         llm,
     };
+    let err_tx = tx.clone();
     let env = super::env::RunEnv::bind(Arc::clone(state), tx, spec);
 
     let done = Arc::new(Notify::new());
@@ -186,6 +187,12 @@ pub async fn start_turn(
         let _guard = guard;
         if let Err(e) = crate::agent::run_agent_loop(&env).await {
             eprintln!("flow start_turn: agent loop 错误: {e}");
+            // 错误必须**推给前端**：以前只打日志，界面上就是「消息发出去然后没了」。
+            // `Err` 来自 loop 里 `?` 冒上去的调用（如 LLM 请求直接被拒），那条路径
+            // 不走 `SseEvent::Error`，只能在这里补。流中途的错误由 `stream.rs` 自己发。
+            let _ = err_tx.send(crate::models::agent_types::SseEvent::Error {
+                message: e.clone(),
+            }).await;
         }
         done2.notify_waiters();
     });

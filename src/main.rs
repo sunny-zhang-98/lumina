@@ -686,6 +686,23 @@ async fn main() {
     let addr = format!("{host}:{port}");
     println!("🚀 Lumina 服务启动: http://{addr}");
 
+    // 启动后自动打开浏览器。`LUMINA_OPEN_BROWSER=0` 关闭 —— 容器 / 无头环境
+    // 不该尝试拉起浏览器（Dockerfile 里已经设了这个变量）。
+    //
+    // 访问地址用 host 换算：绑 `0.0.0.0` / `::` 时浏览器要连 `127.0.0.1`，
+    // 原样打开 0.0.0.0 在部分系统上打不开。
+    if std::env::var("LUMINA_OPEN_BROWSER").map(|v| v != "0").unwrap_or(true) {
+        let reachable_host = if host == "0.0.0.0" || host == "::" {
+            "127.0.0.1"
+        } else {
+            host.as_str()
+        };
+        let browser_url = format!("http://{reachable_host}:{port}");
+        if let Err(e) = open::that(&browser_url) {
+            eprintln!("⚠️ 打开浏览器失败（{browser_url}）：{e}");
+        }
+    }
+
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
 
     // 优雅关闭：收到 Ctrl+C（SIGINT）或 SIGTERM（docker stop）后，停止接受新连接，
