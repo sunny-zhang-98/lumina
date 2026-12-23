@@ -95,7 +95,8 @@ function setViewMode(m: ViewMode): void {
 /** 轮换 图 → 列表 → 可执行 → 图。 */
 function cycleViewMode(): void {
   const i = VIEW_MODES.indexOf(viewMode.value)
-  setViewMode(VIEW_MODES[(i + 1) % VIEW_MODES.length])
+  const next = VIEW_MODES[(i + 1) % VIEW_MODES.length] ?? 'graph'
+  setViewMode(next)
 }
 
 /** 从 URL query 读回开关状态（query 只有字符串，转换集中在这里）。 */

@@ -55,8 +55,9 @@ const PRESETS: { key: string; label: string; w: Weights }[] = [
 ]
 
 const WEIGHT_KEY = 'exp.goalReady.weights'
+const DEFAULTS: Weights = { importance: 3, urgency: 3, value: 1, ease: 1 }
 const sortMode = ref('balance')
-const weights = ref<Weights>({ ...PRESETS[0].w })
+const weights = ref<Weights>({ ...DEFAULTS })
 const showWeights = ref(false)
 
 /** 从 localStorage 恢复上次的权重与预设。 */
@@ -66,7 +67,7 @@ function restoreWeights(): void {
     if (!raw) return
     const saved = JSON.parse(raw) as { mode?: string; w?: Partial<Weights> }
     if (saved.mode) sortMode.value = saved.mode
-    weights.value = { ...PRESETS[0].w, ...(saved.w ?? {}) }
+    weights.value = { ...DEFAULTS, ...(saved.w ?? {}) }
   } catch {
     /* 存的东西坏了就用默认值，不影响使用 */
   }
@@ -93,6 +94,7 @@ function applyPreset(key: string): void {
   sortMode.value = key
   const p = PRESETS.find((x) => x.key === key)
   if (p && key !== 'custom') weights.value = { ...p.w }
+  else if (key === 'custom') weights.value = { ...DEFAULTS }
 }
 function onWeightInput(): void {
   sortMode.value = 'custom'

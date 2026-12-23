@@ -131,7 +131,8 @@ async function changeStatus(s: string): Promise<void> {
     await setGoalStatus(editId.value, s)
     status.value = s
     emit('saved')
-    if (s === 'done') void confirmAncestors(editId.value)
+    // 完成 或 放弃 都算「结了」，都可能让父目标凑齐条件
+    if (s === 'done' || s === 'dropped') void confirmAncestors(editId.value)
   } catch (e) {
     error.value = (e as Error).message
   }
@@ -155,7 +156,9 @@ async function confirmAncestors(startId: number): Promise<void> {
     if (!parent || parent.status === 'done' || askedParents.has(pid)) return
     const kids = all.goals.filter((g) => g.parent_id === pid)
     // 没有子目标（不该发生）或有子目标还没完成 → 不打扰
-    if (!kids.length || kids.some((k) => k.status !== 'done')) return
+    // dropped 与 done 等价：放弃的子目标也算「结了」
+    const settled = (s: string): boolean => s === 'done' || s === 'dropped'
+    if (!kids.length || kids.some((k) => !settled(k.status))) return
     askedParents.add(pid)
     try {
       await ElMessageBox.confirm(

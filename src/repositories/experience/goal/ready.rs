@@ -9,6 +9,8 @@
 //!
 //! 第 2 条就是「隐式依赖」：父目标依赖它的所有子目标，不需要写进 `exp_goal_deps`。
 //! 子目标全完成、只差把父目标自己的状态翻成 `done` 的那种，标 `finish_only`（收尾项）。
+//!
+//! **`dropped` 与 `done` 等价**：放弃了的目标算「结了」，既不挡别人的依赖，也不挡父目标。
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -72,7 +74,8 @@ pub fn compute(goals: &[GoalLite], edges: &[(i32, i32)]) -> Report {
         deps.entry(g).or_default().push(d);
     }
 
-    let done = |id: i32| -> bool { by_id.get(&id).is_some_and(|g| g.status == "done") };
+    // done 与 dropped 对齐：放弃的目标跟完成一样算「结了」，不再挡依赖 / 挡父目标
+    let done = |id: i32| -> bool { by_id.get(&id).is_some_and(|g| g.status == "done" || g.status == "dropped") };
 
     // 祖先链，从顶到父（不含自身）。parent 成环时靠计数兜底退出。
     let ancestors_of = |id: i32| -> Vec<i32> {
@@ -169,6 +172,31 @@ mod tests {
         let r = compute(&[g(1, None, "done"), g(2, None, "dropped")], &[]);
         assert!(r.ready.is_empty());
         assert!(r.blocked.is_empty());
+    }
+
+    #[test]
+    fn dropped_dep_counts_as_settled() {
+        // 2 依赖 1，但 1 已放弃 → 2 可执行
+        let r = compute(&[g(1, None, "dropped"), g(2, None, "open")], &[(2, 1)]);
+        assert_eq!(ready_ids(&r), vec![2]);
+    }
+
+    #[test]
+    fn dropped_child_counts_as_settled() {
+        // 2 是 1 的子目标，2 已放弃 → 1 变收尾项
+        let r = compute(&[g(1, None, "open"), g(2, Some(1), "dropped")], &[]);
+        assert_eq!(ready_ids(&r), vec![1]);
+        assert!(r.ready.iter().any(|i| i.id == 1 && i.finish_only));
+    }
+
+    #[test]
+    fn dropped_ancestor_dep_counts_as_settled() {
+        // 3 是 1 的子目标；1 依赖 9，9 已放弃 → 3 可执行
+        let r = compute(
+            &[g(1, None, "open"), g(3, Some(1), "open"), g(9, None, "dropped")],
+            &[(1, 9)],
+        );
+        assert_eq!(ready_ids(&r), vec![3]);
     }
 
     #[test]
