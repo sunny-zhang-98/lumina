@@ -50,4 +50,50 @@ const router = createRouter({
   ],
 })
 
+/**
+ * 路由 query 记忆：切换导航 / 刷新后回来时，把上次的 query 补回。
+ *
+ * - sessionStorage 持久化（刷新保留，关标签页清空）
+ * - 仅当导航目标「没有 query」时补回，显式带 query 的导航以用户为准
+ */
+const QUERY_MEMO_KEY = 'ds-route-query-memo'
+
+function readMemo(): Record<string, Record<string, string | string[]>> {
+  try {
+    const raw = sessionStorage.getItem(QUERY_MEMO_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+const queryMemo = readMemo()
+
+function persistMemo(): void {
+  try {
+    sessionStorage.setItem(QUERY_MEMO_KEY, JSON.stringify(queryMemo))
+  } catch {
+    /* 存不下就算了，内存里还有 */
+  }
+}
+
+router.beforeEach((to) => {
+  if (Object.keys(to.query).length > 0) return true
+  const saved = queryMemo[to.path]
+  if (!saved) return true
+  return { path: to.path, query: { ...saved }, hash: to.hash, replace: true }
+})
+
+router.afterEach((to) => {
+  const q: Record<string, string | string[]> = {}
+  for (const [k, v] of Object.entries(to.query)) {
+    if (v == null) continue
+    q[k] = Array.isArray(v) ? (v.filter(Boolean) as string[]) : v
+  }
+  if (Object.keys(q).length > 0) {
+    queryMemo[to.path] = q
+    persistMemo()
+  }
+})
+
 export default router
