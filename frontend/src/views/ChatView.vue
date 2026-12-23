@@ -1862,6 +1862,7 @@ onBeforeUnmount(() => {
       @create="handleCreateSession"
       @createSop="openCreateRole"
       @editSop="openEditSop"
+      @openSessions="showSessions = true"
       @deleted="refreshSops"
     />
 

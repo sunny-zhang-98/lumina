@@ -32,6 +32,8 @@ const emit = defineEmits<{
   editSop: [sopName: string]
   /** 删掉了一份 SOP（父组件负责刷新列表） */
   deleted: []
+  /** 打开会话列表弹窗（弹窗由父组件持有） */
+  openSessions: []
 }>()
 
 const pickedName = ref<string | null>(null)
@@ -92,8 +94,17 @@ async function remove(s: SopItem): Promise<void> {
 <template>
   <div class="create-panel">
     <header class="cp-head">
-      <h1>开始一个新对话</h1>
-      <p class="cp-sub">选一个 SOP</p>
+      <div class="cp-head-main">
+        <h1>开始一个新对话</h1>
+        <p class="cp-sub">选一个 SOP</p>
+      </div>
+      <!-- 会话列表入口：和聊天页头部的「会话」同一个出口 —— 没有它，建新会话这一屏就回不到旧会话 -->
+      <button
+        type="button"
+        class="hdr-link"
+        title="切换会话（快捷键 s）"
+        @click="emit('openSessions')"
+      >会话</button>
     </header>
 
     <section class="cp-sops">
@@ -188,6 +199,31 @@ async function remove(s: SopItem): Promise<void> {
   min-width: 0;
 }
 
+.cp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.cp-head-main {
+  min-width: 0;
+}
+/* 与聊天页头部的 `.hdr-link` 同款：无边框纯文字链接 */
+.hdr-link {
+  flex: none;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 0.85rem;
+  font-family: inherit;
+  color: var(--ds-text-soft);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+.hdr-link:hover {
+  color: var(--ds-text-strong);
+}
 .cp-head h1 {
   font-size: 1.5rem;
   margin: 0 0 6px;
