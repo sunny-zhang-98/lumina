@@ -25,6 +25,14 @@ export interface Message {
    * 用例编辑），只有节点才区分得出「这一次在干什么」。
    */
   step_id?: string | null
+  /**
+   * 生成本条 assistant 消息那次 LLM 调用的用量。其余 role 恒为 0。
+   *
+   * **一条 assistant 消息 = 一次调用**：一轮里有几次工具往返就有几条 assistant
+   * 消息，各自带自己的 usage。所以「本条的上下文」= 本条这三个输入侧字段之和，
+   * 是那一次真正喂进去的量（见 `MessageItem` 的上下文 chip）。
+   */
+  usage?: TokenUsage
 }
 
 /**

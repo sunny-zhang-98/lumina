@@ -172,6 +172,59 @@ function trustLabel(level: number): string {
 }
 
 /**
+ * 本条 assistant 消息这一次调用的上下文大小。
+ *
+ * 只算输入侧三项：`input_tokens` 与 `cache_read_input_tokens` 互斥（见
+ * `TokenUsage` 注释），缓存写入也要算 —— 它们都会真实进入本次请求。
+ * `output_tokens` 是这次调用的产出，不是喂进去的内容，不能算在内。
+ *
+ * 0 / 非 assistant = provider 没报 usage，调用方据此不渲染。
+ */
+const contextTokens = computed<number>(() => {
+  const u = props.msg.usage
+  if (!u) return 0
+  return u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
+})
+
+/**
+ * 本次调用的缓存命中率：cache_read ÷ 输入侧三项之和。
+ * 口径与 `UsageMeter` / `SessionPanel` 一致。分母 0 返回 null —— 不显示，
+ * 因为「0%」会被读成「命中率差」，而实际是「没发生过输入」。
+ */
+const hitRate = computed<string | null>(() => {
+  const u = props.msg.usage
+  if (!u) return null
+  const total = u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
+  if (total <= 0) return null
+  return `${((u.cache_read_input_tokens / total) * 100).toFixed(1)}%`
+})
+
+/**
+ * 悬停提示：带上**具体数字**，不只是口径说明。
+ * 缩写成 `12.3k` 之后看不出原始值，看同一会话里两条差多少细节全靠它。
+ */
+const contextTitle = computed<string>(() => {
+  const u = props.msg.usage
+  if (!u) return ''
+  const lines = [
+    `本次请求喂给模型的上下文：${contextTokens.value.toLocaleString()} token`,
+    `输入（未命中缓存）：${u.input_tokens.toLocaleString()}`,
+    `缓存命中：${u.cache_read_input_tokens.toLocaleString()}`,
+    `缓存写入：${u.cache_creation_input_tokens.toLocaleString()}`,
+  ]
+  if (hitRate.value) lines.push(`缓存命中率：${hitRate.value}`)
+  lines.push('', '上下文 = 输入 + 缓存命中 + 缓存写入（不含输出）')
+  return lines.join('\n')
+})
+
+/** 10480 → "10.5k"。与 `UsageMeter` 同口径（那边是组件内私有实现）。 */
+function formatTokens(n: number): string {
+  if (n < 1000) return String(n)
+  if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`
+  return `${(n / 1_000_000).toFixed(1)}M`
+}
+
+/**
  * 从同一条消息里捞出某次调用的返回块。
  *
  * tool_result 按 API 约束跟在 user turn 里，但 `messageShape` 早就把它并回属主
@@ -384,6 +437,15 @@ function toggleAction(key: MessageAction): void {
       <template v-if="msg.role === 'user'"><Icon name="user" :size="13" /> 你</template>
       <template v-else><Icon name="agent" :size="13" /> {{ stepName || 'Agent' }}</template>
       <span class="time">{{ formatTime() }}</span>
+
+      <!-- 本条 assistant 消息这一次调用的上下文：总量 + 缓存命中率。
+           一条 assistant 消息就是一次 LLM 调用，所以这个数逐条递增 —— 它画的
+           正是「上下文随轮次涨到哪」这条曲线。0 = provider 没报 usage，不显示。 -->
+      <span
+        v-if="contextTokens > 0"
+        class="context-chip"
+        :title="contextTitle"
+      >{{ formatTokens(contextTokens) }} · {{ hitRate ?? '—' }}</span>
 
       <!-- 消息标记：决定这条消息怎么进上下文（见 plan/多视图融合进消息轮.md）。
            tool_result 行不标；已标记的项再点一次 = 清除。 -->
@@ -695,6 +757,13 @@ function toggleAction(key: MessageAction): void {
 .time {
   font-size: 0.7rem;
   color: var(--ds-text-dim);
+}
+
+/* 上下文：样式同 `.time` —— 一行普通文字，不做成 chip。 */
+.context-chip {
+  font-size: 0.7rem;
+  color: var(--ds-text-dim);
+  white-space: nowrap;
 }
 
 /* 场景记录：一条横贯整行的分隔线，标出「模式在这里换了」。

@@ -74,6 +74,14 @@ function toMessage(row: DbMessage, content: ContentBlock[]): Message {
     summarize_text: row.summarize_text ?? null,
     branch: row.branch ?? null,
     step_id: row.step_id ?? null,
+    // 三次 `?? 0` 不是防御性编程：旧数据的 usage 列可能缺失，漏进 undefined
+    // 会让整条 chip 算出 NaN。缺字段就是「没拿到 usage」，当作 0。
+    usage: {
+      input_tokens: row.input_tokens ?? 0,
+      output_tokens: row.output_tokens ?? 0,
+      cache_read_input_tokens: row.cache_read_input_tokens ?? 0,
+      cache_creation_input_tokens: row.cache_creation_input_tokens ?? 0,
+    },
   }
 }
 
