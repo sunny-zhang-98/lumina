@@ -62,6 +62,16 @@ function formatTokens(n: number): string {
   if (n >= 1_000) return (n / 1_000).toFixed(1) + 'k'
   return String(n)
 }
+
+/**
+ * 缓存命中率，口径同 `UsageMeter.vue`：cache_read / (input + cache_read + cache_creation)。
+ * 分母为 0（还没发生过输入）返回 `—` —— 显示 0% 会被误读成「命中率差」。
+ */
+function hitRate(s: SessionInfo): string {
+  const total = s.input_tokens + s.cache_read_input_tokens + s.cache_creation_input_tokens
+  if (total <= 0) return '—'
+  return `${((s.cache_read_input_tokens / total) * 100).toFixed(1)}%`
+}
 </script>
 
 <template>
@@ -77,10 +87,14 @@ function formatTokens(n: number): string {
         @click="emit('select', s.id)"
       >
         <div class="sp-item-main">
-          <div class="sp-title">{{ s.title || '未命名会话' }}</div>
-          <div class="sp-meta">
-            <span v-if="s.sop_name" class="sp-role" :title="s.sop_name">{{ s.sop_title || s.sop_name }}</span>
-            <span class="sp-stat" title="分支数（含根分支）">
+          <div class="sp-line">
+            <span
+              :class="['sp-dot', s.state ?? 'off']"
+              :title="s.state === 'running' ? 'loop 运行中' : s.state === 'live' ? '内存态 live（未在跑）' : ''"
+            />
+            <div class="sp-title" :title="s.title">{{ s.title || '未命名会话' }}</div>
+            <span class="sp-role" :title="s.sop_name ?? ''">{{ s.sop_title || s.sop_name || '' }}</span>
+            <span class="sp-stat sp-branch" title="分支数（含根分支）">
               <svg class="sp-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                    stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M4 14V4" />
@@ -91,6 +105,7 @@ function formatTokens(n: number): string {
               {{ s.branch_count }}
             </span>
             <span class="sp-stat" title="总 token 消耗（输入+输出+缓存）"><Icon name="coin" :size="12" /> {{ formatTokens(s.total_tokens) }}</span>
+            <span class="sp-stat" title="缓存命中率：缓存命中 ÷ 输入侧总量"><Icon name="difficulty" :size="12" /> {{ hitRate(s) }}</span>
             <span class="sp-time">{{ formatDate(s.updated_at) }}</span>
           </div>
         </div>
@@ -141,24 +156,40 @@ function formatTokens(n: number): string {
   flex: 1;
   min-width: 0;
 }
+/* 网格单行：点 · 标题 · SOP · 分支 · token · 命中率 · 时间。
+   标题列 1fr 让位（省略号），其余定宽 —— 每一行同名数据都在同一列上。 */
+.sp-line {
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr) 84px 40px 68px 56px 62px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.sp-dot.live {
+  background: var(--ds-primary);
+}
+.sp-dot.running {
+  background: var(--ds-success);
+}
+/* 没有状态也占位，否则后面的列会整体左移一列 */
+.sp-dot.off {
+  background: transparent;
+}
 .sp-title {
   font-size: 0.85rem;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.sp-meta {
-  font-size: 0.72rem;
-  color: var(--ds-text-dim);
-  margin-top: 3px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  min-width: 0;
 }
 .sp-role {
-  max-width: 120px;
+  font-size: 0.72rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -166,10 +197,16 @@ function formatTokens(n: number): string {
   font-weight: 600;
 }
 .sp-stat {
+  font-size: 0.72rem;
+  color: var(--ds-text-dim);
   white-space: nowrap;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 3px;
+}
+.sp-branch {
+  justify-content: flex-end;
 }
 .sp-icon {
   width: 12px;
@@ -177,8 +214,10 @@ function formatTokens(n: number): string {
   flex-shrink: 0;
 }
 .sp-time {
-  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--ds-text-dim);
   white-space: nowrap;
+  text-align: right;
 }
 
 .sp-del {
@@ -197,9 +236,41 @@ function formatTokens(n: number): string {
   /* 默认藏起来，只在悬停该行时冒出，避免列表被一排垃圾桶拉低密度 */
   opacity: 0;
   transition: opacity 0.15s, color 0.15s;
+  /* ::before 的负 z-index 要有个自建层才能待在本按钮之上、
+     又不盖到按钮图标 —— 否则会掉到 .sp-item 背景后面去 */
+  z-index: 1;
+}
+/* 悬停时按钮下面垫一层渐变片：从左（被压住的文字一侧）淡出、到按钮这侧铺实，
+   免得垃圾桶直接盖在时间列上、看着像文字被截断。 */
+.sp-del::before {
+  content: '';
+  position: absolute;
+  inset: 0 -6px 0 -18px;
+  border-radius: var(--ds-r-sm);
+  background: linear-gradient(
+    to right,
+    transparent 0%,
+    var(--ds-surface) 60%,
+    var(--ds-surface) 100%
+  );
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
 }
 .sp-item:hover .sp-del {
   opacity: 1;
+}
+.sp-item:hover .sp-del::before {
+  opacity: 0.92;
+}
+.sp-item.active .sp-del::before {
+  background: linear-gradient(
+    to right,
+    transparent 0%,
+    var(--ds-primary-bg) 60%,
+    var(--ds-primary-bg) 100%
+  );
 }
 .sp-del:hover {
   color: var(--ds-danger);

@@ -299,6 +299,16 @@ export interface SessionInfo {
   branch_count: number
   /** 会话总 token 消耗（输入+输出+缓存四项之和）。0 = 没拿到 usage。 */
   total_tokens: number
+  /** 输入侧分项（会话内求和），用来算缓存命中率。三者全 0 = 没发生过输入，显示 `—`。 */
+  input_tokens: number
+  cache_read_input_tokens: number
+  cache_creation_input_tokens: number
+  /**
+   * 内存态标记（不落库，每次请求现查）：
+   * `running` = loop 在跑；`live` = 内存里有运行时状态但没在跑；`null` = 都没有。
+   * `running` 优先 —— 能跑说明必然已在 live 里。
+   */
+  state: 'running' | 'live' | null
 }
 
 /** 会话级实时开关的当前值（内存态，重启回默认）。 */

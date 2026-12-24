@@ -32,10 +32,21 @@ pub struct SessionListItem {
     pub branch_count: i64,
     /// 会话总 token 消耗 = 四条 usage 字段之和。0 表示「没拿到 usage」，不是「没消耗」。
     pub total_tokens: i64,
+    /// 输入侧三个分项（会话内求和）。前端用它们算缓存命中率：
+    /// `cache_read / (input + cache_read + cache_creation)`，与 `UsageMeter.vue` 同口径。
+    /// 三者全 0 时前端显示 `—`（没发生过输入 ≠ 命中率 0）。
+    pub input_tokens: i64,
+    pub cache_read_input_tokens: i64,
+    pub cache_creation_input_tokens: i64,
     /// 绑定 SOP 的 `title`（文件里的正经名字）。`sop_name` 为空、或 SOP
     /// 加载失败 / 已被删时为空 —— 前端回落到 `sop_name` 显示。
     #[serde(default)]
     pub sop_title: Option<String>,
+    /// 内存态标记，二选一：`running`（loop 在跑，必然已在 live 里）/ `live`
+    /// （内存里有这个会话的运行时状态，但没在跑）/ `None`（都没有）。
+    /// 纯内存态，不落库，仓储不填 —— 由 API 层按 `RunManager` 现查。
+    #[serde(default)]
+    pub state: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

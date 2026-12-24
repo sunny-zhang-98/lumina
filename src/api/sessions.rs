@@ -53,6 +53,15 @@ pub(crate) async fn list_sessions(
                 .and_then(|s| s.spec.title.clone())
                 .filter(|t| !t.trim().is_empty());
         }
+        // 内存态：只看不建（`get` 不是 `load_or_create`，别为了列表把库全查一遍）。
+        // running 优先 —— 能跑说明必然已在 live 里。
+        it.state = if state.runs.get(&it.session.id).is_some() {
+            Some("running")
+        } else if state.runs.sessions.get(it.session.id).is_some() {
+            Some("live")
+        } else {
+            None
+        };
     }
 
     Ok(Json(items))

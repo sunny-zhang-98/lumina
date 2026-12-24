@@ -44,6 +44,9 @@ struct SessionStatsRow {
     step_id: Option<Uuid>,
     branch_count: i64,
     total_tokens: i64,
+    input_tokens: i64,
+    cache_read_input_tokens: i64,
+    cache_creation_input_tokens: i64,
 }
 
 /// `recent_workspaces` 的行类型（内部用，不对外导出）。
@@ -112,6 +115,32 @@ impl SessionRepository {
 
         // token 总和：四条 usage 相加后对整个 session 求和；没有消息时 SUM 为 NULL，用 COALESCE 转 0。
         let msg_col = |c: message::entity::Column| Expr::col((message::entity::Entity, c));
+
+        // 单列求和：命中率要的三个输入侧分项。（三条独立标量子查询，各自命中
+        // message.session_id 索引；不 JOIN 聚合一行，因为外层已经有 branch_count 子查询，
+        // 多表 JOIN 会让 SUM 被分支行放大。）
+        let col_sum = |c: message::entity::Column| {
+            scalar(
+                Query::select()
+                    .expr(
+                        Expr::expr(sea_orm::sea_query::Func::coalesce([
+                            sea_orm::sea_query::Func::sum(Expr::expr(msg_col(c))).into(),
+                            Expr::value(0).into(),
+                        ]))
+                        .cast_as(sea_orm::sea_query::Alias::new("BIGINT")),
+                    )
+                    .from(message::entity::Entity)
+                    .and_where(
+                        Expr::col((message::entity::Entity, message::entity::Column::SessionId))
+                            .eq(session_id.clone()),
+                    )
+                    .to_owned(),
+            )
+        };
+        let input_tokens = col_sum(message::entity::Column::InputTokens);
+        let cache_read_input_tokens = col_sum(message::entity::Column::CacheReadInputTokens);
+        let cache_creation_input_tokens = col_sum(message::entity::Column::CacheCreationInputTokens);
+
         let token_sum = scalar(
             Query::select()
                 .expr(
@@ -152,6 +181,15 @@ impl SessionRepository {
             .column(scol(entity::Column::StepId))
             .expr_as(branch_count, Alias::new("branch_count"))
             .expr_as(token_sum, Alias::new("total_tokens"))
+            .expr_as(input_tokens, Alias::new("input_tokens"))
+            .expr_as(
+                cache_read_input_tokens,
+                Alias::new("cache_read_input_tokens"),
+            )
+            .expr_as(
+                cache_creation_input_tokens,
+                Alias::new("cache_creation_input_tokens"),
+            )
             .from_as(entity::Entity, s.clone())
             .order_by(scol(entity::Column::UpdatedAt), Order::Desc)
             .to_owned();
@@ -177,8 +215,13 @@ impl SessionRepository {
                 },
                 branch_count: r.branch_count,
                 total_tokens: r.total_tokens,
+                input_tokens: r.input_tokens,
+                cache_read_input_tokens: r.cache_read_input_tokens,
+                cache_creation_input_tokens: r.cache_creation_input_tokens,
                 // 名字是 SOP 文件里的，仓储不碰注册表；由 API 层填。
                 sop_title: None,
+                // 内存态，仓储不知道，由 API 层按 RunManager 填。
+                state: None,
             })
             .collect())
     }
