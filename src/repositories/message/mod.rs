@@ -64,7 +64,7 @@ fn to_dto(m: entity::Model) -> MessageDto {
 pub async fn create_tool_call_pair(
     db: &DatabaseConnection,
     session_id: Uuid,
-    step_id: Uuid,
+    step_id: Option<Uuid>,
     tool_use_id: &str,
     tool: &str,
     params: &serde_json::Value,
@@ -87,7 +87,7 @@ pub async fn create_tool_call_pair(
         session_id,
         "assistant",
         &[use_block],
-        Some(step_id),
+        step_id,
         None,
         None,
         branch,
@@ -111,7 +111,7 @@ pub async fn create_tool_call_pair(
         session_id,
         "user",
         &[result_block],
-        Some(step_id),
+        step_id,
         None,
         None,
         branch,
@@ -262,24 +262,6 @@ pub async fn find_by_session(
     Ok(rows.into_iter().map(to_dto).collect())
 }
 
-/// 最近 N 条某工具的调用参数（从所有消息的 tool_use block 里捞）。
-///
-/// 策略用例的来源之一：用户/模型直接拿历史真实参数当测试输入。
-/// 只读 `content`，按消息时间倒序取够 `limit` 条就停。
-/// 最近 N 条某工具的调用参数（从所有消息的 tool_use block 里捞）。
-///
-/// 策略用例的来源之一：用户/模型直接拿历史真实参数当测试输入。
-pub async fn recent_tool_inputs(
-    db: &DatabaseConnection,
-    tool: &str,
-    limit: u64,
-) -> Result<Vec<serde_json::Value>, sea_orm::DbErr> {
-    Ok(recent_tool_calls(db, tool, limit)
-        .await?
-        .into_iter()
-        .map(|c| c.params)
-        .collect())
-}
 
 /// 一次历史工具调用：参数 + 上下文。
 pub struct ToolCallRecord {
@@ -534,4 +516,389 @@ pub async fn find_path(
     // 按时间重排（每段内部已有序，跨段拼接后可能因 created_at 相同而乱）。
     out.sort_by_key(|m| m.created_at);
     Ok(out)
+}
+
+/// 某节点上「每个工具 + 每组参数」被调过几次。**只按 `step_id` 聚合，不按会话**。
+///
+/// 节点 id 全局唯一，所以这就是「这份 SOP 的这个节点，历史上被调过几次」——
+/// 换会话也还在。含 AI 自己调的（`assistant` 消息里的 `tool_use`）：这种调用
+/// 同样说明这个动作在这节点上常用。
+///
+/// 数据源是 `messages` 的 `tool_use` 块，不落任何新字段、不写迁移 ——
+/// 计数是查询结果，不是状态。
+///
+/// SQLite 用 `json_each` 展开 `content` 数组再 `json_extract`。
+/// 结果按 `use_count` 降序；**参数按键序归一**（`{"a":1,"b":2}` 与
+/// `{"b":2,"a":1}` 算同一条），否则同一个调用会被拆成两行。
+pub async fn tool_usage(
+    db: &DatabaseConnection,
+    step_id: Uuid,
+) -> Result<Vec<ToolUsage>, sea_orm::DbErr> {
+    use sea_orm::{ConnectionTrait, FromQueryResult};
+
+    // `json_each` 是 SQLite 的表函数，sea-query 没有对应的构建器 ——
+    // 这里用 SQL 文本 + 绑定参数（不拼字符串）。只有 SQLite 一种后端（见 `AGENT.md`）。
+    //
+    // `step_id` 列里存的是 16 字节 BLOB（SeaORM 的 Uuid 落盘形态）。**不直接比 blob**：
+    // 绑 `Value::Bytes` 走 SeaORM → sqlx 的转换，实测在 SQLite 上对不上（一条也捞不到，
+    // 计数恒为 0）。改成把两边都转成大写十六进制再比 —— `hex()` 对 BLOB 和 TEXT 都适用，
+    // 绑定一个纯文本参数，不依赖任何驱动行为。
+    //
+    // `json_each` 遇到非法 JSON 会直接报错（malformed JSON），一条脏行就能炸掉整条查询。
+    // 必须在 `json_each` 的**参数**里防御 —— 放在 WHERE 里没用，FROM 阶段的 json_each
+    // 先于 WHERE 执行。非数组或非法 JSON 的行替换成 `[]`，让它展开出 0 行而不是报错。
+    let sql = r#"
+        SELECT
+            json_extract(block.value, '$.name')  AS tool,
+            json_extract(block.value, '$.input') AS params,
+            COUNT(*)                             AS use_count
+        FROM messages,
+             json_each(
+               CASE WHEN json_valid(messages.content)
+                     AND json_type(messages.content) = 'array'
+                    THEN messages.content
+                    ELSE '[]'
+               END
+             ) AS block
+        WHERE upper(hex(messages.step_id)) = ?
+          AND json_extract(block.value, '$.type') = 'tool_use'
+          AND json_extract(block.value, '$.name') IS NOT NULL
+        GROUP BY tool, params
+        ORDER BY use_count DESC
+    "#;
+
+    #[derive(Debug, FromQueryResult)]
+    struct Row {
+        tool: Option<String>,
+        params: Option<String>,
+        use_count: i64,
+    }
+
+    // UUID 的 16 字节 → 大写 hex（与 SQLite `hex()` 的输出一致，不带连字符）。
+    let hex_id: String = step_id
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect();
+
+    let stmt = sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        sql,
+        [hex_id.into()],
+    );
+    let rows = Row::find_by_statement(stmt).all(db).await?;
+
+    // 按 (工具, 归一化参数) 合并 —— 上面 GROUP BY 用的是原始 JSON 文本，
+    // 键序不同的两条会被分开算，这里归一次并再累加。
+    let mut merged: std::collections::HashMap<(String, String), (serde_json::Value, i64)> =
+        std::collections::HashMap::new();
+    for r in rows {
+        let Some(tool) = r.tool else { continue };
+        let params_text = r.params.unwrap_or_else(|| "{}".to_string());
+        let params: serde_json::Value =
+            serde_json::from_str(&params_text).unwrap_or(serde_json::Value::Null);
+        let key = (tool.clone(), canonical_json(&params));
+        let e = merged.entry(key).or_insert((params, 0));
+        e.1 += r.use_count;
+    }
+
+    let mut out: Vec<ToolUsage> = merged
+        .into_iter()
+        .map(|((tool, _), (params, use_count))| ToolUsage {
+            tool,
+            params,
+            use_count,
+        })
+        .collect();
+    // 次数大的在前；次数相同按工具名、参数文本排，保证顺序稳定（不然面板
+    // 每次打开顺序都不一样）。
+    out.sort_by(|a, b| {
+        b.use_count
+            .cmp(&a.use_count)
+            .then_with(|| a.tool.cmp(&b.tool))
+            .then_with(|| canonical_json(&a.params).cmp(&canonical_json(&b.params)))
+    });
+    Ok(out)
+}
+
+/// 「这个节点上这个工具，配这组参数」被调过几次。
+#[derive(Debug, Clone)]
+pub struct ToolUsage {
+    /// 工具内部名（消息里存的就是发给 LLM 的 API 名，多数与内部名只差 `.`/`_`）。
+    pub tool: String,
+    pub params: serde_json::Value,
+    pub use_count: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 建一个只有 `messages` 的最小内存库。
+    ///
+    /// `step_id` 列的类型照真实迁移写 —— `.uuid()` 在 SQLite 上落成 16 字节 BLOB，
+    /// 这正是 `tool_usage` 里要处理的那个坑。
+    async fn mem_db() -> sea_orm::DatabaseConnection {
+        use sea_orm::ConnectionTrait;
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("memory db");
+        db.execute_unprepared(
+            r#"
+            CREATE TABLE messages (
+                id          BLOB NOT NULL PRIMARY KEY,
+                session_id  BLOB NOT NULL,
+                role        TEXT NOT NULL,
+                content     TEXT NOT NULL,
+                step_id     BLOB,
+                model_id    TEXT,
+                created_at  TEXT NOT NULL,
+                input_tokens INTEGER NOT NULL DEFAULT 0,
+                output_tokens INTEGER NOT NULL DEFAULT 0,
+                cache_read_input_tokens INTEGER NOT NULL DEFAULT 0,
+                cache_creation_input_tokens INTEGER NOT NULL DEFAULT 0,
+                action      TEXT,
+                summarize_text TEXT,
+                branch      BLOB
+            )
+            "#,
+        )
+        .await
+        .expect("create messages");
+        db
+    }
+
+    /// 插一条 message。`content` 按 `Json` 落（SeaORM 的 `Json` 在 SQLite 上是 TEXT）。
+    async fn insert_msg(
+        db: &sea_orm::DatabaseConnection,
+        session_id: Uuid,
+        role: &str,
+        content: serde_json::Value,
+        step_id: Option<Uuid>,
+    ) {
+        use sea_orm::{ConnectionTrait, Statement};
+        let stmt = Statement::from_sql_and_values(
+            sea_orm::DbBackend::Sqlite,
+            "INSERT INTO messages (id, session_id, role, content, step_id, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                Uuid::new_v4().into(),
+                session_id.into(),
+                role.to_string().into(),
+                content.to_string().into(),
+                step_id.map(Into::into).unwrap_or(sea_orm::Value::Uuid(None)),
+                chrono::Utc::now().to_rfc3339().into(),
+            ],
+        );
+        db.execute(stmt).await.expect("insert message");
+    }
+
+    /// 一个 `tool_use` 块。
+    fn tool_use(name: &str, input: serde_json::Value) -> serde_json::Value {
+        json!([{ "type": "tool_use", "id": Uuid::new_v4().to_string(), "name": name, "input": input }])
+    }
+
+    // 测什么：同一节点上同一工具同一参数被调两次，聚合出 2。
+    // 期望：一条记录，`use_count == 2`，`params` 原样。
+    #[tokio::test]
+    async fn aggregates_tool_use_by_step_and_params() {
+        let db = mem_db().await;
+        let session = Uuid::new_v4();
+        let step = Uuid::new_v4();
+
+        insert_msg(&db, session, "assistant", tool_use("fs_list_dir", json!({"path":"."})), Some(step)).await;
+        insert_msg(&db, session, "assistant", tool_use("fs_list_dir", json!({"path":"."})), Some(step)).await;
+
+        let rows = tool_usage(&db, step).await.unwrap();
+        assert_eq!(rows.len(), 1, "两次同样的调用应合成一条: {rows:?}");
+        assert_eq!(rows[0].tool, "fs_list_dir");
+        assert_eq!(rows[0].use_count, 2);
+        assert_eq!(rows[0].params, json!({"path":"."}));
+    }
+
+    // 测什么：**只按 step_id 过滤，不按 session_id** —— 换个会话还该数得到。
+    #[tokio::test]
+    async fn counts_span_sessions() {
+        let db = mem_db().await;
+        let (s1, s2) = (Uuid::new_v4(), Uuid::new_v4());
+        let step = Uuid::new_v4();
+
+        insert_msg(&db, s1, "assistant", tool_use("fs_list_dir", json!({"path":"."})), Some(step)).await;
+        insert_msg(&db, s2, "assistant", tool_use("fs_list_dir", json!({"path":"."})), Some(step)).await;
+
+        let rows = tool_usage(&db, step).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].use_count, 2, "跨会话共享计数");
+    }
+
+    // 测什么：参数键序不同算同一条（`{"a":1,"b":2}` == `{"b":2,"a":1}`）。
+    #[tokio::test]
+    async fn params_are_key_order_agnostic() {
+        let db = mem_db().await;
+        let session = Uuid::new_v4();
+        let step = Uuid::new_v4();
+
+        insert_msg(&db, session, "assistant", tool_use("fs_edit_file", json!({"path":"a","old_string":"x"})), Some(step)).await;
+        insert_msg(&db, session, "assistant", tool_use("fs_edit_file", json!({"old_string":"x","path":"a"})), Some(step)).await;
+
+        let rows = tool_usage(&db, step).await.unwrap();
+        assert_eq!(rows.len(), 1, "键序不同应归并成一条: {rows:?}");
+        assert_eq!(rows[0].use_count, 2);
+    }
+
+    // 测什么：按使用次数降序；次数相同用工具名兜底排序（面板顺序要稳定）。
+    #[tokio::test]
+    async fn sorts_by_use_count_desc() {
+        let db = mem_db().await;
+        let session = Uuid::new_v4();
+        let step = Uuid::new_v4();
+
+        insert_msg(&db, session, "assistant", tool_use("a_tool", json!({})), Some(step)).await;
+        insert_msg(&db, session, "assistant", tool_use("b_tool", json!({})), Some(step)).await;
+        insert_msg(&db, session, "assistant", tool_use("b_tool", json!({})), Some(step)).await;
+
+        let rows = tool_usage(&db, step).await.unwrap();
+        assert_eq!(rows[0].tool, "b_tool");
+        assert_eq!(rows[0].use_count, 2);
+        assert_eq!(rows[1].tool, "a_tool");
+    }
+
+    // 测什么：别的节点上的调用不算进来；`step_id IS NULL` 的也不算。
+    #[tokio::test]
+    async fn ignores_other_steps_and_null_step() {
+        let db = mem_db().await;
+        let session = Uuid::new_v4();
+        let (step, other) = (Uuid::new_v4(), Uuid::new_v4());
+
+        insert_msg(&db, session, "assistant", tool_use("fs_list_dir", json!({"path":"."})), Some(step)).await;
+        insert_msg(&db, session, "assistant", tool_use("fs_list_dir", json!({"path":"."})), Some(other)).await;
+        insert_msg(&db, session, "assistant", tool_use("fs_list_dir", json!({"path":"."})), None).await;
+
+        let rows = tool_usage(&db, step).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].use_count, 1);
+    }
+
+    // 测什么：没有 `tool_use` 的消息（纯文本）不产生记录，也不报错。
+    #[tokio::test]
+    async fn ignores_non_tool_use_content() {
+        let db = mem_db().await;
+        let session = Uuid::new_v4();
+        let step = Uuid::new_v4();
+
+        insert_msg(&db, session, "user", json!([{ "type": "text", "text": "hi" }]), Some(step)).await;
+
+        let rows = tool_usage(&db, step).await.unwrap();
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
+    // 测什么：`tool_usage` 绑进去的参数能命中 —— 真实库里的 `step_id` 是 SeaORM
+    // 写下的 BLOB，这里用 `create` 那条路写（`Set(Option<Uuid>)`），而不是手插 SQL。
+    #[tokio::test]
+    async fn finds_rows_written_by_sea_orm_uuid_type() {
+        let db = mem_db().await;
+        let session = Uuid::new_v4();
+        let step = Uuid::new_v4();
+
+        // 用实体 API 写 —— 走的就是线上那条路，`step_id` 序列化成 BLOB。
+        use sea_orm::{ActiveModelTrait, Set};
+        let am = entity::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            session_id: Set(session),
+            role: Set("assistant".to_string()),
+            content: Set(tool_use("fs_list_dir", json!({"path":"."}))),
+            step_id: Set(Some(step)),
+            created_at: Set(chrono::Utc::now().into()),
+            ..Default::default()
+        };
+        am.insert(&db).await.expect("insert via entity");
+
+        let rows = tool_usage(&db, step).await.unwrap();
+        assert_eq!(rows.len(), 1, "实体写入的 step_id 必须能查到: {rows:?}");
+        assert_eq!(rows[0].tool, "fs_list_dir");
+        assert_eq!(rows[0].use_count, 1);
+    }
+
+    // 测什么：`content` 里混进非法 JSON（历史脏数据）时，`json_each` 会报错。
+    // 期望：不炸掉整条查询 —— 要么过滤掉脏行，要么错误能被观察到（而不是被吞成 0 行）。
+    #[tokio::test]
+    async fn survives_malformed_content() {
+        let db = mem_db().await;
+        let session = Uuid::new_v4();
+        let step = Uuid::new_v4();
+
+        insert_msg(&db, session, "assistant", tool_use("fs_list_dir", json!({"path":"."})), Some(step)).await;
+
+        // 插一条 content 不是 JSON 数组的脏行（`json_each` 对非数组/非法 JSON 会报错）
+        use sea_orm::{ConnectionTrait, Statement};
+        let stmt = Statement::from_sql_and_values(
+            sea_orm::DbBackend::Sqlite,
+            "INSERT INTO messages (id, session_id, role, content, step_id, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                Uuid::new_v4().into(),
+                session.into(),
+                "assistant".to_string().into(),
+                "not-json".to_string().into(),
+                sea_orm::Value::Uuid(Some(Box::new(step))),
+                chrono::Utc::now().to_rfc3339().into(),
+            ],
+        );
+        db.execute(stmt).await.expect("insert dirty row");
+
+        let result = tool_usage(&db, step).await;
+        match result {
+            Ok(rows) => {
+                assert_eq!(rows.len(), 1, "脏行不该让合法行也消失: {rows:?}");
+                assert_eq!(rows[0].tool, "fs_list_dir");
+            }
+            Err(e) => {
+                // 当前实现会走到这里 —— 这个测试的目的就是把这个错误暴露出来。
+                panic!("tool_usage 被脏行炸掉了：{e}。应在 SQL 里过滤 json_valid(content)");
+            }
+        }
+    }
+
+    // 测什么：`canonical_json` 把对象键排好序，数组保持原序。
+    #[test]
+    fn canonical_json_sorts_object_keys() {
+        assert_eq!(
+            canonical_json(&json!({"b": 2, "a": 1})),
+            canonical_json(&json!({"a": 1, "b": 2}))
+        );
+        assert_ne!(
+            canonical_json(&json!([1, 2])),
+            canonical_json(&json!([2, 1]))
+        );
+        assert_eq!(canonical_json(&json!({"a": {"z": 1, "y": 2}})), r#"{"a":{"y":2,"z":1}}"#);
+    }
+}
+
+/// JSON 的规范化文本形式：**对象键按字典序**排，其余保持。
+///
+/// 只用来做「两个参数算不算同一组」的比较与归并，不写回任何地方。
+fn canonical_json(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Object(m) => {
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            let inner: Vec<String> = keys
+                .into_iter()
+                .map(|k| {
+                    format!(
+                        "{}:{}",
+                        serde_json::Value::String(k.clone()),
+                        canonical_json(&m[k])
+                    )
+                })
+                .collect();
+            format!("{{{}}}", inner.join(","))
+        }
+        serde_json::Value::Array(a) => {
+            let inner: Vec<String> = a.iter().map(canonical_json).collect();
+            format!("[{}]", inner.join(","))
+        }
+        other => other.to_string(),
+    }
 }

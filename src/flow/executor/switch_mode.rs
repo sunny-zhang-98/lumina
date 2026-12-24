@@ -72,7 +72,7 @@ impl StepExecutor for SwitchModeExecutor {
         if let Err(e) = super::call_tool_once(
             state,
             session_id,
-            step.id,
+            Some(step.id),
             "flow.get_mode",
             serde_json::json!({}),
         )

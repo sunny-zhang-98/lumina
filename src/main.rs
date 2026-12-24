@@ -485,6 +485,8 @@ async fn main() {
         )
         .route("/api/assets/{id}", get(api::assets::get_asset))
         .route("/api/tools", get(api::tools::list_tools))
+        .route("/api/tools/run", axum::routing::post(api::tools::run_tool))
+        .route("/api/tools/suggest", get(api::tools::suggest_tools))
         .route("/api/plugins", get(api::plugins::list_plugins))
         .route(
             "/api/plugins/{plugin_id}",
@@ -526,6 +528,10 @@ async fn main() {
             axum::routing::patch(api::sops::patch_policies),
         )
         .route(
+            "/api/sops/{name}/apply-after",
+            axum::routing::post(api::sops::apply_after),
+        )
+        .route(
             "/api/lua-tools",
             get(api::lua_tools::list).post(api::lua_tools::create),
         )
@@ -544,6 +550,10 @@ async fn main() {
         .route(
             "/api/sessions/{id}/trust-level",
             put(api::sessions::set_trust_level),
+        )
+        .route(
+            "/api/sessions/{id}/workspace-root",
+            put(api::sessions::set_workspace_root),
         )
         .route("/api/sessions/{id}/live", patch(api::sessions::set_live))
         // 选工作目录用的只读目录浏览。**不受会话沙箱限制** —— 选目录的时候

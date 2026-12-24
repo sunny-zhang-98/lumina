@@ -146,7 +146,7 @@ pub async fn mine(
     use sea_orm::FromQueryResult;
 
     let kw = q.trim();
-    if kw.is_empty() || limit == 0 {
+    if limit == 0 {
         return Ok(Vec::new());
     }
 
@@ -163,21 +163,24 @@ pub async fn mine(
     }
     let first_text = first_text_sqlite;
 
-    // 内层：从消息里取出正文，过滤 user + 关键字 + 排除已存指令。
-    let inner = Query::select()
+    // 内层：从消息里取出正文，过滤 user + 关键字（空关键字不过滤，按频取前 N）
+    // + 排除已存指令。
+    let mut inner = Query::select()
         .expr_as(first_text(), Alias::new("text"))
         .from(message::Entity)
         .and_where(Expr::col(message::Column::Role).eq("user"))
-        .and_where(first_text().like(format!("%{}%", kw)))
-        .and_where(
-            first_text().not_in_subquery(
-                Query::select()
-                    .expr(Expr::col((Entity, Column::Content)))
-                    .from(Entity)
-                    .take(),
-            ),
-        )
         .to_owned();
+    if !kw.is_empty() {
+        inner.and_where(first_text().like(format!("%{}%", kw)));
+    }
+    inner.and_where(
+        first_text().not_in_subquery(
+            Query::select()
+                .expr(Expr::col((Entity, Column::Content)))
+                .from(Entity)
+                .take(),
+        ),
+    );
 
     let cte = CommonTableExpression::new()
         .query(inner)

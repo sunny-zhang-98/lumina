@@ -91,9 +91,8 @@ pub(crate) struct Body {
 pub(crate) async fn suggest(State(state): State<Arc<AppState>>, Query(q): Query<ListQuery>) -> R {
     let limit = q.limit.unwrap_or(10).min(200) as usize;
     let kw = q.q.trim().to_string();
-    if kw.is_empty() {
-        return Ok(Json(serde_json::json!([])));
-    }
+    // 空关键字也列：`list` 空关键字返回全部已存指令，历史补位被 `mine`
+    // 自己的 `kw.is_empty()` 挡掉。敲 `#` 还没输字也能直接看到列表。
 
     let rows = instruction::list(&sea(&state), &kw, Sort::Count, Order::Desc, limit as u64)
         .await

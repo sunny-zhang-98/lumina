@@ -9,7 +9,7 @@
  * `passive: true` 给纯展示浮层（键位表）用：照常拦按键，但不参与作用域过滤。
  */
 import { watch, type Ref } from 'vue'
-import { useCommands } from '@/composables/useCommands'
+import { useCommands, cmd } from '@/composables/useCommands'
 
 export function useModal(
   visible: Ref<boolean>,

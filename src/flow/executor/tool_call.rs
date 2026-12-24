@@ -49,7 +49,8 @@ impl StepExecutor for ToolCallExecutor {
             params
         };
 
-        crate::flow::executor::call_tool_once(state, session_id, step.id, &tool, params).await?;
+        crate::flow::executor::call_tool_once(state, session_id, Some(step.id), &tool, params)
+            .await?;
         Ok(step.next.clone())
     }
 }

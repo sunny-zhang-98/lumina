@@ -320,14 +320,6 @@ export interface SessionLive {
   model_id: string | null
   /** 当前工作模式。`null` = 没配，元工具间接调用一律不放行。 */
   mode_id: string | null
-  /**
-   * 本会话的工作目录。`null` = 没设 → **本机工具（`fs.*` / `fs.run_command`）
-   * 全部不可用**，模型调用它们会收到 `NO_WORKSPACE`。
-   *
-   * 存的是用户原样输入的路径，不是 canonicalize 之后的值 ——
-   * 目录可能是符号链接，改了指向下次就跟着变。
-   */
-  workspace_root: string | null
 }
 
 export interface SessionDetail {
@@ -352,6 +344,11 @@ export interface SessionDetail {
    * 别用 `?? 3` 之外的方式抹平。
    */
   trust_level: number | null
+  /**
+   * 本会话的工作目录。`null` = 没设 → **本机工具（`fs.*` / `fs.run_command`）
+   * 全部不可用**，模型调用它们会收到 `NO_WORKSPACE`。
+   */
+  workspace_root: string | null
   /** 实时开关当前值，刷新页面后用它恢复界面状态 */
   live: SessionLive
 }
@@ -414,6 +411,24 @@ export async function setSessionLive(
     body: JSON.stringify(patch),
   })
   if (!resp.ok) throw await errorFrom(resp, 'Failed to set session live')
+  return resp.json()
+}
+
+/**
+ * 设置会话的工作目录。`root` 传 `null` = 清空（本机工具全部不可用）。
+ *
+ * 和 `setTrustLevel` 一样是独立属性，不走 `setSessionLive`。
+ */
+export async function setWorkspaceRoot(
+  sessionId: string,
+  root: string | null,
+): Promise<{ ok: boolean; workspace_root: string | null }> {
+  const resp = await fetch(`/api/sessions/${sessionId}/workspace-root`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(root),
+  })
+  if (!resp.ok) throw await errorFrom(resp, 'Failed to set workspace root')
   return resp.json()
 }
 

@@ -11,7 +11,7 @@
  * - 运行态：拉 `/api/flows/state/:sid`，停在 user_talk 节点时给出下游卡片
  */
 import { computed, ref, watch } from 'vue'
-import { useCommands } from '@/composables/useCommands'
+import { useCommands, cmd } from '@/composables/useCommands'
 import { useModal } from '@/composables/useModalScope'
 import * as flowApi from '@/api/flow'
 import type { FlowChoice, FlowRuntimeState } from '@/api/flow'
@@ -71,7 +71,8 @@ export function useFlowEditor() {
    * 停在中间节点（`send_command` / `switch_mode`）却说不出为什么没卡片时，
    * 给一句能看懂的话。没有这个，界面就是「什么都没了」，跟卡死没区别。
    *
-   * 「走到底」不在这里报：后端会给一张「回到起点」的卡片，那本身就是提示。
+   * 「走到底」不在这里报：无下游时流程停在原地，`user_talk` 也返回 null ——
+   * 这就是它的正常结束态，没有「回到起点」卡片（要重来走 `/` 面板的那一项）。
    */
   const flowHint = computed<string | null>(() => {
     const s = flowState.value
@@ -94,16 +95,14 @@ export function useFlowEditor() {
 
   useModal(showDialog, { id: 'flow.escape', desc: '关闭流程编排' })
 
-  register({
-    id: 'chat.openFlow',
-    keys: ['f'],
-    scope: 'chat',
-    desc: '编辑当前 SOP 的流程',
-    when: () => !showDialog.value,
-    run: () => {
-      showDialog.value = true
-    },
-  })
+  register(
+    cmd('chat.openFlow', ['f'], 'chat', '编辑当前 SOP 的流程')(
+      () => !showDialog.value,
+      () => {
+        showDialog.value = true
+      },
+    ),
+  )
 
   async function refreshFlowState(sid: string | null): Promise<void> {
     if (!sid) {

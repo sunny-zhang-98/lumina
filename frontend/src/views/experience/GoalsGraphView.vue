@@ -24,7 +24,7 @@ import {
   outermostVisible,
   type Size,
 } from '@/composables/goalGraph'
-import { useCommands } from '@/composables/useCommands'
+import { useCommands, cmd } from '@/composables/useCommands'
 import { useModal } from '@/composables/useModalScope'
 import GoalNode from '@/components/goals/GoalNode.vue'
 import GoalModal from '@/components/goals/GoalModal.vue'
@@ -542,134 +542,71 @@ onMounted(load)
 /** 快捷键：g 新目标、a 新行动（弹窗带上当前选中的目标）。 */
 const { register: registerCommands } = useCommands()
 registerCommands(
-  { id: 'exp.newGoal', keys: ['g'], scope: 'chat', desc: '新建目标', run: () => openGoalModal() },
-  { id: 'exp.reload', keys: ['r'], scope: 'chat', desc: '重载目标图', run: () => void load() },
-  {
-    id: 'exp.fit',
-    keys: ['0'],
-    scope: 'chat',
-    desc: '适应视图',
-    run: () => fitView({ padding: 0.1, duration: 300 }),
-  },
-  {
-    id: 'exp.detail',
-    keys: ['i'],
-    scope: 'chat',
-    desc: '打开选中目标详情',
-    when: () => selectedGoalId.value !== null,
-    run: () => {
+  cmd('exp.newGoal', ['g'], 'chat', '新建目标')(() => true, () => openGoalModal()),
+  cmd('exp.reload', ['r'], 'chat', '重载目标图')(() => true, () => void load()),
+  cmd('exp.fit', ['0'], 'chat', '适应视图')(
+    () => true,
+    () => fitView({ padding: 0.1, duration: 300 }),
+  ),
+  cmd('exp.detail', ['i'], 'chat', '打开选中目标详情')(
+    () => selectedGoalId.value !== null,
+    () => {
       const id = selectedGoalId.value
       if (id === null) return
       const g = graph.value?.goals.find((x) => x.id === id)
       if (g) openGoalModal(g)
     },
-  },
-  {
-    id: 'exp.enterSub',
-    keys: ['Enter'],
-    scope: 'chat',
-    desc: '进入选中目标的子层',
-    when: () => {
+  ),
+  cmd('exp.enterSub', ['Enter'], 'chat', '进入选中目标的子层')(
+    () => {
       const id = selectedGoalId.value
       return id !== null && (graph.value?.goals.find((x) => x.id === id)?.child_count ?? 0) > 0
     },
-    run: () => {
+    () => {
       const id = selectedGoalId.value
       if (id !== null) void enterSubgraph(id)
     },
-  },
-  {
-    id: 'exp.moveNext',
-    keys: ['j'],
-    scope: 'chat',
-    desc: '选中下一个目标',
-    when: () => selectedGoalId.value !== null,
-    run: () => moveSelection('down'),
-  },
-  {
-    id: 'exp.movePrev',
-    keys: ['k'],
-    scope: 'chat',
-    desc: '选中上一个目标',
-    when: () => selectedGoalId.value !== null,
-    run: () => moveSelection('up'),
-  },
-  {
-    id: 'exp.moveLeft',
-    keys: ['h'],
-    scope: 'chat',
-    desc: '选中左侧目标',
-    when: () => selectedGoalId.value !== null,
-    run: () => moveSelection('left'),
-  },
-  {
-    id: 'exp.moveRight',
-    keys: ['l'],
-    scope: 'chat',
-    desc: '选中右侧目标',
-    when: () => selectedGoalId.value !== null,
-    run: () => moveSelection('right'),
-  },
-  {
-    id: 'exp.search',
-    keys: ['/'],
-    scope: 'chat',
-    desc: '搜索目标',
-    run: () => {
-      searchOpen.value = true
-    },
-  },
-  {
-    id: 'exp.relayout',
-    keys: ['a'],
-    scope: 'chat',
-    desc: '重新自动布局',
-    run: () => void relayout(),
-  },
-  {
-    id: 'exp.hideDone',
-    keys: ['d'],
-    scope: 'chat',
-    desc: '隐藏/显示已完成目标',
-    run: () => {
-      hideDoneGoals.value = !hideDoneGoals.value
-      void relayout()
-    },
-  },
-  {
-    id: 'exp.toggleView',
-    keys: ['v'],
-    scope: 'chat',
-    desc: '切换 图/列表/可执行 视图',
-    run: () => cycleViewMode(),
-  },
-  {
-    id: 'exp.toggleCollapse',
-    keys: ['e'],
-    scope: 'chat',
-    desc: '折叠/展开选中目标',
-    when: () => selectedGoalId.value !== null,
-    run: () => {
+  ),
+  cmd('exp.moveNext', ['j'], 'chat', '选中下一个目标')(
+    () => selectedGoalId.value !== null,
+    () => moveSelection('down'),
+  ),
+  cmd('exp.movePrev', ['k'], 'chat', '选中上一个目标')(
+    () => selectedGoalId.value !== null,
+    () => moveSelection('up'),
+  ),
+  cmd('exp.moveLeft', ['h'], 'chat', '选中左侧目标')(
+    () => selectedGoalId.value !== null,
+    () => moveSelection('left'),
+  ),
+  cmd('exp.moveRight', ['l'], 'chat', '选中右侧目标')(
+    () => selectedGoalId.value !== null,
+    () => moveSelection('right'),
+  ),
+  cmd('exp.search', ['/'], 'chat', '搜索目标')(() => true, () => {
+    searchOpen.value = true
+  }),
+  cmd('exp.relayout', ['a'], 'chat', '重新自动布局')(() => true, () => void relayout()),
+  cmd('exp.hideDone', ['d'], 'chat', '隐藏/显示已完成目标')(() => true, () => {
+    hideDoneGoals.value = !hideDoneGoals.value
+    void relayout()
+  }),
+  cmd('exp.toggleView', ['v'], 'chat', '切换 图/列表/可执行 视图')(() => true, () => cycleViewMode()),
+  cmd('exp.toggleCollapse', ['e'], 'chat', '折叠/展开选中目标')(
+    () => selectedGoalId.value !== null,
+    () => {
       if (selectedGoalId.value !== null) void toggleCollapse(selectedGoalId.value)
     },
-  },
-  {
-    id: 'exp.focus',
-    keys: ['f'],
-    scope: 'chat',
-    desc: '专注选中目标及其依赖',
-    when: () => selectedGoalId.value !== null || focusGoalId.value !== null,
-    run: () => {
+  ),
+  cmd('exp.focus', ['f'], 'chat', '专注选中目标及其依赖')(
+    () => selectedGoalId.value !== null || focusGoalId.value !== null,
+    () => {
       void setFocus(selectedGoalId.value)
     },
-  },
-  {
-    id: 'exp.deselect',
-    keys: ['Escape'],
-    scope: 'chat',
-    desc: '取消选中目标 / 返回上一层',
-    when: () => selectedGoalId.value !== null || focusGoalId.value !== null || currentParentId.value !== null,
-    run: () => {
+  ),
+  cmd('exp.deselect', ['Escape'], 'chat', '取消选中目标 / 返回上一层')(
+    () => selectedGoalId.value !== null || focusGoalId.value !== null || currentParentId.value !== null,
+    () => {
       // 有选中/专注先清掉，否则退回上一层
       if (selectedGoalId.value !== null || focusGoalId.value !== null) {
         selectedGoalId.value = null
@@ -678,7 +615,7 @@ registerCommands(
       }
       void goUp()
     },
-  },
+  ),
 )
 </script>
 

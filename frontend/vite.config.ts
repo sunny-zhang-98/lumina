@@ -15,7 +15,7 @@ import { compression } from 'vite-plugin-compression2'
  *
  * 后端 `rust-embed` 会把 `frontend/dist` 整个嵌进二进制，原文件 + .gz 两份
  * 会白占一倍体积。删掉原文件后，handler 只取 `.gz` 并按 Content-Encoding
- * 下发，浏览器透明解压��图片/字体没有 `.gz`，不会被删，原样内嵌。
+ * 下发，浏览器透明解压图片/字体没有 `.gz`，不会被删，原样内嵌。
  *
  * 放在 `closeBundle`：此时 compression 插件已写完所有 `.gz`。
  */
@@ -77,7 +77,9 @@ export default defineConfig({
     host: '0.0.0.0',
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:2663',
+        // 后端地址。默认连开发端口 2666；要连别的用 `--` 的 env 覆盖：
+        //   VITE_API_TARGET=http://127.0.0.1:2663 pnpm dev
+        target: process.env.VITE_API_TARGET ?? 'http://127.0.0.1:2666',
         // `/api/ws` 也在 /api 下，但它是 WebSocket 升级请求 —— 不打开 ws
         // 就只会走普通 HTTP 代理，握手必然失败（浏览器报 closed before
         // the connection is established），前端一个帧都收不到。

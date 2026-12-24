@@ -8,7 +8,7 @@ mod env;
 mod r#loop;
 mod message;
 pub(crate) mod round_policy;
-mod tool_exec;
+pub(crate) mod tool_exec;
 
 pub use turn::{start_turn, TurnRequest};
 

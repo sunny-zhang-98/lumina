@@ -1,7 +1,7 @@
 // 语音输入的状态机：空闲 → 录音 → 转写 → 空闲。
 //
 // 只管**录音和上传**，不管录出来的文字往哪儿塞 —— 那是调用方的事
-// （ChatView 把它写进 `inputText`）。和 `useInstructionMode` 同一个分工：
+// （ChatView 把它写进 `inputText`）。和 `useCompletion` 同一个分工：
 // composable 持状态和副作用，视图只做接线。
 //
 // 刻意不引第三方录音库：`getUserMedia` + `MediaRecorder` 是浏览器原生能力，

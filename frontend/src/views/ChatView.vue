@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch} from 'vue'
+import {computed, onBeforeUnmount, onMounted, provide, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {
-  abortRun,
   approveTool,
   type Branch,
   type ContextEntry,
@@ -23,18 +22,16 @@ import {
   type Message,
   type MessageAction,
   type PluginInfo,
-  postMessage,
   type Provider,
   type Role,
-  uploadAsset,
   setActiveBranch,
   setMessageAction,
   setMessageActions,
   setTrustLevel,
+  setWorkspaceRoot,
   setSessionLive,
   type SessionLive,
   setWindows,
-  startRun,
   type SopItem,
   type TokenUsage,
   type ToolDef,
@@ -43,16 +40,16 @@ import {
   type TrustSpec,
 } from '@/api/chat'
 import { useFlowEditor } from '@/composables/useFlowEditor'
+import { provideChatCore } from '@/composables/useChatCore'
 import FlowDialog from '@/components/flow/FlowDialog.vue'
 import WorkModeEditorDialog from '@/components/WorkModeEditorDialog.vue'
-import {plainBlock} from '@/utils/markdown'
 import {toUiMessages} from '@/utils/messageShape'
 import {AgentSocket} from '@/api/socket/connection'
 import {agentEvents} from '@/api/socket/agentEvents'
 import {bus} from '@/api/bus'
 import {ChatSessions} from '@/api/chatSessions'
 import {runStateToMessages} from '@/api/runStateToMessage'
-import {useCommands} from '@/composables/useCommands'
+import { useCommands, cmd } from '@/composables/useCommands'
 import RoleSettingsDialog from '@/components/RoleSettingsDialog.vue'
 import SessionPanel from '@/components/SessionPanel.vue'
 import { getSop } from '@/api/flow'
@@ -63,15 +60,11 @@ import MessageNav from '@/components/MessageNav.vue'
 import MessageItem from '@/components/MessageItem.vue'
 import BranchSwitcher from '@/components/BranchSwitcher.vue'
 import ContextDigestItem from '@/components/ContextDigestItem.vue'
-import ModelSelector from '@/components/ModelSelector.vue'
 import WorkspacePicker from '@/components/WorkspacePicker.vue'
 import ToolPreviewModal from '@/components/ToolPreviewModal.vue'
-import InstructionPanel from '@/components/InstructionPanel.vue'
-import VoiceWave from '@/components/VoiceWave.vue'
-import {useInstructionMode} from '@/composables/useInstructionMode'
-import {useVoiceInput} from '@/composables/useVoiceInput'
+import ControlPanel from '@/components/input/ControlPanel.vue'
 import {useChatScroll} from '@/composables/useChatScroll'
-import {createInstruction} from '@/api/instructions'
+import {provideControlBar, type ControlBarContext} from '@/composables/useChatUi'
 import {playSound, preloadSounds, setSoundEnabled, soundEnabled, muteSound, unmuteSound} from '@/utils/sound'
 import {ElMessage} from 'element-plus'
 import {ElDialog} from 'element-plus'
@@ -79,85 +72,7 @@ import {ElDialog} from 'element-plus'
 // ── Shared state ────────────────────────────────────────────────────────────
 
 const messages = ref<Message[]>([])
-const inputText = ref('')
 const sessionId = ref<string | null>(null)
-
-/**
- * 待发送的图片。
- *
- * 选好就**立刻上传**拿到 asset_id，发送时只带 id（见 `sendMessage`）。
- * 这样发送这一下是纯 JSON，不会因为几张图而卡在 multipart 上传上；
- * 用户在等待时也能先删掉不想要的。
- */
-const pendingImages = ref<Array<{
-  assetId: string
-  mediaType: string
-  width: number
-  height: number
-  /** 上传中的本地预览 URL；上传完成后仍用它显示，省一次取回。 */
-  previewUrl: string
-}>>([])
-/** 上传中：期间禁用发送，避免发出「有图但图还没传完」的消息。 */
-const uploadingImages = ref(0)
-
-/** 选定 / 粘贴 / 拖进来的文件 → 上传 → 进待发列表。 */
-async function addImages(files: File[]): Promise<void> {
-  const images = files.filter(f => f.type.startsWith('image/'))
-  if (images.length === 0) return
-  uploadingImages.value += images.length
-  try {
-    for (const f of images) {
-      try {
-        const asset = await uploadAsset(f)
-        pendingImages.value.push({
-          assetId: asset.asset_id,
-          mediaType: asset.media_type,
-          width: asset.width,
-          height: asset.height,
-          previewUrl: URL.createObjectURL(f),
-        })
-      } catch (e) {
-        ElMessage.error(`图片上传失败：${e instanceof Error ? e.message : String(e)}`)
-      } finally {
-        uploadingImages.value -= 1
-      }
-    }
-  } finally {
-    if (uploadingImages.value < 0) uploadingImages.value = 0
-  }
-}
-
-/** 从待发列表移除，并释放本地预览 URL。 */
-function removePendingImage(i: number): void {
-  const item = pendingImages.value[i]
-  if (item) URL.revokeObjectURL(item.previewUrl)
-  pendingImages.value.splice(i, 1)
-}
-
-/** 粘贴图片直接变成附件（截图后 Ctrl+V 是最常见的路径）。 */
-function onPaste(e: ClipboardEvent): void {
-  const files = Array.from(e.clipboardData?.files ?? [])
-  if (files.some(f => f.type.startsWith('image/'))) {
-    e.preventDefault()
-    void addImages(files)
-  }
-}
-
-/** 拖拽落进输入区。 */
-function onDrop(e: DragEvent): void {
-  const files = Array.from(e.dataTransfer?.files ?? [])
-  if (files.some(f => f.type.startsWith('image/'))) {
-    e.preventDefault()
-    void addImages(files)
-  }
-}
-
-/** 文件选择框。 */
-function onPickImages(e: Event): void {
-  const input = e.target as HTMLInputElement
-  void addImages(Array.from(input.files ?? []))
-  input.value = ''
-}
 
 /**
  * 当前模型能不能看图。
@@ -188,46 +103,14 @@ const isStreaming = computed<boolean>(() => {
 })
 const showThinking = ref(false)
 const messagesContainer = ref<HTMLElement | null>(null)
-/** 输入框：`i` 快捷键要能把光标送进去。 */
-const inputEl = ref<HTMLTextAreaElement | null>(null)
 
-/**
- * 指令补全：输入以 `#` 开头时弹候选面板（`#翻译` 就搜「翻译」）。
- * 没 `#` 开头就完全不搜、不弹。状态机在 composable 里，这里只接线。
- */
-const instruction = useInstructionMode({
-  setInput: v => {
-    inputText.value = v
-  },
-})
-
-/** 发送并存为指令；保存失败给出可见提示，但不影响发送。 */
-async function saveAsInstruction(text: string): Promise<void> {
-  inputText.value = text
-  try {
-    await createInstruction(text)
-  } catch (e) {
-    console.warn('保存指令失败:', e)
-    ElMessage.error('保存指令失败')
-  }
-  await sendMessage()
-}
-
-/**
- * 语音输入：录完 → 转写 → **填进输入框**，不自动发。
- *
- * 不自动发是刻意的：中文同音错字常见，让用户看一遍再按 Enter 成本极低，
- * 而错字一旦发出去就得靠「重新生成」。录音和转写在 composable 里，
- * 这里只决定结果落到哪儿。
- */
-const voice = useVoiceInput({
-  onResult: text => {
-    // 追加而不是覆盖：用户可能已经敲了几个字，直接顶掉会把它们弄丢
-    inputText.value = inputText.value ? inputText.value + text : text
-    inputEl.value?.focus()
-  },
-  onError: msg => ElMessage.error(msg),
-})
+/** 输入区组件引用：清空、审批后补流、消息卡片上的「继续」。 */
+const inputArea = ref<{
+  clear: () => void
+  resume: () => void
+  stop: () => void
+  continueTurn: () => void
+} | null>(null)
 
 /** 当前会话的 WS 订阅退订函数。切会话时先退旧的，避免两条订阅同时活着。 */
 // ── 实时事件：一条 WS 连接，多会话共用 ──────────────────────────────────────
@@ -838,8 +721,6 @@ onMounted(async () => {
   // `restoreFromUrl` 把会话读出来才知道绑了哪份 SOP），调了必然空转。
   // 它由下面那个 watch 驱动。
   await restoreFromUrl()
-  // 切回带草稿的会话时 inputText 可能已有值，watch 不会触发，这里补一次量高
-  void nextTick(autoGrow)
 })
 
 // ── 会话级实时开关：改完立刻 PATCH，后端下一次 LLM call / 工具调用就生效 ──
@@ -990,9 +871,13 @@ async function pushLive(patch: Partial<SessionLive>): Promise<void> {
 watch(showThinking, (v) => { void pushLive({ thinking: v }) })
 watch(selectedModelId, (v) => { if (v) void pushLive({ model_id: v }) })
 // 工作目录：`null` 也要推（那是「清空」），所以不能像 model_id 那样判空。
-// 用 `workspaceRoot.value` 而不是形参 `v` —— `Partial<SessionLive>` 里 `null`
-// 和 `undefined` 一个意思，容易误判成「没改」。
-watch(workspaceRoot, () => { void pushLive({ workspace_root: workspaceRoot.value }) })
+// 走独立接口（`PUT /api/sessions/{id}/workspace-root`），不再是 live 开关的一部分。
+watch(workspaceRoot, (v) => {
+  if (!sessionId.value || restoring || loadingSession.value) return
+  setWorkspaceRoot(sessionId.value, v ?? null).catch(e =>
+    console.warn('保存工作目录失败:', e),
+  )
+})
 // 模式只能由流程推（用户的切换走 `onModePick` 自己推），所以这里不挂 watch。
 
 // ── Session management ──────────────────────────────────────────────────────
@@ -1167,7 +1052,7 @@ async function handleSelectSession(sid: string): Promise<boolean> {
     showThinking.value = detail.live?.thinking ?? showThinking.value
     if (detail.live?.model_id) selectedModelId.value = detail.live.model_id
     // 工作目录同样不能抹平 null：`null` 就是「没设」，工具要因此不可用。
-    workspaceRoot.value = detail.live?.workspace_root ?? null
+    workspaceRoot.value = detail.workspace_root ?? null
     // 头部标题和「元工具是否开启」都要从 SOP 本体拿。
     // 列表接口（`/api/sops`）只给了 title，没有 meta_tools —— 得读一次详情。
     // 读失败就不改这两项，界面退回「用名字显示 / 当作没开元工具」，
@@ -1311,7 +1196,7 @@ function handleNewSession(): void {
   chatSessions.setActive(null)
   sessionId.value = null
   messages.value = []
-  inputText.value = ''
+  inputArea.value?.clear()
   // 还没落库的会话没有绑定
   sessionBindings.value = {}
   trustLevel.value = DEFAULT_TRUST_LEVEL
@@ -1333,10 +1218,6 @@ function handleNewSession(): void {
 
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-
-function uid(): string {
-  return Math.random().toString(36).slice(2, 10)
-}
 
 // ── Tool approval ───────────────────────────────────────────────────────────
 
@@ -1416,7 +1297,7 @@ function handleApprove(tool_use_id: string, messageId: string): void {
   }
   approveTool(sessionId.value!, messageId, tool_use_id, true)
     .then(res => {
-      if (!res.live && sessionId.value) startResume()
+      if (!res.live && sessionId.value) inputArea.value?.resume()
     })
     .catch(console.error)
 }
@@ -1439,112 +1320,11 @@ function denyTool(messageId: string, tool_use_id: string, reason?: string): void
   // 同上：不 find 不手动改 `messages`，直接发请求。
   approveTool(sessionId.value, messageId, tool_use_id, false, reason)
     .then(res => {
-      if (!res.live && sessionId.value) startResume()
+      if (!res.live && sessionId.value) inputArea.value?.resume()
     })
     .catch(console.error)
 }
 
-// ── Streaming ───────────────────────────────────────────────────────────────
-
-async function sendMessage(): Promise<void> {
-  const text = inputText.value.trim()
-  const pending = pendingImages.value
-  // 有图没字也是合法的一轮（只发图问「这是什么」）。
-  if ((!text && pending.length === 0) || isStreaming.value) return
-  inputText.value = ''
-  const attached = pending.map(p => p.assetId)
-  pendingImages.value = []
-
-  const content: any[] = []
-  // 顺序与后端一致：图在前、文字在后。
-  for (const p of pending) {
-    content.push({ type: 'image', asset_id: p.assetId, media_type: p.mediaType, w: p.width, h: p.height })
-  }
-  if (text) content.push(plainBlock(text))
-
-  messages.value.push({
-    id: uid(),
-    role: 'user',
-    content,
-    timestamp: Date.now(),
-  })
-
-  // 自己发的消息一定要看见 → 强制吸底，同时把开关打开
-  scrollToBottom(true)
-
-  // 第一步：消息走 POST body 落库，换回 session_id。
-  // 消息不能再进 URL —— 长消息会被 HTTP 层 431/414 拒掉（见 postMessage）。
-  let sid: string
-  let inFlow = false
-  try {
-    const res = await postMessage(
-      sessionId.value,
-      text,
-      sessionId.value ? undefined : sessionBindings.value,
-      attached,
-    )
-    sid = res.session_id
-    inFlow = Boolean((res as { flow?: boolean }).flow)
-  } catch (e) {
-    messages.value.push({
-      id: uid(),
-      role: 'assistant',
-      content: [plainBlock(`执行失败：${e instanceof Error ? e.message : String(e)}`)],
-      timestamp: Date.now(),
-    })
-    return
-  }
-
-  if (!sessionId.value) {
-    sessionId.value = sid
-    // 刚建出来的会话：绑定保留本地已选的，后端也写了同一份
-    // 档位是在会话存在**之前**选的，那时没地方可写。会话刚落库，补一次。
-    // fire-and-forget：写失败不影响本轮（query 里已经带着档位了），
-    // 只是下次刷新会退回默认档。
-    setTrustLevel(sid, trustLevel.value).catch(e =>
-      console.error('Failed to persist trust level:', e),
-    )
-  }
-
-  // 第二步：先启动，再订阅。
-  //
-  // 顺序不能反 —— 反了后端还没有 run，订阅只会回一句「该会话没有进行中的对话」，
-  // 而且它**不会自动重试**，整轮都收不到事件，只能刷新页面才看得见。
-  //
-  // `startRun` 返回的 promise 在后端建好 run 之后才兑现，所以 `await` 之后订阅
-  // 一定成功。晚订阅也不会丢 `message_start`：事件存在 run 的缓冲区里，
-  // 订阅时从 `persisted` 之后补发。
-  //
-  // 流程通道例外：消息已被流程执行器接手，它自己起 run，前端不再开流。
-  if (inFlow) {
-    refreshFlowState(sid)
-    return
-  }
-
-  await startRunSafely(sid)
-}
-
-/**
- * 发起一轮，并把失败**显示出来**。
- *
- * 以前这里是 `.catch(e => console.error(...))` —— 后端返回 400（比如当前模型
- * 不支持图片输入）时，错误只进了浏览器控制台，界面上什么都不发生。用户看到的
- * 就是「消息发出去了，然后没了」，完全无从判断该改什么。
- */
-async function startRunSafely(sid: string): Promise<void> {
-  console.log("start Run Safely");
-  localRunError.value = null
-  try {
-    await startRun(sid, {
-      thinkingEnabled: showThinking.value,
-      modelId: selectedModelId.value,
-      trustLevel: trustLevel.value,
-    })
-  } catch (e) {
-    localRunError.value = e instanceof Error ? e.message : String(e)
-    console.error('Failed to start run:', e)
-  }
-}
 
 /**
  * ── 流程 ──
@@ -1580,117 +1360,6 @@ function changeTrustLevel(level: number): void {
   }
 }
 
-function trustLabel(level: number): string {
-  return trustLevels.value.find(t => t.level === level)?.label ?? `${level} 档`
-}
-
-/**
- * 从上一次的断点接着跑。
- *
- * 走的是**发一条 user 消息**这条路，而不是「原会话重开流、不发消息」：
- * 后者会让历史以 assistant 结尾，那是 prefill 语义，**开着 extended thinking
- * 时会被 API 拒**，而这个功能整个就是管思考预算的。
- *
- * 代价是界面上会多一个「继续」气泡 —— 那正是用户今天手打的内容，只是省了打字。
- */
-async function continueTurn(): Promise<void> {
-  if (isStreaming.value || !sessionId.value) return
-  inputText.value = '继续'
-  await sendMessage()
-}
-
-async function startResume(): Promise<void> {
-  if (!sessionId.value || isStreaming.value) return
-  const sid = sessionId.value
-  // 先启动再订阅，理由同 `sendMessage`
-  await startRunSafely(sid)
-}
-
-function stopStreaming(): void {
-  // 关流不再等于中断 —— loop 在后端跑，必须显式发一个 abort。
-  if (sessionId.value) {
-    abortRun(sessionId.value).catch(e => console.error('Failed to abort:', e))
-  }
-}
-
-/**
- * 把输入框里那句话交给「等输入」的流程节点。
- *
- * 先清空再等结果 —— 拼好的整段由后端落库并广播出来，本地不留副本。
- */
-async function sendFlowInput(): Promise<void> {
-  const text = inputText.value.trim()
-  if (!text) return
-  inputText.value = ''
-  await submitInput(text, sessionId.value)
-}
-
-/** 输入框提示语。流程等输入时要说清「这次要什么」。 */
-const inputPlaceholder = computed(() => {
-  if (!awaitingInput.value) return '输入消息，Enter 发送（# 调指令）...'
-  const hint = awaitingInput.value.config?.input_hint
-  return typeof hint === 'string' && hint.trim() ? hint : '这次要做什么（回车继续）'
-})
-
-function handleKeydown(e: KeyboardEvent): void {
-  // 流程在等一句话时，输入框是交给流程的：Enter = 提交给节点，不是发给对话。
-  if (awaitingInput.value) {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      void sendFlowInput()
-    }
-    return
-  }
-  // 指令补全面板在显示时优先消费：Esc / Ctrl+j/k / Enter
-  if (instruction.handleKey(e)) return
-  // Ctrl+Enter：发送并存为指令（文档五节）
-  if (e.key === 'Enter' && e.ctrlKey) {
-    e.preventDefault()
-    if (inputText.value.trim()) void saveAsInstruction(inputText.value.trim())
-    return
-  }
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault()
-    sendMessage()
-  }
-}
-
-/** 自动长高封顶的行数；超过就开始内部滚动 */
-const MAX_INPUT_ROWS = 8
-
-/**
- * 输入框自动长高：先归零量出真实内容高度，再撑开，超过 MAX_INPUT_ROWS 行就封顶。
- *
- * 必须先把 `height` 设成 'auto' 再读 `scrollHeight`，否则那个值会带着上一次
- * 的内联高度，只增不减 —— 删字时框不会缩回去。
- */
-function autoGrow(): void {
-  const el = inputEl.value
-  if (!el) return
-  el.style.height = 'auto'
-  const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 22
-  const maxHeight = lineHeight * MAX_INPUT_ROWS
-  el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`
-  // 封顶后允许内部滚动，否则超出的内容看不到
-  el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden'
-}
-
-/**
- * 输入框内容变化。
- *
- * 内容始终同步到 `inputText`（输入框永远是要发出去的那句话），
- * 然后交给补全模块刷新候选。
- */
-function handleInput(e: Event): void {
-  const el = e.target as HTMLTextAreaElement
-  inputText.value = el.value
-  instruction.type(el.value)
-}
-
-// 程序改值（选候选、发送后清空、语音填入、“继续”）不走 @input，
-// 统一在 watch 里重算高度，避免出现“字变多了框没长、字清空了框没缩”。
-watch(inputText, () => void nextTick(autoGrow))
-
 /**
  * 全局快捷键。接线都在这里，判定规则在 `useCommands` 里。
  *
@@ -1700,110 +1369,32 @@ watch(inputText, () => void nextTick(autoGrow))
 const { register: registerCommands, holdScope, available: availableCommands } = useCommands()
 
 registerCommands(
-  {
-    id: 'chat.approve',
-    keys: ['y'],
-    scope: 'chat',
-    desc: '批准这次工具调用',
-    when: () => firstPending.value !== null,
-    run: () => {
+  cmd('chat.approve', ['y'], 'chat', '批准这次工具调用')(
+    () => firstPending.value !== null,
+    () => {
       const pending = firstPending.value
       if (pending) handleApprove(pending.toolId, pending.messageId)
     },
-  },
-  {
-    id: 'chat.deny',
-    keys: ['n'],
-    scope: 'chat',
-    desc: '拒绝这次工具调用',
-    when: () => firstPending.value !== null,
-    run: () => {
+  ),
+  cmd('chat.deny', ['n'], 'chat', '拒绝这次工具调用')(
+    () => firstPending.value !== null,
+    () => {
       const pending = firstPending.value
       if (pending) denyTool(pending.messageId, pending.toolId)
     },
-  },
+  ),
+  cmd('chat.sessions', ['s'], 'chat', '会话列表')(() => true, () => {
+    showSessions.value = true
+  }),
   {
-    id: 'chat.toggleThinking',
-    keys: ['t'],
-    scope: 'chat',
-    desc: '切换思考模式',
-    run: () => {
-      showThinking.value = !showThinking.value
-    },
-  },
-  {
-    id: 'chat.sessions',
-    keys: ['s'],
-    scope: 'chat',
-    desc: '会话列表',
-    run: () => {
-      showSessions.value = true
-    },
-  },
-  {
-    id: 'chat.stop',
-    keys: ['c'],
-    scope: 'chat',
-    desc: '中断本轮回复',
-    when: () => isStreaming.value,
-    run: () => stopStreaming(),
-  },
-  {
-    id: 'chat.focusInput',
-    keys: ['i'],
-    scope: 'chat',
-    desc: '聚焦输入框',
-    // 流式中输入框是 disabled 的，聚焦了也打不了字，不如不响
-    when: () => !!inputEl.value && !inputEl.value.disabled,
-    run: () => inputEl.value?.focus(),
-  },
-  {
-    id: 'chat.blurInput',
-    keys: ['Escape'],
-    scope: 'chat',
-    desc: '取消聚焦',
-    allowInInput: true,
-    /*
-     * `when` 卡死到**聊天输入框本身**，而不是「在任何输入框里」。
-     *
-     * 理由：拒绝理由框（`MessageItem`）自己绑了 Esc 用来取消。它的 keydown 会
-     * 冒泡到 window，如果这里只写 `allowInInput: true`，用户按一下 Esc 会
-     * 同时触发「取消拒绝」和「输入框失焦」—— 一次退两层。`activeElement` 是
-     * 唯一能分清这两个框的东西。
-     */
-    when: () => document.activeElement === inputEl.value,
-    run: () => inputEl.value?.blur(),
-  },
-  {
-    id: 'chat.voice',
-    keys: ['v'],
-    scope: 'chat',
-    desc: '语音输入',
-    /*
-     * 和麦克风按钮走同一个 `toggle()` —— 快捷键不该有第二套行为。
-     * 流式中不让开：按钮那边也是禁用的，两处必须一致，否则会出现
-     * 「按钮灰着但按 v 能录」。
-     *
-     * 转写中再按 v 什么都不会发生（`toggle` 自己忽略），这是对的：
-     * 上传已经在跑，反悔没有意义。
-     */
-    when: () => !isStreaming.value,
-    run: () => voice.toggle(),
-  },
-  {
-    id: 'modal.escape',
-    keys: ['Escape'],
-    scope: 'modal',
-    desc: '关闭弹窗',
     // 弹窗里的输入框（拒绝理由、面板搜索框）也要能 Esc 关掉
-    allowInInput: true,
-    /*
-     * 谁开着就关谁，从深到浅：预览 → 会话列表。
-     *
-     * 全屏预览内部还有「理由输入」这一层，Esc 要先退那一层再退弹窗 —— 层级
-     * 判定留在组件里，这里只转发。注册表管「谁收到」，组件管「收到之后退哪一层」。
-     */
-    run: () => {
+    ...cmd('modal.escape', ['Escape'], 'modal', '关闭弹窗')(() => true, () => {
+      /*
+       * 谁开着就关谁，从深到浅：预览 → 会话列表。
+       *
+       * 全屏预览内部还有「理由输入」这一层，Esc 要先退那一层再退弹窗 —— 层级
+       * 判定留在组件里，这里只转发。注册表管「谁收到」，组件管「收到之后退哪一层」。
+       */
       if (previewBlock.value) {
         previewModalRef.value?.onKeydown(new KeyboardEvent('keydown', { key: 'Escape' }))
       } else if (showSessions.value) {
@@ -1811,7 +1402,8 @@ registerCommands(
         // 焦点还留在输入框的话，只有这里关得掉它
         showSessions.value = false
       }
-    },
+    }),
+    allowInInput: true,
   },
 )
 
@@ -1845,6 +1437,63 @@ onBeforeUnmount(() => {
   bus.off('user_message', onUserMessage)
   bus.off('plugin_status', onPluginStatus)
   agentSocket.close()
+})
+
+// ── 控件栏上下文（`ControlBar` 注入）─────────────────────────────────────
+//
+// 这些是「会话级 UI 配置」，不是输入区自己的状态 —— 从 ControlPanel 一路当 props
+// 传下去只会让中间层变成转发箱。组装成一个对象 provide 给 ControlBar。
+provideControlBar(
+  computed<ControlBarContext>(() => ({
+    showThinking: showThinking.value,
+    soundEnabled: soundEnabled.value,
+    workModes: workModes.value,
+    currentMode: currentMode.value,
+    modeId: modeId.value,
+    currentModeId: currentModeId.value,
+    sopMetaTools: sopMetaTools.value,
+    offlineModeTools: offlineModeTools.value,
+    trustLevels: trustLevels.value,
+    trustLevel: trustLevel.value,
+    providers: providers.value,
+    selectedModelId: selectedModelId.value,
+    isStreaming: isStreaming.value,
+    sessionId: sessionId.value,
+
+    setShowThinking: v => { showThinking.value = v },
+    toggleSound: () => { setSoundEnabled(!soundEnabled.value) },
+    editMode: id => openModeEditor(id),
+    changeTrust: level => changeTrustLevel(level),
+    selectModel: id => { selectedModelId.value = id },
+  })),
+)
+
+// ── 输入区上下文：状态归 ChatView，动作归 ControlPanel ────────────────────────
+//
+// 输入区不在本组件里（`ControlPanel.vue`），但 `sessionId` / `messages` / `isStreaming`
+// 这些是「整页共享」的 —— WS 归约、会话加载、流程推进都在写它们，所以留在
+// ChatView 持有，输入区通过 setter 回写。发送这一整套动作（发消息 / 继续 /
+// 补流 / 中断）则归输入区，因为触发点在那儿。
+provideChatCore({
+  get sessionId() { return sessionId.value },
+  setSessionId: v => { sessionId.value = v },
+  get messages() { return messages.value },
+  pushMessage: m => { messages.value.push(m) },
+  get isStreaming() { return isStreaming.value },
+  sessions: chatSessions,
+  get sessionBindings() { return sessionBindings.value },
+  get trustLevel() { return trustLevel.value },
+  setTrustLevel: v => { trustLevel.value = v },
+  get trustLevels() { return trustLevels.value },
+  get showThinking() { return showThinking.value },
+  setShowThinking: v => { showThinking.value = v },
+  get selectedModelId() { return selectedModelId.value },
+  setSelectedModelId: v => { selectedModelId.value = v },
+  get localRunError() { return localRunError.value },
+  setLocalRunError: v => { localRunError.value = v },
+  scrollToBottom: force => scrollToBottom(force),
+  onFlowChanged: sid => { void refreshFlowState(sid); void syncLiveMode(sid) },
+  submitFlowInput: text => submitInput(text, sessionId.value),
 })
 </script>
 
@@ -1885,6 +1534,9 @@ onBeforeUnmount(() => {
           :branchLabels="branchLabels"
           @switch="handleSwitchBranch"
         />
+
+        <!-- 工作目录：本机工具的作用范围。放顶栏，和角色 / 会话这些「这一整个会话怎么跑」的在同一层 -->
+        <WorkspacePicker v-model="workspaceRoot" :disabled="!sessionId" />
 
         <!--
           token 消耗：一个块里两段读数 —— 总消耗（本会话累计）与上下文
@@ -1990,7 +1642,7 @@ onBeforeUnmount(() => {
             @approve="tid => handleApprove(tid, item.msg!.id)"
             @deny="(tid, reason) => denyTool(item.msg!.id, tid, reason)"
             @preview="block => openPreview(item.msg!, block)"
-            @continue="continueTurn"
+            @continue="() => inputArea?.continueTurn()"
             @set-action="handleSetAction"
             @fork="handleFork"
           />
@@ -2005,272 +1657,21 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="input-area">
-        <!--
-          流程条：运行时头顶一行显示「进行中 + 当前节点」，后面紧跟下游卡片；
-          否则只留两个入口（启动流程下拉 + 打开编辑器）。编辑器也能按 f 打开。
-        -->
-        <div v-if="sessionId" class="flow-bar">
-          <!-- 编辑流程：挂在行首。它改的是当前 SOP 的图，跟这一行其余元素是同一次操作的对象 -->
-          <button
-            type="button"
-            class="flow-edit"
-            title="编辑当前 SOP 的流程（f）"
-            @click="showFlowDialog = true"
-          ><Icon name="edit" :size="12" /></button>
-          <template v-if="flowState?.current_step">
-            <span class="flow-status">
-              <span class="flow-status-dot" />
-              <span class="flow-status-label">当前节点</span>
-              <span class="flow-status-node">{{ flowState.current_step.title || '未命名节点' }}</span>
-            </span>
-          </template>
-          <!--
-            流程停在「要用户补一句话」的节点上。这里必须给一句说明：
-            此时没有卡片可点，不说清楚的话，界面上就是「什么都没有」。
-          -->
-          <span v-if="awaitingInput" class="flow-hint">在等你的输入，回车继续</span>
-          <template v-if="flowChoices.length">
-            <span class="flow-hint">流程待选：</span>
-            <!--
-              `key` 里带上 `choiceEpoch`：流程真的又走了一步就整批重建、动画重播。
-              只比卡片内容不行 —— 走一圈回来停在同一节点时，内容是一模一样的。
-              `animationDelay` 按下标错开，做成「逐个显现」。
-            -->
-            <button
-              v-for="(c, i) in flowChoices"
-              :key="`${choiceEpoch}-${c.target_step_id}`"
-              :style="{ animationDelay: `${i * 60}ms` }"
-              type="button"
-              class="flow-choice"
-              :class="`t-${c.type}`"
-              @click="pickChoice(c, sessionId)"
-            >{{ c.label || c.title }}</button>
-          </template>
-          <!--
-            没有卡片时给出原因。否则「流程走到一半什么都没了」和「走完了」
-            在界面上长得一模一样，只能靠猜。
-          -->
-          <span v-else-if="flowHint" class="flow-hint flow-hint-warn">{{ flowHint }}</span>
-        </div>
-        <!--
-          录音时的波形条。只在 recording / transcribing 时出现 ——
-          空闲时挂一条空白带只会让输入区凭空多一块高度。
-        -->
-        <div v-if="voice.phase.value !== 'idle'" class="voice-wave">
-          <VoiceWave :levels="voice.levels.value" />
-        </div>
-        <InstructionPanel
-          v-if="instruction.showing.value"
-          :candidates="instruction.visible.value"
-          :offset="instruction.offset.value"
-          :highlight-row="instruction.highlightRow.value"
-          @pick="i => { instruction.highlight.value = i; instruction.pick() }"
+        <ControlPanel
+          ref="inputArea"
+          :current-step-id="flowState?.current_step?.id ?? null"
+          :sop-name="sessionSopName"
+          :awaiting-input="!!awaitingInput"
+          :input-hint="awaitingInput?.config?.input_hint"
+          :model-vision="currentModelVision"
+          :flow-state="flowState"
+          :flow-choices="flowChoices"
+          :flow-hint="flowHint"
+          :choice-epoch="choiceEpoch"
+          @edit-flow="showFlowDialog = true"
+          @pick-choice="c => pickChoice(c, sessionId)"
+          @refresh-flow="refreshFlowState(sessionId)"
         />
-        <!--
-          输入框 + 语音按钮同一个定位盒：按钮绝对定位在框内右上角，
-          这样它既「在输入框里面」，又不会跟着 textarea 自动长高跑位。
-          textarea 右侧要留出按钮宽度，否则长文本会钻到按钮底下。
-        -->
-        <div class="input-box">
-          <!--
-            待发图片。上传在选完那一刻就开始了，这里显示的是「已经拿到
-            asset_id、随时可发」的图 —— 上传中和已就绪分开画，避免用户以为
-            点了发送图却没带上。
-          -->
-          <div v-if="pendingImages.length > 0 || uploadingImages > 0" class="pending-images">
-            <div v-for="(p, i) in pendingImages" :key="p.assetId" class="pending-image">
-              <img :src="p.previewUrl" :alt="`图片 ${i + 1}`" />
-              <button
-                type="button"
-                class="pending-image__remove"
-                title="移除"
-                @click="removePendingImage(i)"
-              >×</button>
-            </div>
-            <div v-for="n in uploadingImages" :key="`up-${n}`" class="pending-image pending-image--loading">
-              <span class="pending-image__spin"><Icon name="refresh" :size="14" /></span>
-            </div>
-          </div>
-
-          <textarea
-            ref="inputEl"
-            :value="inputText"
-            @input="handleInput"
-            @keydown="handleKeydown"
-            @focus="instruction.focus()"
-            @blur="instruction.blur()"
-            @paste="onPaste"
-            @dragover.prevent
-            @drop="onDrop"
-            :disabled="isStreaming"
-            :placeholder="inputPlaceholder"
-            rows="1"
-          />
-
-          <!--
-            选图。当前模型不支持看图时置灰并说明原因 —— 让用户自己去猜
-            「为什么点了没反应」是最差的一种。
-          -->
-          <label
-            :class="['image-btn', { disabled: isStreaming || !currentModelVision }]"
-            :title="
-              !currentModelVision
-                ? '当前模型不支持图片输入，请切换到带视觉能力的模型'
-                : '添加图片（也可直接粘贴或拖入）'
-            "
-          >
-            <Icon name="image" :size="15" />
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              :disabled="isStreaming || !currentModelVision"
-              @change="onPickImages"
-            />
-          </label>
-
-          <!--
-            语音输入：点一下开始录，再点一下停止并转写。转出来的字填进输入框，
-            **不自动发送** —— 同音错字要看一眼再发。
-            transcribing 那一态禁用按钮：上传已经在跑，再点会让人以为没反应。
-          -->
-          <button
-            :class="['voice-btn', voice.phase.value]"
-            :disabled="isStreaming || voice.phase.value === 'transcribing'"
-            :title="
-              voice.phase.value === 'recording'
-                ? '停止录音并转写'
-                : voice.phase.value === 'transcribing'
-                  ? '正在转写…'
-                  : '语音输入'
-            "
-            @click="voice.toggle()"
-          >
-            <template v-if="voice.phase.value === 'recording'">
-              <span class="voice-dot"></span>{{ voice.seconds.value }}s
-            </template>
-            <template v-else-if="voice.phase.value === 'transcribing'">
-              <span class="voice-spin"><Icon name="refresh" :size="13" /></span>转写中
-            </template>
-            <template v-else><Icon name="mic" :size="15" /></template>
-          </button>
-        </div>
-
-        <!--
-          控件栏：左边管「这一轮怎么跑」（思考 / 信任度），右边是发送。
-          全都贴着输入框，因为它们管的都是**即将发出的这一轮**。
-        -->
-        <div class="input-bar">
-          <div class="input-opts">
-            <label class="think-toggle" title="思考过程：是否让模型在回答前展开推理">
-              <span class="think-label">思考</span>
-              <input type="checkbox" v-model="showThinking" />
-              <span class="toggle-slider"></span>
-            </label>
-
-            <!-- 提示音开关：回复结束 / 待审批各响一下。关掉只影响声音，不影响通知 -->
-            <button
-              type="button"
-              class="sound-toggle"
-              :class="{ off: !soundEnabled }"
-              :title="soundEnabled ? '提示音：开（点击静音）' : '提示音：静音（点击打开）'"
-              @click="setSoundEnabled(!soundEnabled)"
-            ><Icon :name="soundEnabled ? 'sound' : 'mute'" :size="14" /></button>
-
-            <!--
-              工作模式：只换「元工具间接调用」的放行策略，不动 prompt、不动工具集。
-              这里只显示**当前模式**，切换在下拉里选；点名字旁的编辑按钮就地改它。
-            -->
-            <div v-if="workModes.length > 0" class="mode-picker">
-              <span class="think-label" title="工作模式：元工具间接调用工具时的放行策略"><Icon name="mode" :size="12" /> 模式</span>
-              <span
-                class="mode-name"
-                :title="
-                  currentMode
-                    ? (modeId ? '本会话覆盖的模式' : '跟随 SOP 默认模式')
-                    : '跟随 SOP 默认'
-                "
-              >
-                {{ currentMode?.name ?? '跟随 SOP 默认' }}
-              </span>
-              <span
-                v-if="!sopMetaTools"
-                class="mode-off"
-                title="这份 SOP 没开「元工具」，模型看不见 tool.invoke —— 换工作模式不会有任何效果。去 SOP 设置里打开元工具。"
-              ><Icon name="warnFilled" :size="11" /> 切换不生效</span>
-              <!--
-                当前模式授权的工具里，有插件已经下线。具体是谁在模式编辑器里
-                逐个标出 —— 这一行空间有限，只做「有事发生」的信号。
-              -->
-              <span v-if="offlineModeTools.length > 0" class="mode-offline">工具离线</span>
-              <button
-                v-if="currentModeId"
-                type="button"
-                class="mode-edit"
-                title="编辑当前模式"
-                @click="openModeEditor(currentModeId)"
-              ><Icon name="edit" :size="12" /></button>
-            </div>
-
-            <!--
-              信任度：本会话每轮「思考 + 回答」可用的 token 总量。
-              档位表来自后端，所以 title 里的数字永远是真的。
-            -->
-            <div v-if="trustLevels.length > 0" class="trust-level">
-              <span
-                class="trust-label"
-                title="信任度：决定本会话每轮可用于思考与回答的 token 总量。到顶时会明确停下，并给出「继续」。"
-              ><Icon name="lock" :size="12" /> 信任度</span>
-              <div class="trust-segs">
-                <button
-                  v-for="t in trustLevels"
-                  :key="t.level"
-                  :class="['trust-seg', { active: t.level === trustLevel }]"
-                  :title="`${t.emoji} ${t.label}：思考 ${t.budget_tokens} / 输出 ${t.max_tokens} tokens`"
-                  @click="changeTrustLevel(t.level)"
-                >{{ t.emoji }}</button>
-              </div>
-              <span class="trust-name">{{ trustLabel(trustLevel) }}</span>
-            </div>
-
-            <!-- 模型也属于「这一轮怎么跑」，和思考 / 信任度并排 -->
-            <ModelSelector
-              v-if="providers.length > 0"
-              :providers="providers"
-              :modelId="selectedModelId"
-              @update:modelId="selectedModelId = $event"
-            />
-
-            <!--
-              工作目录：本机工具（读写文件、跑命令）的作用范围。
-              没设的时候所有这类工具都不可用，所以它和模型一样摆在输入框这一行 ——
-              要让「为什么读不了文件」一眼能自己找到答案。
-            -->
-            <WorkspacePicker v-model="workspaceRoot" :disabled="!sessionId" />
-          </div>
-
-          <div class="input-actions">
-            <button
-              @click="sendMessage"
-              :disabled="isStreaming || uploadingImages > 0 || (!inputText.trim() && pendingImages.length === 0)"
-              class="btn btn-primary"
-            >发送</button>
-            <button
-              @click="inputText.trim() && saveAsInstruction(inputText.trim())"
-              :disabled="isStreaming || !inputText.trim()"
-              class="btn"
-              title="发送并把这个内容存为指令（Ctrl+Enter）"
-            >存指令</button>
-            <button
-              @click="startResume"
-              :disabled="isStreaming || !sessionId"
-              class="btn btn-accent"
-              title="不新增消息，让模型接着往下说"
-            >继续</button>
-            <button v-if="isStreaming" @click="stopStreaming" class="btn btn-danger">停止</button>
-          </div>
-        </div>
 
         <!--
           快捷键提示。内容来自 `useCommands` 的 `available` —— 和真正参与匹配的
@@ -2394,8 +1795,7 @@ onBeforeUnmount(() => {
         thinking: showThinking,
         model_id: selectedModelId || null,
         trust_level: trustLevel,
-      }"
-      :providers="providers"
+      }"      :providers="providers"
       :all-tools="allTools"
     />
   </div>
@@ -2646,123 +2046,7 @@ onBeforeUnmount(() => {
 }
 
 /* Input */
-.flow-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-sm);
-  background: var(--ds-surface-2);
-}
-.flow-status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ds-primary, #4f8cff);
-  animation: flow-status-pulse 1.2s ease-in-out infinite;
-}
-@keyframes flow-status-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.35; transform: scale(0.8); }
-}
-.flow-status-label {
-  color: var(--ds-text-dim);
-}
-.flow-status-node {
-  font-weight: 600;
-  color: var(--ds-primary, #4f8cff);
-}
-.flow-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-  font-size: 12px;
-}
-.flow-hint {
-  color: var(--ds-text-dim);
-}
-/* 没有出口卡片时的原因说明：要显眼，否则用户以为是卡死了 */
-.flow-hint-warn {
-  color: var(--ds-warning);
-  font-size: 11px;
-  max-width: 420px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.flow-choice {
-  padding: 4px 10px;
-  border: 1px solid var(--ds-border);
-  border-left: 3px solid var(--ds-primary, #4f8cff);
-  border-radius: var(--ds-r-sm);
-  background: var(--ds-surface);
-  color: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  /* 每次「新一次待选」都重播（见 useFlowEditor 的 choiceEpoch） */
-  animation: flow-choice-in 240ms ease-out both;
-}
-
-/*
- * 待选进场。`both` 不能省：animation-delay 那段时间要保持在 `from` 的透明态，
- * 否则整排会先出现、再消失、再淡入 —— 闪一下比不动还难看。
- */
-@keyframes flow-choice-in {
-  from { opacity: 0; transform: translateX(-6px); }
-  to   { opacity: 1; transform: none; }
-}
-
-/* 关掉动效的用户不要这批动画 */
-@media (prefers-reduced-motion: reduce) {
-  .flow-choice { animation: none; }
-}
-.flow-choice:hover {
-  background: color-mix(in srgb, var(--ds-primary, #4f8cff) 10%, var(--ds-surface));
-}
-.flow-choice.t-switch_mode {
-  border-left-color: var(--ds-accent);
-}
-/* 场景节点：和「切模式」的紫区分开 —— 两件事现在分开了，颜色也该分开 */
-.flow-choice.t-scene {
-  border-left-color: #12897F;
-}
-.flow-choice.t-send_command {
-  border-left-color: var(--ds-success);
-}
-.flow-choice.t-prune {
-  border-left-color: var(--ds-danger);
-}
-.flow-picker {
-  padding: 4px 8px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-sm);
-  background: var(--ds-surface);
-  color: var(--ds-text-dim);
-  font-size: 12px;
-  cursor: pointer;
-}
-/* 编辑流程：钉在行首的小方块图标。和 `.flow-status` 同高，不额外撑行 */
-.flow-edit {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-sm);
-  background: transparent;
-  color: var(--ds-text-dim);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.flow-edit:hover {
-  color: var(--ds-primary, #4f8cff);
-  border-color: var(--ds-primary, #4f8cff);
-}
+/* 流程条样式 → 已随模板搬进 `components/input/ControlPanel.vue` */
 
 .input-area {
   padding: 12px 16px;
@@ -2772,20 +2056,7 @@ onBeforeUnmount(() => {
 }
 
 /* 控件栏：左控件组 / 右发送，`margin-left: auto` 把发送顶到最右 */
-.input-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 8px;
-}
-
-.input-opts {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
+/* → 已随模板搬进 `components/input/ControlPanel.vue`（输入模式内的控件栏） */
 
 /* 快捷键提示条：轻到不影响阅读，只在有可用命令时出现 */
 .hotkey-hint {
@@ -2814,391 +2085,6 @@ onBeforeUnmount(() => {
   border-radius: var(--ds-r-sm);
   background: var(--ds-surface-2);
   color: var(--ds-text-soft);
-}
-
-/* 输入框的定位盒：语音按钮绝对定位在它内部右上角 */
-.input-box {
-  position: relative;
-}
-
-/* ── 待发图片 ─────────────────────────────────────────────────────────────
-   贴在 textarea 上方，横向排列。图本身就是最好的说明，不再加文件名之类
-   的信息 —— 用户只关心「要发的是不是这几张」。 */
-.pending-images {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.pending-image {
-  position: relative;
-  width: 64px;
-  height: 64px;
-  border-radius: var(--ds-r-sm);
-  overflow: hidden;
-  border: 1px solid var(--ds-border-strong);
-  background: var(--ds-surface-2);
-  flex-shrink: 0;
-}
-
-.pending-image img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.pending-image__remove {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 18px;
-  height: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, .55);
-  color: #fff;
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 0;
-  opacity: 0;
-  transition: opacity .15s;
-}
-
-.pending-image:hover .pending-image__remove { opacity: 1; }
-
-.pending-image--loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ds-text-dim);
-}
-
-.pending-image__spin {
-  animation: img-spin 1s linear infinite;
-}
-
-@keyframes img-spin { to { transform: rotate(360deg); } }
-
-/* 选图按钮：和语音按钮同为框内小按钮，位置在左下，避免和右上角的语音挤 */
-.image-btn {
-  position: absolute;
-  left: 8px;
-  bottom: 8px;
-  width: 26px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--ds-r-sm);
-  color: var(--ds-text-soft);
-  cursor: pointer;
-  transition: background .2s, color .2s;
-  z-index: 1;
-}
-
-.image-btn:hover { background: var(--ds-surface-2); color: var(--ds-text-strong); }
-
-.image-btn.disabled { opacity: .4; cursor: not-allowed; }
-
-.input-area textarea {
-  display: block;
-  width: 100%;
-  /* 右侧给语音按钮、左侧给选图按钮让位，否则长文本会钻到按钮底下 */
-  padding: 10px 48px 10px 42px;
-  background: var(--ds-input-bg);
-  color: var(--ds-text-strong);
-  border: 1px solid var(--ds-border-strong);
-  border-radius: var(--ds-r-md);
-  font-size: 0.95rem;
-  font-family: inherit;
-  /* 行高显式写定：autoGrow 要拿它算 8 行封顶高度，不能被字体差异影响 */
-  line-height: 1.5;
-  resize: none;
-  overflow-y: hidden;
-  outline: none;
-  box-sizing: border-box;
-  transition: border-color .2s, box-shadow .25s, background .2s;
-}
-
-.input-area textarea::placeholder { color: var(--ds-text-dim); }
-
-.input-area textarea:hover { border-color: var(--ds-border-strong); }
-
-.input-area textarea:focus {
-  background: var(--ds-input-bg-focus);
-  border-color: var(--ds-primary-border);
-  box-shadow: 0 0 0 3px var(--ds-focus-ring), 0 0 22px var(--ds-primary-glow-soft);
-}
-
-.input-area textarea:disabled { background: var(--ds-surface); }
-
-/* 输入框禁用时按钮底色跟着变，否则框里会出现一块颜色不对的补丁 */
-.input-area textarea:disabled ~ .voice-btn { background: var(--ds-surface); }
-
-.think-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.think-toggle input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-  position: absolute;
-}
-
-.think-toggle .toggle-slider {
-  position: relative;
-  width: 34px;
-  height: 20px;
-  background: var(--ds-border-strong);
-  border-radius: var(--ds-r-md);
-  transition: 0.2s;
-  flex-shrink: 0;
-}
-
-.think-toggle .toggle-slider::before {
-  content: '';
-  position: absolute;
-  height: 16px;
-  width: 16px;
-  left: 2px;
-  bottom: 2px;
-  background: var(--ds-surface);
-  border-radius: 50%;
-  transition: 0.2s;
-}
-
-.think-toggle input:checked + .toggle-slider {
-  background: var(--ds-accent);
-}
-
-.think-toggle input:checked + .toggle-slider::before {
-  transform: translateX(14px);
-}
-
-.think-label {
-  font-size: 0.8rem;
-  color: var(--ds-text-soft);
-  white-space: nowrap;
-  line-height: 1;
-}
-
-/* ── 信任度控件 ─────────────────────────────────────────────────────────── */
-
-.trust-level {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.trust-label {
-  font-size: 0.8rem;
-  color: var(--ds-text-soft);
-  white-space: nowrap;
-  cursor: help;
-}
-
-/* ── 当前工作模式（只读展示，切换/编辑在别处） ────────────────────── */
-
-.mode-picker {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  min-width: 0;
-  padding: 3px 6px 3px 8px;
-  border-radius: var(--ds-r-md);
-  border: 1px solid var(--ds-border);
-  background: var(--ds-surface);
-}
-
-.mode-name {
-  font-size: 0.8rem;
-  color: var(--ds-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 160px;
-  line-height: 1;
-}
-
-.mode-off {
-  font-size: 0.7rem;
-  color: var(--ds-warn, #c98a1b);
-  white-space: nowrap;
-  line-height: 1;
-}
-
-/* 离线工具提示：和 `.mode-off` 同一行同一号字，`cursor: help` 提示可以悬停看详情 */
-.mode-offline {
-  font-size: 0.7rem;
-  color: var(--ds-warn, #c98a1b);
-  white-space: nowrap;
-  line-height: 1;
-  cursor: help;
-}
-
-.mode-edit {
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: var(--ds-r-sm);
-  font-size: 0.78rem;
-  line-height: 1;
-  opacity: 0.6;
-  transition: opacity 0.15s, background 0.15s;
-}
-
-.mode-edit:hover {
-  opacity: 1;
-  background: var(--ds-surface);
-}
-
-.trust-segs {
-  display: flex;
-  gap: 2px;
-  background: var(--ds-surface-2);
-  border-radius: var(--ds-r-md);
-  padding: 2px;
-}
-
-.trust-seg {
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  padding: 2px 5px;
-  border-radius: var(--ds-r-sm);
-  font-size: 0.9rem;
-  line-height: 1;
-  /* 未选中的档位压成灰的：一排彩色 emoji 全亮着会看不出当前是第几档 */
-  filter: grayscale(1);
-  opacity: 0.5;
-  transition: 0.15s;
-}
-
-.trust-seg:hover { opacity: 0.8; }
-
-.trust-seg.active {
-  background: var(--ds-accent);
-  filter: none;
-  opacity: 1;
-}
-
-.trust-name {
-  font-size: 0.75rem;
-  color: var(--ds-accent);
-  min-width: 2.5em;
-}
-
-/* 录音波形条：贴在输入框上方，高度固定，不让它撑动下面的布局 */
-.voice-wave {
-  height: 36px;
-  margin-bottom: 6px;
-  padding: 0 2px;
-  box-sizing: border-box;
-}
-
-/* 语音输入按钮。三态靠 class 区分：默认话筒图标、recording 红点+秒数、transcribing 转圈。
-   它钉在输入框内部右上角，所以背景要跟输入框一致，不能透明（否则压字）。
-   recording 态会变宽，`right` 固定 → 自动向左伸展。 */
-.voice-btn {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 6px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-md);
-  background: var(--ds-input-bg);
-  color: var(--ds-text-soft);
-  font-size: 0.8rem;
-  cursor: pointer;
-  transition: 0.15s;
-  white-space: nowrap;
-}
-
-.voice-btn:hover:not(:disabled) {
-  border-color: var(--ds-border-strong);
-  color: var(--ds-text);
-}
-
-.voice-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-
-/* 提示音开关：和旁边那些小按钮同尺寸，关掉时变灰 */
-.sound-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-md);
-  background: transparent;
-  color: var(--ds-text-soft);
-  cursor: pointer;
-  transition: 0.15s;
-}
-
-.sound-toggle:hover {
-  border-color: var(--ds-border-strong);
-  color: var(--ds-text);
-}
-
-.sound-toggle.off {
-  opacity: 0.45;
-}
-
-/* 录音中：红色边框 + 一个呼吸的红点，比静止的红更「它正在录」 */
-.voice-btn.recording {
-  border-color: var(--ds-danger);
-  color: var(--ds-danger);
-}
-
-.voice-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ds-danger);
-  animation: voice-pulse 1s ease-in-out infinite;
-}
-
-@keyframes voice-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.25; }
-}
-
-/* 转写中：转个圈，让「在等」这件事看得见 */
-.voice-spin {
-  display: inline-block;
-  animation: voice-rotate 1.2s linear infinite;
-}
-
-@keyframes voice-rotate {
-  to { transform: rotate(360deg); }
-}
-
-.input-actions {
-  display: flex;
-  gap: 8px;
-  margin-left: auto;
-  flex-shrink: 0;
 }
 
 </style>

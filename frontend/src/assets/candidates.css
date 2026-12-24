@@ -1,0 +1,89 @@
+/**
+ * 输入框候选浮层（`#` 指令 · `:` 工具 · `/` 固定项共用）。
+ *
+ * 只有 `CompletionPanel.vue` 一处用 —— 视觉由这里一处控制。
+ *
+ * 依赖 tokens.css 中的 CSS 变量。
+ */
+
+.ds-cand-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  margin-bottom: 6px;
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border-strong);
+  border-radius: 10px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+  z-index: 30;
+}
+/** 多级补全时的路径条：`更多 › 工作模式` */
+.ds-cand__path {
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--ds-text-dim);
+  border-bottom: 1px solid var(--ds-border);
+}
+.ds-cand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ds-text);
+}
+.ds-cand.active { background: rgba(139, 92, 246, 0.18); }
+.ds-cand__main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+}
+.ds-cand__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 不许被 `sub` / `meta` 挤成 0 宽：名字是主文本，永远优先占位 */
+  flex-shrink: 0;
+}
+.ds-cand__sub {
+  color: var(--ds-text-dim);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 副标题可被截断，不争主文本的位置 */
+  min-width: 0;
+}
+.ds-cand__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: var(--ds-text-dim);
+  font-size: 12px;
+}
+.ds-cand__tag {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgba(139, 92, 246, 0.22);
+  color: #b39dff;
+  font-size: 11px;
+  line-height: 16px;
+}
+.ds-cand__count { font-variant-numeric: tabular-nums; }
+.ds-cand__note {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ds-cand__empty {
+  padding: 12px;
+  color: var(--ds-text-dim);
+  font-size: 13px;
+}

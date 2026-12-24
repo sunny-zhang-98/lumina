@@ -14,6 +14,9 @@
     ':(exclude)*yarn.lock' \
     ':(exclude)*package-lock.json' \
     ':(exclude)src/migration' \
+    ':(exclude)plugin/python' \
     ':(exclude)Cargo.lock' \
     ':(exclude)Cargo.toml' \
+    ':(exclude).*' \
+    ':(exclude)*.md' \
     | xargs wc -l | sort -n

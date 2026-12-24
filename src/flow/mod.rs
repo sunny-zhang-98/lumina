@@ -10,7 +10,7 @@
 //!   if step 是 user_talk → 停住（它就是安全停点，等用户点卡片）
 //!   if step 是 send_command 且 attach_input → 没带输入就停住（等用户填一句话）
 //!   执行 step → 拿下游列表 → 写一条新 frame → 继续
-//!   没有下游 → 写一条指向 entry 的 frame（流程回到起点，没有「结束」态）
+//!   没有下游 → 停在原地不动（流程没有「结束」态，也不自动回起点）
 //! ```
 //!
 //! 于是：
@@ -194,25 +194,18 @@ impl FlowEngine {
     ) -> Result<(), String> {
         let _guard = self.lock_flow(state, session_id).await?;
         // 会话挂的 SOP 决定起点。`role_id` 只留给旧接口占位，不再参与。
-        let name =
-            crate::repositories::session::SessionRepository::sop_name(&state.sea_db, session_id)
-                .await
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| "会话没有绑定 SOP".to_string())?;
-        let sop = state
-            .sops
-            .get(&name)
-            .ok_or_else(|| format!("SOP 未加载: {name}"))?;
-        let start = sop.spec.entry;
-        if sop.node(start).is_none() {
-            return Err("SOP 的 entry 节点不存在".to_string());
-        }
-
-        self.commit_and_drive(state, session_id, start).await?;
-        Ok(())
+        let entry = self
+            .entry_id_of_session(state, session_id)
+            .await?
+            .ok_or_else(|| "会话没有绑定 SOP 或 entry 节点不存在".to_string())?;
+        self.commit_and_drive(state, session_id, entry).await
     }
 
-    /// 用户点出口卡片：把目标记成当前位置，然后推进。
+    /// 用户点出口卡片 / 输入框 `/route` 跳到某个节点：把目标记成当前位置，然后推进。
+    ///
+    /// **不校验「当前必须是 user_talk」**：`/route` 可以从中间节点直接跳走；
+    /// Ctrl+Enter 存下的新节点（`tool_call` / `switch_mode`）插在 `after` 之后，
+    /// 也要靠这里走上去才能被流程执行器执行。
     pub async fn next(
         &self,
         state: &Arc<AppState>,
@@ -220,18 +213,13 @@ impl FlowEngine {
         target_step_id: Uuid,
     ) -> Result<(), String> {
         let _guard = self.lock_flow(state, session_id).await?;
-        let cur = self
-            .current_step(state, session_id)
-            .await?
-            .ok_or_else(|| "当前没有在跑流程".to_string())?;
-
-        if cur.step_type() != Some(StepType::UserTalk) {
-            return Err("当前不在用户对话节点".to_string());
+        // 当前位置只用来确认「有流程在跑」。位置本身由 `commit_position` 覆盖。
+        if self.current_step(state, session_id).await?.is_none() {
+            return Err("当前没有在跑流程".to_string());
         }
 
-        // 不校验是不是下游：前端给什么就走到哪（走到底时那张「回到起点」的卡片
-        // 本来也不在 `next` 里）。这里只挡一种情况 —— 目标节点不存在，
-        // 否则会把当前位置写成一个查不到的 id，之后页面就整片空了。
+        // 不校验是不是下游：前端给什么就走到哪。这里只挡一种情况 —— 目标节点
+        // 不存在，否则会把当前位置写成一个查不到的 id，之后页面就整片空了。
         if state.sops.node(target_step_id).is_none() {
             return Err("目标节点不存在".to_string());
         }
@@ -386,44 +374,18 @@ impl FlowEngine {
                 .await?;
 
             let Some(next) = nexts.first().copied() else {
-                // 无下游 = 这一圈走完了。**流程没有结束状态，也不该有**：
-                // 直接把当前位置落回 entry，回到起点重新等用户。
+                // 无下游 = 这一圈走完了。**停在原地**，不回写 entry。
+                //
+                // 回写 entry 会让「当前节点」永远不稳定：刚跑完一个叶子节点，位置
+                // 立刻被拉回入口，用户在输入框里「在当前节点后面插一个」就插错了地方。
+                // 想重新开始，走 `/route` 跳到某个用户节点（`POST /api/flows/next`）。
                 //
                 // 不写 `finished` 之类的一次性标记 —— 那种标记只是「读的时候
                 // 假装在起点」，DB 里其实还停在旧节点上，history 里也会攒一堆
                 // 与节点无关的脏记录。
-                //
-                // entry 拿不到（SOP 未加载 / entry 节点没了）时保持原地不动：
-                // 宁可停在这个节点上，也不要写一个指向空节点的位置。
-                match self.entry_id_of_session(state, session_id).await? {
-                    // entry 就是刚跑完的这个节点 —— 位置没变，不必再写一条同样的轨迹。
-                    Some(entry) if entry == step.id => {
-                        let _ = state
-                            .flow_state_tx
-                            .send((session_id, serde_json::json!({ "running": false })));
-                    }
-                    Some(entry) => {
-                        crate::repositories::flow::FrameRepository::commit_position(
-                            &state.sea_db,
-                            session_id,
-                            entry,
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?;
-                        let _ = state.flow_state_tx.send((
-                            session_id,
-                            serde_json::json!({
-                                "running": true,
-                                "current_step_id": entry,
-                            }),
-                        ));
-                    }
-                    None => {
-                        let _ = state
-                            .flow_state_tx
-                            .send((session_id, serde_json::json!({ "running": false })));
-                    }
-                }
+                let _ = state
+                    .flow_state_tx
+                    .send((session_id, serde_json::json!({ "running": false })));
                 return Ok(());
             };
 

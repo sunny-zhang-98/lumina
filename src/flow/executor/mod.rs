@@ -82,15 +82,18 @@ pub(crate) fn scene_name(step: &crate::sop::StepNode) -> String {
 ///
 /// 用 `execute_with`：`execute_rich` 会退回不带上下文的 `execute`，
 /// 而 fs.* 的工作目录只从 `ToolContext` 来。
+///
+/// `step_id` 可为 `None` —— 输入框手敲（`POST /api/tools/run`）在纯对话会话
+/// 没有节点可挂；流程节点传 `Some`，计数（`tool_usage`）靠它。
 pub(crate) async fn call_tool_once(
     state: &Arc<AppState>,
     session_id: Uuid,
-    step_id: Uuid,
+    step_id: Option<Uuid>,
     tool: &str,
     params: serde_json::Value,
 ) -> Result<(), String> {
     let Some(t) = state.registry.get(tool) else {
-        return Err(format!("tool_call 节点要调的工具没注册: {tool}"));
+        return Err(format!("工具没注册: {tool}"));
     };
 
     state.runs.live(&session_id, state).await;

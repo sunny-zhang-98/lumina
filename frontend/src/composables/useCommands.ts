@@ -63,6 +63,14 @@ export interface Command {
 }
 
 /**
+ * 命令的柯里化工厂：`id / keys / scope / desc` 四个静态字段先填，`when / run`
+ * 两个会变的再填。无条件的命令 `when` 传 `() => true`；需要 `allowInInput`
+ * 这类额外字段时用对象展开补：`{ ...cmd(...)(when, run), allowInInput: true }`。
+ */
+export const cmd = (id: string, keys: string[], scope: Scope, desc: string) =>
+  (when: () => boolean, run: () => void): Command => ({ id, keys, scope, desc, when, run })
+
+/**
  * 归一化一次按键。
  *
  * 裸字母是大小写不敏感的（`'Y'` → `'y'`），但**多字符键名不能小写**

@@ -14,6 +14,24 @@ use axum::{Json, extract::{Path, State}};
 use uuid::Uuid;
 use serde_json::json;
 
+/// 写盘类接口共用的错误映射：`SopRegistry::update` 的 `StoreError` → HTTP 响应。
+///
+/// `Stale` 一律 409 —— 磁盘被外部改过，前端要刷新重来，不自动重试。
+fn sop_err(e: sop::StoreError, name: &str) -> (StatusCode, String) {
+    use StatusCode;
+    match e {
+        sop::StoreError::Stale => (
+            StatusCode::CONFLICT,
+            "磁盘内容已被外部修改，请刷新后再改".to_string(),
+        ),
+        sop::StoreError::NotFound(_) => {
+            (StatusCode::NOT_FOUND, format!("SOP 不存在: {name}"))
+        }
+        sop::StoreError::Invalid(errs) => (StatusCode::BAD_REQUEST, errs.join("\n")),
+        e => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
 /// 列表里的一项。成功和失败用同一个形状，用 `ok` 区分。
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct SopItem {
@@ -264,11 +282,7 @@ pub(crate) async fn save_sop(
 
     match state.sops.save(&body.spec, body.expect_hash.as_deref()) {
         Ok(()) => Ok(Json(json!({ "saved": true, "name": name }))),
-        Err(sop::StoreError::Stale) => Err((
-            StatusCode::CONFLICT,
-            "磁盘内容已被外部修改，请刷新后再改".to_string(),
-        )),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+        Err(e) => Err(sop_err(e, &name)),
     }
 }
 
@@ -357,15 +371,7 @@ pub(crate) async fn patch_meta(
 
     match result {
         Ok(()) => Ok(Json(json!({ "saved": true, "name": name }))),
-        Err(sop::StoreError::Stale) => Err((
-            StatusCode::CONFLICT,
-            "磁盘内容已被外部修改，请刷新后再改".to_string(),
-        )),
-        Err(sop::StoreError::NotFound(_)) => {
-            Err((StatusCode::NOT_FOUND, format!("SOP 不存在: {name}")))
-        }
-        Err(sop::StoreError::Invalid(errs)) => Err((StatusCode::BAD_REQUEST, errs.join("\n"))),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+        Err(e) => Err(sop_err(e, &name)),
     }
 }
 
@@ -452,15 +458,7 @@ pub(crate) async fn patch_mode(
             "name": name,
             "mode_id": mode_id,
         }))),
-        Err(sop::StoreError::Stale) => Err((
-            StatusCode::CONFLICT,
-            "磁盘内容已被外部修改，请刷新后再改".to_string(),
-        )),
-        Err(sop::StoreError::NotFound(_)) => {
-            Err((StatusCode::NOT_FOUND, format!("SOP 不存在: {name}")))
-        }
-        Err(sop::StoreError::Invalid(errs)) => Err((StatusCode::BAD_REQUEST, errs.join("\n"))),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+        Err(e) => Err(sop_err(e, &name)),
     }
 }
 
@@ -500,15 +498,83 @@ pub(crate) async fn patch_policies(
 
     match result {
         Ok(()) => Ok(Json(json!({ "saved": true, "name": name }))),
-        Err(sop::StoreError::Stale) => Err((
-            StatusCode::CONFLICT,
-            "磁盘内容已被外部修改，请刷新后再改".to_string(),
-        )),
-        Err(sop::StoreError::NotFound(_)) => {
-            Err((StatusCode::NOT_FOUND, format!("SOP 不存在: {name}")))
-        }
-        Err(sop::StoreError::Invalid(errs)) => Err((StatusCode::BAD_REQUEST, errs.join("\n"))),
-        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+        Err(e) => Err(sop_err(e, &name)),
+    }
+}
+
+/// POST /api/sops/{name}/apply-after 的请求体。
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct ApplyAfterBody {
+    /// 插在哪个节点之后（必须属于这份 SOP）。
+    after: Uuid,
+    /// 新节点：`type` / `title` / `config`。`id` / `next` 由后端分配。
+    node: NewNode,
+    /// 打开时拿到的指纹。传了就先比对，不符返回 409（**不自动重试**）。
+    #[serde(default)]
+    expect_hash: Option<String>,
+}
+
+/// 待插入的节点——不带 `id` / `next` / `position`，那些由后端定。
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct NewNode {
+    #[serde(rename = "type")]
+    type_: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    config: Value,
+}
+
+/// POST /api/sops/{name}/apply-after —— 在 `after` 之后加一个新节点。
+///
+/// **新节点是 `after` 的一个新出口，不是它的前置。** `next` 是**分支列表**，
+/// 不是链：`after.next = [C]` 插完是 `[C, new]`，而不是 `[new]` + `new.next = [C]`。
+/// 后者会把 `after` 原来的一串出口全部变成「必须先经过新节点」。
+///
+/// 写入在一次 `SopRegistry::update` 里做完（自带写锁 + 指纹比对）；
+/// 前端分两步写会把中间状态留下来。
+///
+/// 只写文件，**不执行任何东西** —— 执行由前端另外调 `POST /api/tools/run`。
+pub(crate) async fn apply_after(
+    State(state): State<Arc<crate::AppState>>,
+    Path(name): Path<String>,
+    Json(body): Json<ApplyAfterBody>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    use StatusCode;
+
+    let new_id = Uuid::new_v4();
+
+    let result = state
+        .sops
+        .update(&name, body.expect_hash.as_deref(), |spec| {
+            let Some(pos) = spec.nodes.iter().position(|n| n.id == body.after) else {
+                return Err(vec![format!("节点不存在: {}", body.after)]);
+            };
+
+            // 新节点是 after 的**新增出口**：原来那串出口原样保留，新节点追加到末尾。
+            // 新节点自己不带下游 —— 它就是一条新的分支终点（和 C 是并列关系）。
+            spec.nodes[pos].next.push(new_id);
+
+            spec.nodes.push(sop::StepNode {
+                id: new_id,
+                r#type: body.node.type_.clone(),
+                title: body.node.title.clone(),
+                config: body.node.config.clone(),
+                next: Vec::new(),
+                position: None,
+            });
+
+            let errs = sop::validate::validate(spec, &name);
+            if errs.is_empty() {
+                Ok(())
+            } else {
+                Err(errs)
+            }
+        });
+
+    match result {
+        Ok(()) => Ok(Json(json!({ "node_id": new_id }))),
+        Err(e) => Err(sop_err(e, &name)),
     }
 }
 

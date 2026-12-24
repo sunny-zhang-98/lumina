@@ -155,22 +155,11 @@ pub async fn flow_state(
             }));
         }
 
-        // 走到底了（没有任何下游）：补一张「回到起点」的卡片。
+        // 走到底了（没有任何下游）：**不再补「回到起点」卡片**。
         //
-        // 否则界面上就只剩一行「这里没有下一步」，用户除了开新会话没别的路。
-        // 给一张能点的卡片，等于把「这一轮结束了，可以重来」做成一个动作。
-        if out.is_empty() {
-            if let Some(sop) = state.sops.get_by_step(cur.id) {
-                let e = sop.entry();
-                out.push(serde_json::json!({
-                    "target_step_id": e.id,
-                    "label": if e.title.trim().is_empty() { "Start".to_string() } else { e.title.clone() },
-                    "type": e.r#type,
-                    "title": e.title,
-                }));
-            }
-        }
-
+        // 从前这里补一张卡片是因为无下游时流程会自动回写 entry，卡片只是把
+        // 那个隐式行为露出来；现在位置就停在叶子上，再补卡片会误导用户
+        // 以为「点它才算结束」。想从头开始走 `/route` 跳到某个用户节点。
         out
     } else {
         Vec::new()

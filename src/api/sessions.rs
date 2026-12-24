@@ -96,6 +96,11 @@ pub(crate) async fn get_session(
         "messages": messages,
         "context_messages": context_messages,
         "trust_level": trust_level,
+        // 工作目录是**持久属性**（`sessions.workspace_root`），不算实时开关 ——
+        // 它决定本机工具能不能用，重启丢了会让用户第二天打开就发现文件工具全废。
+        "workspace_root": SessionRepository::workspace_root(&state.sea_db, id)
+            .await
+            .map_err(|e| format!("db: {e}"))?,
         // 实时开关只活在内存里，刷新页面要靠它恢复
         "live": {
             "thinking": live.thinking(),
@@ -103,11 +108,6 @@ pub(crate) async fn get_session(
             "sop_name": *live.sop_name.read().unwrap(),
             // 工作模式存在库里（不在内存），进程重启也不会丢。
             "mode_id": SessionRepository::mode_id(&state.sea_db, id)
-                .await
-                .map_err(|e| format!("db: {e}"))?,
-            // 工作目录同样存在库里 —— 它决定本机工具能不能用，重启丢了
-            // 会让用户第二天打开就发现文件工具全废。
-            "workspace_root": SessionRepository::workspace_root(&state.sea_db, id)
                 .await
                 .map_err(|e| format!("db: {e}"))?,
         },
@@ -123,13 +123,6 @@ pub(crate) struct LiveBody {
     model_id: Option<String>,
     /// 工作模式（放行策略）。`null` = 明确清空，退回「不放行任何间接调用」。
     mode_id: Option<Option<String>>,
-    /// 本会话的工作目录。`null` = 明确清空 → 本机工具（`fs.*` / `fs.run_command`）
-    /// 一律报 `NO_WORKSPACE`；缺省 = 不改。
-    ///
-    /// **这里只验「是不是一个存在的目录」，不做 canonicalize**：存进去的是用户
-    /// 原样输入的路径，沙箱每次调用时自己 canonicalize（见 `shell::sandbox_of`）。
-    /// 这样用户填一个符号链接目录也能正常用，而且改了链接指向下次就跟着变。
-    workspace_root: Option<Option<String>>,
 }
 
 /// PATCH /api/sessions/:id/live — 会话级实时开关，改完**立即生效**。
@@ -159,33 +152,50 @@ pub(crate) async fn set_live(
         crate::repositories::session::SessionRepository::set_mode(&state.sea_db, id, parsed)
             .await
             .map_err(|e| format!("db: {e}"))?;
-    }
-    if let Some(v) = body.workspace_root {
-        // 设成 none 之前先确认它真是一个目录 —— 填错了就让本机工具全部失效，
-        // 而且失效原因会以「没有工作目录」的形式出现在模型那边，很难查。
-        // 清空（None）不需要校验。
-        if let Some(root) = &v {
-            ensure_dir(root)?;
-        }
-        // **落库**，不是只写内存：它决定本机工具能不能用，重启丢了用户第二天
-        // 打开就发现文件工具全废。内存那份由 `runs.live()` 缓存，这里同步刷新，
-        // 让同一进程内下一次工具调用立即生效，不必等重新加载会话。
-        SessionRepository::set_workspace_root(&state.sea_db, id, v.clone())
-            .await
-            .map_err(|e| format!("db: {e}"))?;
-        *live.workspace_root.write().unwrap() = v;
+        // **先 load 保证 sop_name 已从库读齐，再解析出新模式，最后写回内存** ——
+        // 和 `SwitchModeExecutor` 同一条路径，否则「切完立即生效」是假的：
+        // 裁决每轮读 `live.mode()`（`agent/round_policy.rs::load`），只写库那一份
+        // 要等下次 `load_state` 才被读进来。内存那份也要一起刷新，否则同一进程内
+        // 下一次工具调用仍按旧模式放行。
+        live.load_state(&state).await;
     }
     Ok(Json(serde_json::json!({
         "ok": true,
         "thinking": live.thinking(),
         "model_id": *live.model_id.read().unwrap(),
         "sop_name": *live.sop_name.read().unwrap(),
-        "workspace_root": SessionRepository::workspace_root(&state.sea_db, id)
-            .await
-            .map_err(|e| format!("db: {e}"))?,
         "mode_id": SessionRepository::mode_id(&state.sea_db, id)
             .await
             .map_err(|e| format!("db: {e}"))?,
+    })))
+}
+
+/// PUT /api/sessions/:id/workspace-root — 设置本会话的工作目录。
+///
+/// 请求体就是一个字符串（`null` = 清空）。工作目录是**持久属性**（落到
+/// `sessions.workspace_root`），不是会话级实时开关，所以单独一条接口，
+/// 不走 `PATCH /live`。
+pub(crate) async fn set_workspace_root(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(root): Json<Option<String>>,
+) -> Result<Json<serde_json::Value>, String> {
+    // 设成 none 之前先确认它真是一个目录 —— 填错了就让本机工具全部失效，
+    // 而且失效原因会以「没有工作目录」的形式出现在模型那边，很难查。
+    // 清空（None）不需要校验。
+    if let Some(p) = &root {
+        ensure_dir(p)?;
+    }
+    SessionRepository::set_workspace_root(&state.sea_db, id, root.clone())
+        .await
+        .map_err(|e| format!("db: {e}"))?;
+    // 内存那份由 `runs.live()` 缓存，同步刷新，让同一进程内下一次工具调用
+    // 立即生效，不必等重新加载会话。
+    let live = state.runs.live(&id, &state).await;
+    *live.workspace_root.write().unwrap() = root.clone();
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "workspace_root": root,
     })))
 }
 

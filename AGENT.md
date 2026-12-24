@@ -28,6 +28,13 @@ cd frontend && pnpm install && pnpm dev   # 前端 dev server
 - 后端**无热重载**，改 `src/**` 或 `Cargo.toml` 必须重启 `cargo run`
 - **不要读取或修改 `.env` / `.env.*`**，也不要把它写进文档、日志、提交
 
+### 端口
+
+| 用途 | 端口 |
+|---|---|
+| 开发 | 2666 |
+| 正式 | 2663 |
+
 ### 数据目录
 
 模型配置、数据库等运行时数据都在**数据目录**下，解析顺序（`src/config.rs::data_dir`）：

@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { RouterView } from 'vue-router'
 import GlobalNav from '@/components/GlobalNav.vue'
 import CommandHelp from '@/components/CommandHelp.vue'
-import { useCommands, type Command } from '@/composables/useCommands'
+import { useCommands, cmd, type Command } from '@/composables/useCommands'
 import { useModal } from '@/composables/useModalScope'
 
 const { register, available } = useCommands()
@@ -13,17 +13,13 @@ const showHelp = ref(false)
 const helpCommands = ref<Command[]>([])
 useModal(showHelp, { id: 'help.close', desc: '关闭键位表' })
 
-register({
-  id: 'global.showHelp',
-  keys: ['?'],
-  scope: 'chat',
-  desc: '快捷键一览',
-  run: () => {
+register(
+  cmd('global.showHelp', ['?'], 'chat', '快捷键一览')(() => true, () => {
     // 先快照可用命令，再打开 —— 打开后面板自己占作用域，清单会变
     helpCommands.value = available.value
     showHelp.value = true
-  },
-})
+  }),
+)
 
 
 </script>
@@ -43,6 +39,8 @@ register({
 <style>
 @import '@/assets/tokens.css';
 @import '@/assets/ui.css';
+/* 候选浮层单独一份 —— 两个面板共用，不往 ui.css 里塞。 */
+@import '@/assets/candidates.css';
 /* element-overrides.css 在 main.ts 里紧跟 element-plus 样式之后加载 ——
    它必须排在 EL 之后才能覆盖 :root 下的 --el-color-primary。 */
 

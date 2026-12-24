@@ -475,7 +475,7 @@ impl<'a> InCall<'a> {
 ///
 /// `parameters` 为空 / 不是合法 schema 时**直接放行** —— 校验是帮忙，不是新的
 /// 故障点：插件声明的 schema 千奇百怪，不能因为解析不了就把工具废掉。
-fn check_params(def: &crate::tools::ToolDef, input: &Value) -> Result<(), String> {
+pub(crate) fn check_params(def: &crate::tools::ToolDef, input: &Value) -> Result<(), String> {
     if !def.parameters.is_object() || def.parameters.as_object().is_some_and(|o| o.is_empty()) {
         return Ok(());
     }
