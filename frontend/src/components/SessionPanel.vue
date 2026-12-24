@@ -72,10 +72,44 @@ function hitRate(s: SessionInfo): string {
   if (total <= 0) return '—'
   return `${((s.cache_read_input_tokens / total) * 100).toFixed(1)}%`
 }
+
+/**
+ * 输入产出比：总输出 ÷ 输入侧总量（倍数）。
+ * 分母含 cache_read，命中率高时比值会很小（0.00x 量级），所以小值多留几位有效数字。
+ * 短会话出现几十上百倍也是正常的（一次输出比一次输入长得多），不必惊。
+ * 没发生过输入返回 `—`（与命中率同一套「分母 0」处理）。
+ */
+function outInRatio(s: SessionInfo): string {
+  const inp = s.input_tokens + s.cache_read_input_tokens + s.cache_creation_input_tokens
+  if (inp <= 0) return '—'
+  const r = s.output_tokens / inp
+  if (r >= 100) return `${r.toFixed(0)}×`
+  if (r >= 10) return `${r.toFixed(1)}×`
+  if (r >= 1) return `${r.toFixed(2)}×`
+  if (r >= 0.01) return `${r.toFixed(3)}×`
+  if (r >= 0.0001) return `${r.toFixed(4)}×`
+  if (r === 0) return '0×'
+  return '<0.0001×'
+}
 </script>
 
 <template>
   <div class="session-panel">
+    <!-- 表头放在滚动区外：不跟随列表滚动，也就不会和内容叠在一起 -->
+    <div v-if="sessions.length > 0" class="sp-head">
+      <div class="sp-head-inner">
+        <span />
+        <span>会话</span>
+        <span>SOP</span>
+        <span class="sp-num">分支</span>
+        <span class="sp-num">总消耗</span>
+        <span class="sp-num">命中率</span>
+        <span class="sp-num">总输出</span>
+        <span class="sp-num">产/入</span>
+        <span class="sp-num">时间</span>
+      </div>
+    </div>
+
     <div class="sp-list">
       <div v-if="loading && sessions.length === 0" class="sp-empty">加载中…</div>
       <div v-else-if="sessions.length === 0" class="sp-empty">还没有会话</div>
@@ -106,6 +140,8 @@ function hitRate(s: SessionInfo): string {
             </span>
             <span class="sp-stat" title="总 token 消耗（输入+输出+缓存）"><Icon name="coin" :size="12" /> {{ formatTokens(s.total_tokens) }}</span>
             <span class="sp-stat" title="缓存命中率：缓存命中 ÷ 输入侧总量"><Icon name="difficulty" :size="12" /> {{ hitRate(s) }}</span>
+            <span class="sp-stat sp-num" title="总输出：该会话所有调用的输出 token 之和">{{ formatTokens(s.output_tokens) }}</span>
+            <span class="sp-stat sp-num" title="输入产出比：总输出 ÷ 输入侧总量（多次）">{{ outInRatio(s) }}</span>
             <span class="sp-time">{{ formatDate(s.updated_at) }}</span>
           </div>
         </div>
@@ -120,16 +156,39 @@ function hitRate(s: SessionInfo): string {
   display: flex;
   flex-direction: column;
   color: var(--ds-text);
+  /* 数据行与表头共用同一套列宽，改一处两处都动 */
+  --sp-cols: 7px minmax(0, 1fr) 100px 48px 80px 68px 68px 80px 74px;
+  /* 删除按钮是绝对定位浮在行右缘的，表头右边得留出这块，否则最后两列会错位 */
+  --sp-del-w: 26px;
 }
 
 /* 弹窗高度交给列表自己撑，封顶后内部滚动 —— 再长就把弹窗撑出屏幕 */
 .sp-list {
   max-height: min(60vh, 520px);
-  overflow-y: auto;
+  overflow-y: scroll;
   padding: 0 2px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* 表头在滚动区之外，不再需要 sticky —— 也就不会和滚动内容叠在一起 */
+.sp-head {
+  padding: 0 13px 4px;
+  font-size: 0.82rem;
+  color: var(--ds-text-dim);
+  /* 列表右侧有滚动条时会吃掉 10px 内容宽度 —— 表头在滚动区外，
+     显式把这块留出来，否则右侧几列会错位 */
+  padding-right: 23px;
+}
+/* 与 .sp-item 的内边距已由 .sp-head 给（10px=行内 padding），
+   这里只再让出删除按钮那段 */
+.sp-head-inner {
+  display: grid;
+  grid-template-columns: var(--sp-cols);
+  align-items: center;
+  gap: 8px;
+  margin-right: var(--sp-del-w);
 }
 
 .sp-item {
@@ -160,10 +219,12 @@ function hitRate(s: SessionInfo): string {
    标题列 1fr 让位（省略号），其余定宽 —— 每一行同名数据都在同一列上。 */
 .sp-line {
   display: grid;
-  grid-template-columns: 7px minmax(0, 1fr) 84px 40px 68px 56px 62px;
+  grid-template-columns: var(--sp-cols);
   align-items: center;
   gap: 8px;
   min-width: 0;
+  /* 让出删除按钮的浮动位，和表头对齐 */
+  margin-right: var(--sp-del-w);
 }
 .sp-dot {
   width: 7px;
@@ -181,7 +242,7 @@ function hitRate(s: SessionInfo): string {
   background: transparent;
 }
 .sp-title {
-  font-size: 0.85rem;
+  font-size: 0.99rem;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -189,7 +250,7 @@ function hitRate(s: SessionInfo): string {
   min-width: 0;
 }
 .sp-role {
-  font-size: 0.72rem;
+  font-size: 0.86rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -197,7 +258,7 @@ function hitRate(s: SessionInfo): string {
   font-weight: 600;
 }
 .sp-stat {
-  font-size: 0.72rem;
+  font-size: 0.86rem;
   color: var(--ds-text-dim);
   white-space: nowrap;
   overflow: hidden;
@@ -206,7 +267,11 @@ function hitRate(s: SessionInfo): string {
   gap: 3px;
 }
 .sp-branch {
-  justify-content: flex-end;
+  justify-content: flex-start;
+}
+.sp-num {
+  justify-content: flex-start;
+  font-variant-numeric: tabular-nums;
 }
 .sp-icon {
   width: 12px;
@@ -214,10 +279,10 @@ function hitRate(s: SessionInfo): string {
   flex-shrink: 0;
 }
 .sp-time {
-  font-size: 0.72rem;
+  font-size: 0.86rem;
   color: var(--ds-text-dim);
   white-space: nowrap;
-  text-align: right;
+  text-align: left;
 }
 
 .sp-del {
@@ -225,7 +290,7 @@ function hitRate(s: SessionInfo): string {
   border: none;
   cursor: pointer;
   color: var(--ds-text-dim);
-  font-size: 0.8rem;
+  font-size: 0.94rem;
   padding: 2px 4px;
   border-radius: var(--ds-r-sm);
   /* 绝对定位到行右缘，完全脱离横向布局，不再挤占标题宽度 */
@@ -278,7 +343,7 @@ function hitRate(s: SessionInfo): string {
 
 .sp-empty {
   color: var(--ds-text-dim);
-  font-size: 0.82rem;
+  font-size: 0.96rem;
   text-align: center;
   padding: 24px 0;
 }

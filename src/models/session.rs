@@ -38,6 +38,8 @@ pub struct SessionListItem {
     pub input_tokens: i64,
     pub cache_read_input_tokens: i64,
     pub cache_creation_input_tokens: i64,
+    /// 会话内所有调用的输出总量。前端拿它算「输入产出比」= 输出 ÷ 输入侧总量。
+    pub output_tokens: i64,
     /// 绑定 SOP 的 `title`（文件里的正经名字）。`sop_name` 为空、或 SOP
     /// 加载失败 / 已被删时为空 —— 前端回落到 `sop_name` 显示。
     #[serde(default)]

@@ -47,6 +47,7 @@ struct SessionStatsRow {
     input_tokens: i64,
     cache_read_input_tokens: i64,
     cache_creation_input_tokens: i64,
+    output_tokens: i64,
 }
 
 /// `recent_workspaces` 的行类型（内部用，不对外导出）。
@@ -140,6 +141,7 @@ impl SessionRepository {
         let input_tokens = col_sum(message::entity::Column::InputTokens);
         let cache_read_input_tokens = col_sum(message::entity::Column::CacheReadInputTokens);
         let cache_creation_input_tokens = col_sum(message::entity::Column::CacheCreationInputTokens);
+        let output_tokens = col_sum(message::entity::Column::OutputTokens);
 
         let token_sum = scalar(
             Query::select()
@@ -190,6 +192,7 @@ impl SessionRepository {
                 cache_creation_input_tokens,
                 Alias::new("cache_creation_input_tokens"),
             )
+            .expr_as(output_tokens, Alias::new("output_tokens"))
             .from_as(entity::Entity, s.clone())
             .order_by(scol(entity::Column::UpdatedAt), Order::Desc)
             .to_owned();
@@ -218,6 +221,7 @@ impl SessionRepository {
                 input_tokens: r.input_tokens,
                 cache_read_input_tokens: r.cache_read_input_tokens,
                 cache_creation_input_tokens: r.cache_creation_input_tokens,
+                output_tokens: r.output_tokens,
                 // 名字是 SOP 文件里的，仓储不碰注册表；由 API 层填。
                 sop_title: None,
                 // 内存态，仓储不知道，由 API 层按 RunManager 填。

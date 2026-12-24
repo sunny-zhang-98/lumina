@@ -35,7 +35,7 @@ watch(visible, open => {
 <template>
   <ElDialog
     v-model="visible"
-    width="min(560px, 92vw)"
+    width="min(900px, 96vw)"
     top="8vh"
     append-to-body
     class="session-dialog"

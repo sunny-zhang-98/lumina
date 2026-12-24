@@ -311,6 +311,8 @@ export interface SessionInfo {
   input_tokens: number
   cache_read_input_tokens: number
   cache_creation_input_tokens: number
+  /** 会话内所有调用的输出总量。前端算「输入产出比」= 输出 ÷ 输入侧总量。 */
+  output_tokens: number
   /**
    * 内存态标记（不落库，每次请求现查）：
    * `running` = loop 在跑；`live` = 内存里有运行时状态但没在跑；`null` = 都没有。
