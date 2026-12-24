@@ -4,7 +4,7 @@
 //!
 //! 它们原本是 hub 的内置工具（`src/tools/fs/`），后来下沉到一个独立进程
 //! （`clients/host-tools`），再后来整份搬回来。**名字一个都没改**：`fs.read_file`
-//! 还是老名字，所以 `roles.tools` 里存的白名单一个字都不用动。
+//! 还是老名字，所以 sop.yaml 的 `tools` 里存的白名单一个字都不用动。
 //!
 //! # 工作目录从哪来
 //!
@@ -56,10 +56,6 @@ pub fn sandbox_of(ctx: &ToolContext) -> Result<crate::tools::shell::Sandbox, Str
 pub enum Preview {
     /// 文件变更 —— 预览数据里带逐行 diff。
     Change(Change),
-    /// 非文件变更（如即将执行的命令）—— 数据就是这块 JSON 本身。
-    ///
-    /// 它**不进** [`Staging`]：没有「落盘」这一步要对齐，也就无所谓失效。
-    Note(Note),
 }
 
 impl Preview {
@@ -67,7 +63,6 @@ impl Preview {
     pub fn to_json(&self) -> Value {
         match self {
             Preview::Change(c) => c.to_json(),
-            Preview::Note(n) => n.data.clone(),
         }
     }
 }
@@ -140,13 +135,6 @@ impl Change {
             None => std::fs::remove_file(&self.abs),
         }
     }
-}
-
-/// 不涉及文件变更的预览：只有摘要 + 这块 JSON 数据（模板自己决定怎么画）。
-#[derive(Debug, Clone)]
-pub struct Note {
-    pub summary: String,
-    pub data: Value,
 }
 
 /// 一次预览的暂存：`tool_use_id` → 当时算出的变更。

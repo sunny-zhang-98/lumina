@@ -17,12 +17,6 @@ use super::env::RunEnv;
 pub struct RoundPolicy<'a> {
     pub role: &'a Option<SopConfig>,
     pub effective: Option<SopConfig>,
-    /// 本轮生效的工作模式。`None` = 会话没有模式。
-    ///
-    /// 单独留一份是因为 `effective` 是**合并后**的放行表（模式 + 角色的工具
-    /// 混在一起，分不出谁是谁），而 `flow.get_mode` 要如实报「当前模式是什么、
-    /// 它额外放行了哪些」—— 合并后的表回答不了。
-    pub mode: Option<ModeConfig>,
 }
 
 impl<'a> RoundPolicy<'a> {
@@ -36,7 +30,6 @@ impl<'a> RoundPolicy<'a> {
         Self {
             role: &env.spec.sop_config,
             effective,
-            mode,
         }
     }
 }

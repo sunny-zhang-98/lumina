@@ -79,9 +79,6 @@ struct InCall<'a> {
     judged_input: Value,
     /// 本次生效的白名单表（工具名 → 是否免审）。`tool.list` 靠它打标。
     whitelist: HashMap<String, bool>,
-    /// 本次生效的工作模式。`flow.get_mode` 整份读出来报给模型，
-    /// `tool.list` 拿它标「免确认 / 需确认」。
-    mode: Option<crate::models::agent_types::ModeConfig>,
 }
 
 impl<'a> InCall<'a> {
@@ -94,7 +91,6 @@ impl<'a> InCall<'a> {
         input: &'a Value,
         via_invoke: bool,
         sop_config: &Option<SopConfig>,
-        mode: Option<crate::models::agent_types::ModeConfig>,
     ) -> Self {
         let tool = env.state.registry.lookup_by_api_name(api_name);
         let internal_name = tool
@@ -124,7 +120,6 @@ impl<'a> InCall<'a> {
             judged_name,
             judged_input,
             whitelist,
-            mode,
         }
     }
 
@@ -512,7 +507,6 @@ pub(crate) async fn resolve_tool_uses(
     env: &RunEnv,
     msg_id: &str,
     sop_config: &Option<SopConfig>,
-    mode: Option<&crate::models::agent_types::ModeConfig>,
 ) -> Result<(Vec<ContentBlock>, bool), String> {
     let mut results = Vec::new();
     let mut flow = Flow::Next;
@@ -526,7 +520,6 @@ pub(crate) async fn resolve_tool_uses(
             input,
             *via_invoke,
             sop_config,
-            mode.cloned(),
         );
         let _ = env
             .tx

@@ -134,15 +134,6 @@ impl SopRegistry {
         v
     }
 
-    /// 已加载数量。
-    pub fn len(&self) -> usize {
-        self.sop_by_name.read().map(|m| m.len()).unwrap_or(0)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     /// 取某份 SOP 的写锁。所有「写盘」动作都必须先拿到它。
     ///
     /// **取锁顺序**：读锁表 → clone `Arc` → **释放锁表** → 再 lock 那把 `Arc`。
@@ -335,7 +326,7 @@ nodes:
         let (reg, report) = SopRegistry::load_from(&root);
         let failed: Vec<_> = report.iter().filter_map(|e| e.failure()).collect();
         assert!(failed.is_empty(), "{:?}", failed);
-        assert_eq!(reg.len(), 1);
+        assert_eq!(reg.names().len(), 1);
         assert_eq!(reg.names(), vec!["alpha".to_string()]);
 
         let sop = reg.get("alpha").unwrap();
@@ -353,7 +344,7 @@ nodes:
     #[test]
     fn missing_root_yields_empty_registry() {
         let (reg, report) = SopRegistry::load_from("/no/such/dir/lumina");
-        assert!(reg.is_empty());
+        assert!(reg.names().is_empty());
         assert!(report.is_empty(), "目录不存在不应产生任何项");
     }
 
@@ -372,7 +363,7 @@ nodes:
         );
 
         let (reg, report) = SopRegistry::load_from(&root);
-        assert_eq!(reg.len(), 1, "好的应当能用");
+        assert_eq!(reg.names().len(), 1, "好的应当能用");
         let failed = report.iter().filter(|e| e.failure().is_some()).count();
         assert_eq!(failed, 1, "坏的应当报错");
     }

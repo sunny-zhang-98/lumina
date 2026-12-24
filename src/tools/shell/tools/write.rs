@@ -413,20 +413,9 @@ impl Tool for DeleteFile {
 }
 
 /// 从一次 `Preview` 里取出 `Change` 存进暂存区。
-///
-/// 只有 `Preview::Change` 需要落盘对账；`Note` 没有「落盘」这一步，不存在失效问题。
 fn change_of(pv: &Preview) -> Change {
     match pv {
         Preview::Change(c) => c.clone(),
-        // 四个写工具只会产出 Change；真走到这里说明代码写错了，
-        // 但宁可存一个空变更（会在基线校验时被拒），也别 panic 掉整个 agent loop。
-        Preview::Note(_) => Change {
-            abs: std::path::PathBuf::new(),
-            display: String::new(),
-            before: None,
-            after: None,
-            summary: String::new(),
-        },
     }
 }
 

@@ -44,14 +44,11 @@ const fields = computed<FieldDef[]>(() => {
   }))
 })
 
-/** 取一个字段的「显示值」：json 用格式化字符串，其他按原样。 */
-function displayOf(key: string): string | number | undefined {
+/** 文本框要的是 `string | undefined`，值可能是数字。 */
+function textOf(key: string): string | undefined {
   const v = props.values[key]
   if (v === undefined || v === null) return undefined
-  if (typeof v === 'number') return v
-  if (typeof v === 'string') return v
-  if (typeof v === 'boolean') return v
-  return JSON.stringify(v, null, 2)
+  return typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v)
 }
 
 function onText(key: string, type: string, raw: string): void {
@@ -133,12 +130,12 @@ function onFieldKey(e: KeyboardEvent): void {
           v-else-if="f.type === 'json'"
           type="textarea"
           :rows="2"
-          :model-value="displayOf(f.key) as string | undefined"
+          :model-value="textOf(f.key)"
           @update:model-value="onText(f.key, 'json', $event)"
         />
         <el-input
           v-else
-          :model-value="displayOf(f.key) as string | undefined"
+          :model-value="textOf(f.key)"
           @update:model-value="onText(f.key, 'string', $event)"
         />
         <div v-if="f.description" class="desc">{{ f.description }}</div>

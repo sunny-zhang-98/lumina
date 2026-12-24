@@ -70,10 +70,3 @@ pub struct Message {
     pub branch: Option<Uuid>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SessionRole {
-    pub id: Uuid,
-    pub session_id: Uuid,
-    pub role_id: Uuid,
-    pub switched_at: DateTime<Utc>,
-}

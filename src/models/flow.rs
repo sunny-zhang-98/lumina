@@ -53,7 +53,8 @@ impl StepType {
         }
     }
 
-    /// 存回 `sop.yaml` / `flow_steps.type` 的字符串。必须与 `parse` 严格互逆。
+    /// 存回 `sop.yaml` 的字符串。必须与 `parse` 严格互逆。
+    #[cfg(test)]
     pub fn as_str(self) -> &'static str {
         match self {
             StepType::SwitchMode => "switch_mode",

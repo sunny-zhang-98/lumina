@@ -179,10 +179,6 @@ pub struct RunTx {
 }
 
 impl RunTx {
-    pub fn last_seq(&self) -> u64 {
-        self.run.last_seq()
-    }
-
     /// 等到用户中断为止。没被中断就一直挂着 —— 当作 `select!` 的一个分支用。
     pub async fn cancelled(&self) {
         if self.run.is_cancelled() {
@@ -235,7 +231,7 @@ pub struct SessionLive {
     pub mode: std::sync::RwLock<Option<crate::models::agent_types::ModeConfig>>,
     /// 进行中的对话，同会话最多一个。
     pub run: Mutex<Option<Arc<Run>>>,
-    /// 流程推进锁：`next` / `start_flow` 的「读位置 → 校验 → 写位置」必须串行。
+    /// 流程推进锁：`next` 的「读位置 → 校验 → 写位置」必须串行。
     ///
     /// 用 `tokio::sync::Mutex`：持锁期间要跨 await（推一步可能跑一整轮 LLM）。
     pub flow_lock: Arc<tokio::sync::Mutex<()>>,
@@ -458,17 +454,6 @@ impl RunManager {
         }
     }
 
-    /// 所有活跃 run 的 `(session_id, run_id, last_seq)`。给 `/api/sessions` 算角标用，
-    /// 一次取完 —— 别按会话逐个查（那是 N+1）。
-    pub fn snapshot(&self) -> Vec<(Uuid, String, u64)> {
-        self.sessions
-            .all_holders()
-            .iter()
-            .filter_map(|l| l.run.lock().unwrap().clone())
-            .map(|r| (r.session_id(), r.run_id().to_string(), r.last_seq()))
-            .collect()
-    }
-
     /// 摘掉一条。`run_id` 必须对上 —— 顶替场景下旧 guard 退出时表里可能已经是新 run，
     /// 无脑 `remove` 会把别人的删掉（和 `PluginConnection::conn_id` 同一个坑）。
     fn remove(&self, session_id: &Uuid, run_id: &str) {
@@ -526,17 +511,6 @@ impl RunGuard {
         }
     }
 
-    pub fn run(&self) -> &Arc<Run> {
-        &self.run
-    }
-
-    pub fn session_id(&self) -> Uuid {
-        self.session_id
-    }
-
-    pub fn run_id(&self) -> &str {
-        self.run.run_id()
-    }
 }
 
 impl Drop for RunGuard {

@@ -18,7 +18,7 @@
 //! - **没有队列、没有 Notify、没有 Slot**：`user_talk` 不再是「阻塞等待」，
 //!   而是 `drive` 的终止条件。用户点卡片 → 走 `next` 接口再进一次 `drive`。
 //!
-//! 并发：同一个会话可能被两个请求同时推进，所以 `start_flow` / `next` 先拿
+//! 并发：同一个会话可能被两个请求同时推进，所以 `next` 先拿
 //! 会话级 `flow_lock`，拿不到就直接返回「正在推进」。
 
 pub mod executor;
@@ -185,22 +185,6 @@ impl FlowEngine {
         Ok(state.sops.node(entry))
     }
 
-    /// 启动流程：把 start 节点记成当前位置，然后推进。
-    pub async fn start_flow(
-        &self,
-        state: &Arc<AppState>,
-        _role_id: Uuid,
-        session_id: Uuid,
-    ) -> Result<(), String> {
-        let _guard = self.lock_flow(state, session_id).await?;
-        // 会话挂的 SOP 决定起点。`role_id` 只留给旧接口占位，不再参与。
-        let entry = self
-            .entry_id_of_session(state, session_id)
-            .await?
-            .ok_or_else(|| "会话没有绑定 SOP 或 entry 节点不存在".to_string())?;
-        self.commit_and_drive(state, session_id, entry).await
-    }
-
     /// 用户点出口卡片 / 输入框 `/route` 跳到某个节点：把目标记成当前位置，然后推进。
     ///
     /// **不校验「当前必须是 user_talk」**：`/route` 可以从中间节点直接跳走；
@@ -322,7 +306,7 @@ impl FlowEngine {
         mut input: Option<String>,
     ) -> Result<(), String> {
         loop {
-            let Some(mut step) = self.current_step(state, session_id).await? else {
+            let Some(step) = self.current_step(state, session_id).await? else {
                 return Err("流里还没有当前位置".to_string());
             };
 

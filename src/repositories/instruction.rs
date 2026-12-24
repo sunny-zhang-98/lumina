@@ -229,16 +229,3 @@ pub async fn mine(
     Ok(out)
 }
 
-/// 从一条消息的 JSONB 内容里取纯文本（只拼 Text 块）。
-fn text_of(content: &serde_json::Value) -> String {
-    use crate::models::agent_types::ContentBlock;
-    let blocks: Vec<ContentBlock> = serde_json::from_value(content.clone()).unwrap_or_default();
-    blocks
-        .into_iter()
-        .filter_map(|b| match b {
-            ContentBlock::Text { text } => Some(text),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}

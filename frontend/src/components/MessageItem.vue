@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import type { ContentBlock, Message, MessageAction, Role, ToolDef, ToolRender, ToolUseBlock, TrustSpec } from '@/api/chat'
+import type { ContentBlock, Message, MessageAction, ToolDef, ToolRender, ToolUseBlock, TrustSpec } from '@/api/chat'
 import { renderToolTemplate, renderToolText, getToolTemplate, getToolArgsLabel, getToolPreviewTpl, isSandboxedTool, findToolName } from '@/utils/toolTemplate'
 import { muteSound } from '@/utils/sound'
 import { assetUrl } from '@/api/chat'
@@ -17,8 +17,6 @@ import PluginSandbox from '@/components/PluginSandbox.vue'
  */
 const props = defineProps<{
   msg: Message
-  /** 角色表。角色体系已由 SOP 取代，这里只为兼容旧数据保留。 */
-  roles: Role[]
   /** 是否正在流式（决定思考块默认展开、末尾光标） */
   isStreaming: boolean
   /** 工具渲染模板的来源 */

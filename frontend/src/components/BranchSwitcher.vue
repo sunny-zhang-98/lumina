@@ -6,7 +6,7 @@ import type { Branch } from '@/api/chat'
  * 分支切换器：列出会话的分支（根 + 各子分支），点击切换。
  * 分叉动作在消息上发起（见 `MessageItem` 的「⤴ 分叉」），这里只管切换。
  */
-const props = defineProps<{
+defineProps<{
   /** 当前分支 id；null = 根分支。 */
   activeBranchId: string | null
   /** 该会话全部分支（根分支不在其中）。 */

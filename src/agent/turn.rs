@@ -172,7 +172,6 @@ pub async fn start_turn(
         step_id: req.step_id,
         keep_turn: req.keep_turn,
         sop_config,
-        sop_name,
         trust,
         thinking_override: req.thinking,
         max_iterations: req.max_iterations,

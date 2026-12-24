@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, provide, ref, watch} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {
   approveTool,
@@ -11,7 +11,6 @@ import {
   fetchContextTokens,
   fetchPlugins,
   fetchProviders,
-  fetchRoles,
   fetchSession,
   fetchSessionTurns,
   fetchToolPreview,
@@ -23,7 +22,6 @@ import {
   type MessageAction,
   type PluginInfo,
   type Provider,
-  type Role,
   setActiveBranch,
   setMessageAction,
   setMessageActions,
@@ -313,15 +311,11 @@ const {
   scrollToMessage,
 } = useChatScroll(messagesContainer)
 
-const roles = ref<Role[]>([])
-provide('roles', roles)
 const allTools = ref<ToolDef[]>([])
 
 /**
  * 可选 SOP 列表，只给创建面板用。
  *
- * 和 `roles` 是两条独立的线：`roles` 还挂在旧的 `/api/roles` 上（本轮不动），
- * 而建会话走的是 SOP。等画布 / 角色设置那部分也迁过来，这两条线才能合并。
  * 只收 `ok === true` 的 —— 加载失败的 SOP 选中了也建不出来。
  */
 const sops = ref<SopItem[]>([])
@@ -579,15 +573,11 @@ watch(showPluginModal, open => {
 
 // ── Data loading ────────────────────────────────────────────────────────────
 
-async function loadRolesAndTools(): Promise<void> {
-  // 三份数据各拉各的，**不要**放进同一个 `Promise.all`：
+async function loadToolsAndProviders(): Promise<void> {
+  // 两份数据各拉各的，**不要**放进同一个 `Promise.all`：
   // 任何一个失败都会让 `allTools` / `providers` 一起空掉，而它们空掉的后果
   // 不是「少个下拉」，是「所有工具都被判成离线」「模型选不了」——错得离谱
   // 又离原因很远。
-  //
-  // `/api/roles` 已经没有这个路由了，请求会落到 SPA fallback 拿到一份 HTML
-  // （状态码还是 200，所以 `resp.ok` 拦不住，得等 `.json()` 才炸）。留着它
-  // 只会稳定地把另外两个拖下水，所以直接不拉。
   const [tools, provs] = await Promise.all([
     fetchTools().catch(e => {
       console.error('Failed to load tools:', e)
@@ -631,14 +621,6 @@ async function loadTrustLevels(): Promise<void> {
     trustLevel.value = default_level
   } catch (e) {
     console.error('Failed to fetch trust levels:', e)
-  }
-}
-
-async function refreshRoles(): Promise<void> {
-  try {
-    roles.value = await fetchRoles()
-  } catch (e) {
-    console.error('Failed to refresh roles:', e)
   }
 }
 
@@ -716,7 +698,7 @@ async function restoreFromUrl(): Promise<void> {
 }
 
 onMounted(async () => {
-  await loadRolesAndTools()
+  await loadToolsAndProviders()
   // `loadWorkModes` 不在这里调 —— 此刻 `sessionSopName` 还是 null（要等
   // `restoreFromUrl` 把会话读出来才知道绑了哪份 SOP），调了必然空转。
   // 它由下面那个 watch 驱动。
@@ -847,13 +829,6 @@ async function syncLiveMode(sid: string): Promise<void> {
     // 同步失败只是显示旧值，不影响对话
     console.warn('同步工作模式失败:', e)
   }
-}
-
-/** 空字符串 = 「跟随角色默认」，要转成 `null` —— 两者含义不同。 */
-function onModePick(e: Event): void {
-  const v = (e.target as HTMLSelectElement).value
-  modeId.value = v || null
-  void pushLive({ mode_id: modeId.value })
 }
 
 /** 把变化推给后端。失败只提示，不回滚本地值 —— 用户下次改动会再试一次。 */
@@ -1634,7 +1609,6 @@ provideChatCore({
           <MessageItem
             v-else-if="item.msg"
             :msg="item.msg"
-            :roles="roles"
             :is-streaming="isStreaming"
             :all-tools="allTools"
             :trust-levels="trustLevels"

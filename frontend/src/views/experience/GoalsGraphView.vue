@@ -5,14 +5,14 @@
  * 目标节点 + depend 边；方向节点按「叶子目标 → 方向」挂靠关系展开（可开关）。
  * 行动节点按需就地展开。点节点弹右侧面板。
  */
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import { VueFlow, useVueFlow, type Edge, type EdgeChange, type Node, type NodeChange } from '@vue-flow/core'
 import { MiniMap } from '@vue-flow/minimap'
 import '@vue-flow/minimap/dist/style.css'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
-import { getGoalGraph, getGoal, addGoalDep, removeGoalDep, deleteGoal, setGoalParent, promoteGoalSibling, type GoalGraph, type ExpGoal } from '@/api/experience-graph'
+import { getGoalGraph, addGoalDep, removeGoalDep, deleteGoal, setGoalParent, promoteGoalSibling, type GoalGraph, type ExpGoal } from '@/api/experience-graph'
 import { layoutLR } from '@/composables/useGoalLayout'
 import { useGoalLayer } from '@/composables/useGoalLayer'
 import {
@@ -348,7 +348,6 @@ function onNodeDrag(p: { node: Node }): void {
     dropTargetId.value = null
     return
   }
-  const me = Number(src.slice(1))
   const dragged = document.querySelector<HTMLElement>(`.vue-flow__node[data-id="${src}"]`)
   if (!dragged) {
     dropTargetId.value = null

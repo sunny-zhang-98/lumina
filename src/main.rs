@@ -19,7 +19,7 @@ use axum::{
     routing::{get, patch, post, put},
     Router,
 };
-use models::agent_types::{LlmClient, SopConfig};
+use models::agent_types::SopConfig;
 use rust_embed::RustEmbed;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Notify;
@@ -464,10 +464,6 @@ async fn main() {
         )
         .route("/api/chat/abort", axum::routing::post(api::chat::abort_run))
         // 流程存 SOP 文件里：整张图的读写走 /api/sops/{name}，这里只留运行时。
-        .route(
-            "/api/roles/{id}/start",
-            axum::routing::post(api::flows::start_flow),
-        )
         .route("/api/flows/next", axum::routing::post(api::flows::next))
         .route(
             "/api/flows/input",

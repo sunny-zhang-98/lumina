@@ -21,8 +21,6 @@ pub struct RunSpec {
     pub keep_turn: bool,
     /// `None` = 纯对话会话，无 SOP。
     pub sop_config: Option<SopConfig>,
-    /// 会话绑定的 SOP 名。会话创建后不可变，由 `turn.rs` 解析时带过来。
-    pub sop_name: Option<String>,
     pub trust: TrustSpec,
     /// 思考开关的显式覆盖。`None` = 跟随 `SessionLive.thinking`。
     pub thinking_override: Option<bool>,

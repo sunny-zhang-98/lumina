@@ -20,6 +20,13 @@ export default defineConfigWithVueTs(
   ...pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
 
+  {
+    // `Icon` 是全局注册的单单词组件名（main.ts 里 app.component('Icon', …)），
+    // 模板里到处在用，改名没有收益。
+    files: ['src/components/Icon.vue', 'src/main.ts'],
+    rules: { 'vue/multi-word-component-names': 'off' },
+  },
+
   ...pluginOxlint.buildFromOxlintConfigFile('.oxlintrc.json'),
 
   skipFormatting,

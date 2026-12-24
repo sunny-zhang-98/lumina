@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import type { Provider, ModelInfo } from '@/api/chat'
+import type { Provider } from '@/api/chat'
 
 const props = defineProps<{
   providers: Provider[]

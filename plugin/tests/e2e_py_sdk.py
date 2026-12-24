@@ -98,14 +98,15 @@ async def wait_for(what, predicate, timeout=10.0):
     raise AssertionError(f"等不到：{what}（超时 {timeout}s）")
 
 
-async def run_chat(session_id, role_id):
+async def run_chat(session_id):
     """跑一次对话，返回收到的 SSE 事件名列表。"""
+    # 消息必须走 POST body（流的 query 会撞上请求行上限），流只跑这一轮
+    send("/api/chat/message", {"session_id": session_id, "message": "go"})
     url = (
-        f"{BASE}/api/chat/stream?session_id={session_id}&message=go"
-        f"&thinking_enabled=false&role_id={role_id}"
+        f"{BASE}/api/chat/stream?session_id={session_id}"
+        f"&thinking_enabled=false"
     )
     events = []
-    buffer = ""
     req = urllib.request.Request(url)
     loop = asyncio.get_event_loop()
 
@@ -114,12 +115,27 @@ async def run_chat(session_id, role_id):
             return resp.read().decode("utf-8", "replace")
 
     raw = await loop.run_in_executor(None, read_all)
-    buffer = raw
-    for chunk in buffer.split("\n\n"):
+    for chunk in raw.split("\n\n"):
         for line in chunk.split("\n"):
             if line.startswith("event: "):
                 events.append(line[7:].strip())
     return events
+
+
+def first_sop():
+    """取一份能加载的 SOP 来建会话（SOP 即流，会话绑它）。"""
+    sops = [s for s in get("/api/sops") if s.get("ok")]
+    assert sops, "没有可用的 SOP"
+    return sops[0]
+
+
+def sop_mode_and_hash(sop_name):
+    """取这份 SOP 的默认模式 id + 当前指纹（PATCH 时要带）。"""
+    d = get(f"/api/sops/{sop_name}")
+    spec = d["spec"]
+    mode_id = spec.get("default_mode")
+    assert mode_id, f"SOP {sop_name} 没有 default_mode"
+    return mode_id, d["fingerprint"]
 
 
 def find_plugin(plugin_id):
@@ -226,27 +242,36 @@ async def main():
     check("实例 id 形状合法", bool(re.match(r"^[a-zA-Z0-9_-]{1,64}$", plugin.instance_id)), plugin.instance_id)
 
     print("3. 真的跑一轮对话：工具调用")
-    role = get("/api/roles")[0]
-    original_tools = role["tools"]
-    session = send("/api/sessions", {})
+    sop = first_sop()
+    sop_name = sop["name"]
+    mode_id, fingerprint = sop_mode_and_hash(sop_name)
+    original_auto_run = get(f"/api/sops/{sop_name}")["spec"]["modes"][mode_id].get("auto_run", {})
+    session = send("/api/sessions", {"sop_name": sop_name})
     print("   session:", session["id"])
 
     with open(TOOL_NAME_FILE, "w") as f:
         f.write(TOOL_API_NAME)
     open(TOOL_MODE, "w").close()
+    # 工具白名单现在住在 SOP 的工作模式里（`modes.<id>.auto_run`）
+    patched = dict(original_auto_run)
+    patched[f"{PLUGIN_ID}.{TOOL_LOCAL}"] = True
     send(
-        f"/api/roles/{role['id']}",
-        {"tools": list(original_tools) + [{"name": f"{PLUGIN_ID}.{TOOL_LOCAL}", "auto_run": True}]},
-        "PUT",
+        f"/api/sops/{sop_name}/modes/{mode_id}",
+        {"auto_run": patched, "expect_hash": fingerprint},
+        "PATCH",
     )
 
     try:
-        events = await run_chat(session["id"], role["id"])
+        events = await run_chat(session["id"])
     finally:
         for f in (TOOL_MODE, TOOL_NAME_FILE):
             if os.path.exists(f):
                 os.unlink(f)
-        send(f"/api/roles/{role['id']}", {"tools": original_tools}, "PUT")
+        send(
+            f"/api/sops/{sop_name}/modes/{mode_id}",
+            {"auto_run": original_auto_run, "expect_hash": sop_mode_and_hash(sop_name)[1]},
+            "PATCH",
+        )
 
     check("出现 tool_call", "tool_call" in events, events)
     check("出现 tool_result", "tool_result" in events, events)

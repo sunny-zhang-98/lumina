@@ -221,19 +221,6 @@ export interface ToolSetting {
   policy_ids?: string[]
 }
 
-export interface Role {
-  id: string
-  name: string
-  system_prompt: string
-  tools: ToolSetting[]
-  default_model_id?: string | null
-  /** 角色默认的工作模式（放行策略）。会话可覆盖。 */
-  default_mode_id?: string | null
-  /** 是否下发四个元工具。关掉时模型只能直接调 `tools` 里勾上的工具。 */
-  meta_tools?: boolean
-  created_at: string
-}
-
 // ── SOP types ────────────────────────────────────────────────────────────────
 
 /**
@@ -603,7 +590,7 @@ export interface ToolTpl {
 }
 
 export interface ToolDef {
-  /** 内部名，形如 `fs.read_file`。工具的身份，`roles.tools` 里存的也是它。 */
+  /** 内部名，形如 `fs.read_file`。工具的身份，sop.yaml 里存的白名单用的也是它。 */
   name: string
   /**
    * 同一工具在 LLM 侧的称呼，形如 `fs_read_file`（点号换成下划线）——
@@ -639,7 +626,7 @@ export interface ToolDef {
    * **仅供面板分组**，形如 `"文件.读取"`。空串 = 未声明。
    *
    * 它不参与工具身份 —— 工具名叫什么就是 `<plugin_id>.<局部名>`，与这里无关。
-   * 所以重新分组不必改名，`roles.tools` 里存的白名单永远不会因此失效。
+   * 所以重新分组不必改名，sop.yaml 里存的白名单永远不会因此失效。
    * 面板取第一段作标题；空的时候回落到命名空间（见 `ToolPickerModal`）。
    */
   group: string
@@ -708,55 +695,6 @@ export async function fetchSops(): Promise<SopItem[]> {
 export async function fetchUsableSops(): Promise<SopItem[]> {
   const all = await fetchSops()
   return all.filter(s => s.ok)
-}
-
-export async function fetchRoles(): Promise<Role[]> {
-  const resp = await fetch('/api/roles')
-  if (!resp.ok) throw new Error(`Failed to fetch roles: ${resp.status}`)
-  return resp.json()
-}
-
-export async function createRole(data: {
-  name: string
-  system_prompt: string
-  tools: ToolSetting[]
-  default_model_id?: string
-  default_mode_id?: string | null
-  meta_tools?: boolean
-}): Promise<Role> {
-  const resp = await fetch('/api/roles', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  })
-  if (!resp.ok) throw new Error(`Failed to create role: ${resp.status}`)
-  return resp.json()
-}
-
-export async function updateRole(
-  id: string,
-  data: {
-    system_prompt?: string
-    tools?: ToolSetting[]
-    default_model_id?: string | null
-    /** 默认工作模式。`null` = 清空（间接调用一律拒绝）；字段缺省 = 不改。 */
-    default_mode_id?: string | null
-    /** 元工具开关。字段缺省 = 不改。 */
-    meta_tools?: boolean
-  },
-): Promise<Role> {
-  const resp = await fetch(`/api/roles/${id}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  })
-  if (!resp.ok) throw new Error(`Failed to update role: ${resp.status}`)
-  return resp.json()
-}
-
-export async function deleteRole(id: string): Promise<void> {
-  const resp = await fetch(`/api/roles/${id}`, { method: 'DELETE' })
-  if (!resp.ok) throw new Error(`Failed to delete role: ${resp.status}`)
 }
 
 // ── Sessions API ─────────────────────────────────────────────────────────────

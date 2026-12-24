@@ -2,10 +2,8 @@
 //!
 //! - [`entity`]：`exp_conclusions` 主表
 //! - [`tag`]：`exp_conclusion_tags`（结论↔标签）
-//! - [`link`]：`exp_conclusion_links`（结论↔结论，带权）
 
 pub mod entity;
-pub mod link;
 pub mod tag;
 
 pub use entity::Entity as Conclusion;
@@ -199,27 +197,6 @@ pub async fn list_by_goal(
         out.push(to_dto(db, m).await?);
     }
     Ok(out)
-}
-
-/// 改标题/描述/挂靠目标。
-pub async fn edit(
-    db: &DatabaseConnection,
-    id: i32,
-    title: &str,
-    description: &str,
-    goal_id: Option<i32>,
-) -> Result<(), sea_orm::DbErr> {
-    let m = Conclusion::find_by_id(id)
-        .one(db)
-        .await?
-        .ok_or_else(|| sea_orm::DbErr::RecordNotFound(format!("conclusion {id}")))?;
-    let mut am: entity::ActiveModel = m.into();
-    am.title = Set(title.to_string());
-    am.description = Set(description.to_string());
-    am.goal_id = Set(goal_id);
-    am.updated_at = Set(chrono::Utc::now());
-    am.update(db).await?;
-    Ok(())
 }
 
 /// 部分更新：标题/描述必改，标签「给了才改」，目标总是应用。

@@ -18,7 +18,6 @@ use serde_json::json;
 ///
 /// `Stale` 一律 409 —— 磁盘被外部改过，前端要刷新重来，不自动重试。
 fn sop_err(e: sop::StoreError, name: &str) -> (StatusCode, String) {
-    use StatusCode;
     match e {
         sop::StoreError::Stale => (
             StatusCode::CONFLICT,
@@ -262,7 +261,6 @@ pub(crate) async fn save_sop(
     Path(name): Path<String>,
     Json(body): Json<SaveBody>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    use StatusCode;
 
     if body.spec.name != name {
         return Err((
@@ -325,7 +323,6 @@ pub(crate) async fn patch_meta(
     Path(name): Path<String>,
     Json(patch): Json<MetaPatch>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    use StatusCode;
 
     // 两个字符串字段要转成 UUID。空 = 不指定。非法值当场报 400，
     // 别让 `unwrap_or_default` 把错的东西悄悄写进文件。
@@ -479,7 +476,6 @@ pub(crate) async fn patch_policies(
     Path(name): Path<String>,
     Json(patch): Json<PoliciesPatch>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    use StatusCode;
 
     let result = state
         .sops
@@ -540,7 +536,6 @@ pub(crate) async fn apply_after(
     Path(name): Path<String>,
     Json(body): Json<ApplyAfterBody>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    use StatusCode;
 
     let new_id = Uuid::new_v4();
 
@@ -604,7 +599,6 @@ pub(crate) async fn delete_sop(
     State(state): State<Arc<crate::AppState>>,
     Path(name): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    use StatusCode;
 
     match state.sops.remove(&name) {
         Ok(()) => Ok(Json(json!({ "deleted": true, "name": name }))),

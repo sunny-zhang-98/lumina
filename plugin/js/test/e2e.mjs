@@ -74,8 +74,10 @@ async function waitFor(what, predicate, timeoutMs = 10_000) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** 跑一次对话，返回收到的 SSE 事件名列表。 */
-async function runChat(sessionId, roleId) {
-  const url = `${BASE}/api/chat/stream?session_id=${sessionId}&message=go&thinking_enabled=false&role_id=${roleId}`
+async function runChat(sessionId) {
+  // 消息必须走 POST body（流的 query 会撞上请求行上限），流只跑这一轮
+  await send('/api/chat/message', { session_id: sessionId, message: 'go' })
+  const url = `${BASE}/api/chat/stream?session_id=${sessionId}&thinking_enabled=false`
   const res = await fetch(url)
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -197,23 +199,39 @@ async function main() {
   check('实例 id 形状合法', /^[a-zA-Z0-9_-]{1,64}$/.test(plugin.instance), plugin.instance)
 
   console.log('3. 真的跑一轮对话：工具调用')
-  const role = (await get('/api/roles'))[0]
-  const originalTools = role.tools
-  const session = await send('/api/sessions', {})
+  const sop = (await get('/api/sops')).find((s) => s.ok)
+  if (!sop) throw new Error('没有可用的 SOP')
+  const sopName = sop.name
+  const detail = await get(`/api/sops/${sopName}`)
+  const modeId = detail.spec.default_mode
+  if (!modeId) throw new Error(`SOP ${sopName} 没有 default_mode`)
+  const originalAutoRun = detail.spec.modes[modeId].auto_run ?? {}
+  const session = await send('/api/sessions', { sop_name: sopName })
 
   writeFileSync(TOOL_NAME_FILE, TOOL_API_NAME)
   writeFileSync(TOOL_MODE, '')
-  await send(`/api/roles/${role.id}`, {
-    tools: [...originalTools, { name: `${PLUGIN_ID}.${TOOL_LOCAL}`, auto_run: true }],
-  }, 'PUT')
+  // 工具白名单现在住在 SOP 的工作模式里（`modes.<id>.auto_run`）
+  await send(
+    `/api/sops/${sopName}/modes/${modeId}`,
+    {
+      auto_run: { ...originalAutoRun, [`${PLUGIN_ID}.${TOOL_LOCAL}`]: true },
+      expect_hash: detail.fingerprint,
+    },
+    'PATCH',
+  )
 
   let events
   try {
-    events = await runChat(session.id, role.id)
+    events = await runChat(session.id)
   } finally {
     unlinkSync(TOOL_MODE)
     unlinkSync(TOOL_NAME_FILE)
-    await send(`/api/roles/${role.id}`, { tools: originalTools }, 'PUT')
+    const fresh = await get(`/api/sops/${sopName}`)
+    await send(
+      `/api/sops/${sopName}/modes/${modeId}`,
+      { auto_run: originalAutoRun, expect_hash: fresh.fingerprint },
+      'PATCH',
+    )
   }
 
   check('出现 tool_call', events.includes('tool_call'), events)

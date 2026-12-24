@@ -286,7 +286,7 @@ fn prepare(msgs: &[Message]) -> Vec<Message> {
     fresh
         .iter()
         .enumerate()
-        .map(|(i, m)| {
+        .map(|(_, m)| {
             // 只看整条都是 tool_result 的（混了 text 的是用户输入，不盖）。
             let results: Vec<&str> = m
                 .content
@@ -385,7 +385,7 @@ fn render_messages(
         ) {
             TurnDisposition::Keep => render_keep(&mut out, t, &by_id),
             TurnDisposition::Exclude => render_exclude(&mut out, t, &by_id),
-            TurnDisposition::Summarize(text) => render_summarize(&mut out, t, anchor, &by_id, registry),
+            TurnDisposition::Summarize(_text) => render_summarize(&mut out, t, anchor, &by_id, registry),
             TurnDisposition::Digest(text) => {
                 out.push(synthetic_text_message(anchor, text))
             }

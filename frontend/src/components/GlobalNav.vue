@@ -31,10 +31,6 @@ const EXP_LINKS = [
   { to: '/experience/conclusions', icon: 'conclusion', label: '结论' },
 ] as const
 
-/** 当前是否在经验系统里（决定经验子页是否高亮可用）。 */
-function inExperience(): boolean {
-  return route.path.startsWith('/experience')
-}
 </script>
 
 <template>

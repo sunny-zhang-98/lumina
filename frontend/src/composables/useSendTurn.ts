@@ -9,6 +9,7 @@
 import { plainBlock } from '@/utils/markdown'
 import { postMessage, setTrustLevel as persistTrustLevel, startRun } from '@/api/chat'
 import { abortRun } from '@/api/chat'
+import type { ContentBlock } from '@/api/chat'
 import type { PendingImage } from '@/composables/usePendingImages'
 
 type Core = ReturnType<typeof import('@/composables/useChatCore').useChatCore>
@@ -25,7 +26,7 @@ export function useSendTurn(core: Core) {
     if ((!text && pending.length === 0) || core.isStreaming) return
     const attached = pending.map(p => p.assetId)
 
-    const content: any[] = []
+    const content: ContentBlock[] = []
     // 顺序与后端一致：图在前、文字在后。
     for (const p of pending) {
       content.push({ type: 'image', asset_id: p.assetId, media_type: p.mediaType, w: p.width, h: p.height })

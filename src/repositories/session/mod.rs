@@ -11,7 +11,7 @@ use crate::models::session::{Session, SessionListItem};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, Set,
+    FromQueryResult, QueryFilter, Set,
 };
 use uuid::Uuid;
 
@@ -67,14 +67,6 @@ pub struct RecentWorkspace {
 pub struct SessionRepository;
 
 impl SessionRepository {
-    pub async fn list(db: &DatabaseConnection) -> Result<Vec<Session>, sea_orm::DbErr> {
-        let rows = entity::Entity::find()
-            .order_by_desc(entity::Column::UpdatedAt)
-            .all(db)
-            .await?;
-        Ok(rows.into_iter().map(to_dto).collect())
-    }
-
     /// 列出所有会话，并附带列表页需要的聚合信息（分支数 / token）。
     ///
     /// 用一条 SQL 完成，而不是「先 list 再逐条查」—— 后者是 3N 次查询。

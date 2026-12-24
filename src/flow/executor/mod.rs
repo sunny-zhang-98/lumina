@@ -58,7 +58,10 @@ pub struct SendCommandConfig {
     #[serde(default)]
     pub attach_input: bool,
     /// 用户输入框的提示语（如「这次要写什么」）。空 = 前端用默认文案。
+    ///
+    /// 前端直接读 `flow_state.current_step.config`，Rust 侧不读它。
     #[serde(default)]
+    #[allow(dead_code)]
     pub input_hint: Option<String>,
 }
 

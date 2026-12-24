@@ -1,10 +1,9 @@
 use crate::models::agent_types::{
-    AgentError, AnthropicMessage, ContentBlock, ErrorCode, LlmClient, ModeConfig, SopConfig,
+    AgentError, AnthropicMessage, ContentBlock, ErrorCode, LlmClient,
     SseEvent, SystemBlock, ThinkingConfig, TokenUsage,
 };
 use crate::repositories::session::{MessageRepository, SessionRepository};
 use crate::tools::ToolRegistry;
-use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -206,7 +205,6 @@ impl<'a> AgentLoop<'a> {
             env,
             &msg_id,
             &policy.effective,
-            policy.mode.as_ref(),
         )
         .await?;
         self.push_tool_results(results);
@@ -489,7 +487,6 @@ impl<'a> AgentLoop<'a> {
             self.env,
             &msg_id_str,
             &policy.effective,
-            policy.mode.as_ref(),
         )
         .await?;
         self.push_tool_results(tool_results);

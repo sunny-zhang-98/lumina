@@ -231,7 +231,7 @@ pub struct ToolDef {
     /// **仅供面板分组**，形如 `"文件.读取"`。空字符串 = 未声明。
     ///
     /// 它**不参与身份**：不进 `to_api_name`、不进 `api_to_internal`、不进发给 LLM
-    /// 的请求、也不影响 `roles.tools` 里存的那个名字。所以重新分组永远不等于改名。
+    /// 的请求、也不影响 sop.yaml 的 `tools` 里存的那个名字。所以重新分组永远不等于改名。
     /// 面板取第一段作标题（见 `is_valid_group`）。
     pub group: String,
     /// 发给 LLM 的工具描述（Anthropic tool description）
@@ -781,7 +781,7 @@ mod tests {
     }
 
     /// 分组**绝不参与身份** —— 这条钉住的是本设计的全部价值：
-    /// 重新分组不必改名，`roles.tools` 里的白名单因此永远不受影响。
+    /// 重新分组不必改名，sop.yaml 的 `tools` 里的白名单因此永远不受影响。
     ///
     /// 如果以后有人顺手把 `group` 拼进 `name` 或 `to_api_name`，这里会红。
     #[test]

@@ -81,8 +81,6 @@ watch(
   },
 )
 
-const readOnly = computed(() => props.sessionId === null)
-
 // ── 写：实例绑定 ─────────────────────────────────────────────────────────────
 
 const AUTO = '__auto__'
@@ -137,10 +135,6 @@ async function selectInstance(p: PluginInfo, raw: string): Promise<void> {
   } finally {
     busy.value = null
   }
-}
-
-function close(): void {
-  emit('update:visible', false)
 }
 
 /** ElDialog 的双向绑定，桥接到 `visible` prop / `update:visible` 事件。 */

@@ -1,6 +1,5 @@
-//! 流程 API：启动、点下游、取当前状态。
+//! 流程 API：点下游、提交输入、取当前状态。
 //!
-//! - `POST /api/flows/{id}/start`  在会话里启动流程
 //! - `POST /api/flows/next`        用户点一个下游
 //! - `GET  /api/flows/state/{session_id}`  当前节点 + 下游卡片 + 轨迹
 
@@ -20,35 +19,6 @@ fn internal(e: impl std::fmt::Display) -> (StatusCode, String) {
 
 fn bad(msg: &str) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, msg.to_string())
-}
-
-#[derive(Deserialize)]
-pub struct StartBody {
-    pub session_id: String,
-}
-
-/// POST /api/roles/{id}/start —— 启动这个角色的流。
-///
-/// **不等它跑完**：`drive` 可能一路推到 user_talk 之前，中间还要发消息跑
-/// agent loop（几十秒）。请求只保证「已经记下起点并把推进任务发出去了」，
-/// 后续进度由前端订阅 WS 的 `flow_state`，或刷新后查 `/api/flows/state`。
-/// 这和 `chat_stream` / `post_message` 是同一个原则。
-pub async fn start_flow(
-    State(state): State<Arc<AppState>>,
-    Path(role_id): Path<String>,
-    Json(body): Json<StartBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let role_id = Uuid::parse_str(&role_id).map_err(|_| bad("invalid role_id"))?;
-    let session_id = Uuid::parse_str(&body.session_id).map_err(|_| bad("invalid session_id"))?;
-
-    let engine = state.flow_engine.clone();
-    tokio::spawn(async move {
-        if let Err(e) = engine.start_flow(&state, role_id, session_id).await {
-            // 没配 start 节点是常态（纯对话角色），只记一行
-            eprintln!("ℹ️ [flow] 未启动 {session_id}: {e}");
-        }
-    });
-    Ok(Json(serde_json::json!({ "started": true })))
 }
 
 #[derive(Deserialize)]
@@ -106,7 +76,7 @@ pub async fn submit_input(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-/// GET /api/roles/{id}/flow —— 整张图（角色上的流：节点 + 连线）一次给前端。
+/// GET /api/flows/state/{session_id} —— 当前节点 + 下游卡片 + 轨迹一次给前端。
 ///
 /// **没有「流程列表」了**：角色就是流，选角色的地方就是选流的地方。
 pub async fn flow_state(

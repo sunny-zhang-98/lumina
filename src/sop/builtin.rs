@@ -38,11 +38,6 @@ const BUILTINS: &[Builtin] = &[
     },
 ];
 
-/// 内置 SOP 的名字清单，给需要遍历的地方用。
-pub fn names() -> impl Iterator<Item = &'static str> {
-    BUILTINS.iter().map(|b| b.name)
-}
-
 /// 把缺的内置 SOP 铺到 `root` 下。
 ///
 /// - `root` 不存在：建出来。
@@ -96,7 +91,8 @@ mod tests {
         let root = temp_root("fresh");
         let installed = ensure_seeded(&root);
         assert_eq!(installed.len(), BUILTINS.len());
-        for name in names() {
+        for b in BUILTINS {
+            let name = b.name;
             assert!(
                 root.join(name).join("sop.yaml").is_file(),
                 "{name} 应当被装出来"
