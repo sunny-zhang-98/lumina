@@ -1,4 +1,4 @@
-import { nextTick, type Ref, ref } from 'vue'
+import { nextTick, reactive, type Ref } from 'vue'
 
 /**
  * 消息列表的滚动位置管理：吸底 + 锚点恢复。
@@ -12,16 +12,32 @@ import { nextTick, type Ref, ref } from 'vue'
  * - 主动回到底部（点浮标 / 发消息 / 切会话）→ 强制吸底，并清掉锚点。
  * - 列表重载前 `captureAnchor()`：吸底开着什么都不记；关着才记锚点。
  * - 列表重载后 `restoreScroll()`：有锚点回锚点，否则按吸底决定。
+ *
+ * 写法同 `useChatSession`：一个 `reactive` 对象持全部状态与动作，调用方只写 `scroll.xxx`。
  */
 
 /** 距底部多少像素以内算「在底部」。留余量，免得贴边时按钮反复闪。 */
 const BOTTOM_THRESHOLD = 80
 
 export function useChatScroll(container: Ref<HTMLElement | null>) {
-  /** 「回到底部」浮标是否显示：用户往上翻、离底部一段距离时出现。 */
-  const showScrollBtn = ref(false)
-  /** 吸底开关：默认开。用户手动上滑即关，点 ↓ 浮标再开。 */
-  const stickToBottom = ref(true)
+  interface S {
+    /** 「回到底部」浮标是否显示：用户往上翻、离底部一段距离时出现。 */
+    showScrollBtn: boolean
+    /** 吸底开关：默认开。用户手动上滑即关，点 ↓ 浮标再开。 */
+    stickToBottom: boolean
+
+    onScroll(): void
+    scrollToBottom(force?: boolean): void
+    captureAnchor(): void
+    restoreScroll(): void
+    scrollToMessage(messageId: string): void
+  }
+
+  const s = reactive({
+    showScrollBtn: false,
+    stickToBottom: true,
+  } as S)
+
   /**
    * 程序滚动期间为真：此时的 scroll 事件不代表用户意图，不关吸底。
    *
@@ -41,14 +57,14 @@ export function useChatScroll(container: Ref<HTMLElement | null>) {
   }
 
   /** 滚动时判一次：离开底部就给浮标，并关闭吸底（程序滚动不算）。 */
-  function onScroll(): void {
+  s.onScroll = function (): void {
     const el = container.value
     if (!el) return
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight
     const atBottom = distance <= BOTTOM_THRESHOLD
-    showScrollBtn.value = !atBottom
+    s.showScrollBtn = !atBottom
     if (programmaticScroll) return
-    stickToBottom.value = atBottom
+    s.stickToBottom = atBottom
   }
 
   /**
@@ -58,10 +74,10 @@ export function useChatScroll(container: Ref<HTMLElement | null>) {
    * 新内容的场合（发消息、点 ↓ 浮标、切会话）。否则吸底关着就什么都不做：
    * 用户正在看历史，不该被拽回去。
    */
-  function scrollToBottom(force = false): void {
-    if (!force && !stickToBottom.value) return
+  s.scrollToBottom = function (force = false): void {
+    if (!force && !s.stickToBottom) return
     if (force) {
-      stickToBottom.value = true
+      s.stickToBottom = true
       clearAnchor()
     }
     programmaticScroll = true
@@ -78,15 +94,15 @@ export function useChatScroll(container: Ref<HTMLElement | null>) {
         const cur = container.value
         if (cur) cur.scrollTop = cur.scrollHeight
         programmaticScroll = false
-        onScroll()
+        s.onScroll()
       })
     })
   }
 
   /** 重载前记下落点：视口顶部那条消息 + 它离滚动区顶部的距离。 */
-  function captureAnchor(): void {
+  s.captureAnchor = function (): void {
     // 吸底和锚点互斥：正贴着底看最新消息时别记锚点，重载后继续贴底。
-    if (stickToBottom.value) {
+    if (s.stickToBottom) {
       clearAnchor()
       return
     }
@@ -111,7 +127,7 @@ export function useChatScroll(container: Ref<HTMLElement | null>) {
    * 两帧：`nextTick` 后 DOM 有了，但高度还没定（字体 / 卡片 / flex 撑开），
    * 所以再补一帧才量得准。
    */
-  function restoreScroll(): void {
+  s.restoreScroll = function (): void {
     const anchorId = restoreAnchorId
     const anchorOffset = restoreAnchorOffset
     clearAnchor()
@@ -130,14 +146,14 @@ export function useChatScroll(container: Ref<HTMLElement | null>) {
             const cur = node.getBoundingClientRect().top - el.getBoundingClientRect().top
             el.scrollTop += cur - anchorOffset
             programmaticScroll = false
-            onScroll()
+            s.onScroll()
             return
           }
         }
         // 锚点没了（比如「只看未排除」把它滤掉了）→ 退回吸底逻辑
-        if (stickToBottom.value) el.scrollTop = el.scrollHeight
+        if (s.stickToBottom) el.scrollTop = el.scrollHeight
         programmaticScroll = false
-        onScroll()
+        s.onScroll()
       })
     })
   }
@@ -148,8 +164,8 @@ export function useChatScroll(container: Ref<HTMLElement | null>) {
    * 这是用户主动跳转，所以要关掉吸底 —— 否则用户在看别处时，一有新内容
    * 又被拽回底部，等于白跳。
    */
-  function scrollToMessage(messageId: string): void {
-    stickToBottom.value = false
+  s.scrollToMessage = function (messageId: string): void {
+    s.stickToBottom = false
     clearAnchor()
     nextTick(() => {
       const el = container.value?.querySelector<HTMLElement>(
@@ -159,13 +175,5 @@ export function useChatScroll(container: Ref<HTMLElement | null>) {
     })
   }
 
-  return {
-    showScrollBtn,
-    stickToBottom,
-    onScroll,
-    scrollToBottom,
-    captureAnchor,
-    restoreScroll,
-    scrollToMessage,
-  }
+  return s
 }

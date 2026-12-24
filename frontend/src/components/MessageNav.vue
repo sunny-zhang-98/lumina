@@ -16,8 +16,6 @@ const props = defineProps<{
   turnIndex: Record<string, number>
   /** 只显示会进上下文的消息。 */
   onlyInContext: boolean
-  /** 每条消息的当前状态：`original` / `summarize` / `exclude`。 */
-  statuses: Record<string, string>
 }>()
 
 const emit = defineEmits<{
@@ -83,11 +81,33 @@ watch(expanded, open => {
 
 onBeforeUnmount(clearHoverTimer)
 
-const userMessages = computed(() =>
+/** 每条轮锚点的当前状态：手动标记优先，否则按窗口边界算。 */
+const statuses = computed<Record<string, string>>(() => {
+  const out: Record<string, string> = {}
+  for (const m of props.messages) {
+    const turnNo = props.turnIndex[m.id]
+    if (turnNo === undefined) continue // 不是轮锚点
+    if (m.action) {
+      out[m.id] = m.action
+    } else if (turnNo <= props.winFrom) {
+      out[m.id] = 'exclude'
+    } else if (turnNo <= props.winSummarize) {
+      out[m.id] = 'summarize'
+    } else {
+      out[m.id] = 'original'
+    }
+  }
+  return out
+})
+
+const userMessages = computed(() => {
   // 只列**轮锚点**（后端 `split_turns` 认的那些），不按 role 猜 ——
   // `role === 'user'` 里混着 `tool_result` 行，它们不是轮，列出来轮号就错位了。
-  props.messages.filter(m => props.turnIndex[m.id] !== undefined),
-)
+  const anchors = props.messages.filter(m => props.turnIndex[m.id] !== undefined)
+  // 「只看未排除」：把被排除的轮滤掉。
+  if (!props.onlyInContext) return anchors
+  return anchors.filter(m => statuses.value[m.id] !== 'exclude')
+})
 
 // 轮数一变就把目录贴到底：从上往下是旧→新，最新那一轮在最下面，
 // 停在顶部看到的是最早的话。刷新灌入历史、发新消息、切「只看未排除」都走这里。

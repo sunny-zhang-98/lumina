@@ -36,7 +36,7 @@ import { useSendTurn } from '@/composables/useSendTurn'
 import { useVoiceInput } from '@/composables/useVoiceInput'
 import { createInstruction, touchInstruction } from '@/api/instructions'
 import type { Instruction, SlashItem, ToolSuggestion } from '@/composables/quickSelectTypes'
-import type { FlowChoice, FlowRuntimeState } from '@/api/flow'
+import type { Provider } from '@/api/chat'
 
 const props = defineProps<{
   /** 当前流程节点 id（工具 suggest 用） */
@@ -47,31 +47,35 @@ const props = defineProps<{
   awaitingInput: boolean
   /** 等输入时流程给的提示语 */
   inputHint?: string
-  /** 当前模型能不能看图 */
-  modelVision: boolean
-
-  // ── 流程条（流待选）────────────────────────────────────────────────────
-  /** 当前流程状态（null = 还没有流程） */
-  flowState?: FlowRuntimeState | null
-  /** 下游可选卡片 */
-  flowChoices: FlowChoice[]
-  /** 没有卡片时的原因说明 */
-  flowHint?: string | null
-  /** 待选批次序号：变了整批重建 + 动画重播 */
-  choiceEpoch: number
+  /** 可选模型（带 `vision` 标记）。用来判断当前模型能不能看图。 */
+  providers: Provider[]
+  /** 当前选中的模型 id。 */
+  selectedModelId: string | null
 }>()
 
 const emit = defineEmits<{
   /** 流程 / 节点被改后刷新（插节点、切模式） */
   refreshFlow: []
-  /** 打开流程编辑器 */
-  editFlow: []
-  /** 选中一张待选卡片 */
-  pickChoice: [c: FlowChoice]
 }>()
 
 /** 整页共享的会话状态（`sessionId` / `messages` / `isStreaming` / 模型 / 思考…）。 */
 const core = useChatCore()
+
+/**
+ * 当前模型能不能看图。
+ *
+ * `providers` 里带了每个模型的 `vision` 标记（缺省 false）。置灰图片按钮而不是
+ * 让用户传完再被后端拒 —— 后端那层仍然保留，因为模型可能在会话中途被换掉。
+ */
+const modelVision = computed<boolean>(() => {
+  const id = props.selectedModelId
+  if (!id) return false
+  for (const p of props.providers) {
+    const m = p.models.find(x => x.id === id)
+    if (m) return Boolean(m.vision)
+  }
+  return false
+})
 
 /** 「发送一轮」整套动作：发消息 / 启动 run / 继续 / 补流 / 中断。 */
 const { sendMessage, continueTurn, resume, stop } = useSendTurn(core)
@@ -307,16 +311,7 @@ const instructionData = computed(() => inputMode.instruction())
   <div class="input-area-root">
     <!-- 流程条：只在 input 模式显示 -->
     <template v-if="inputMode.mode.value === 'input'">
-      <FlowBar
-        :session-id="core.sessionId"
-        :flow-state="flowState"
-        :flow-choices="flowChoices"
-        :flow-hint="flowHint"
-        :choice-epoch="choiceEpoch"
-        :awaiting-input="awaitingInput"
-        @edit-flow="emit('editFlow')"
-        @pick-choice="c => emit('pickChoice', c)"
-      />
+      <FlowBar :session-id="core.sessionId" />
     </template>
 
     <div

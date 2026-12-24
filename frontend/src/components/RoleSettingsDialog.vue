@@ -17,26 +17,40 @@ import { ElDialog } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 
 const props = defineProps<{
-  modelValue: boolean
-  /** 要编辑哪份 SOP。`null` = 新建（此时 `mode` 是 'create'）。 */
-  sopName: string | null
+  /** 顶部「角色配置」编辑的就是它。 */
+  sessionSopName: string | null
   allTools: ToolDef[]
   providers: Provider[]
-  /** 'edit' = 编辑现有 SOP；'create' = 新建（`sopName` 是用户填的新名字）。 */
-  mode?: 'edit' | 'create'
 }>()
 
 const emit = defineEmits<{
-  'update:modelValue': [v: boolean]
   /** 保存成功：带上 SOP 名。 */
   saved: [sopName: string]
   refreshTools: []
 }>()
 
-const visible = computed({
-  get: () => props.modelValue,
-  set: v => emit('update:modelValue', v),
-})
+/**
+ * 弹窗的开合与「编谁 / 新建」都在这里：三处入口（顶部 / ＋新建 / 卡片「编辑」）
+ * 打开的是同一个弹窗，差别只在 `mode` 和要编的 SOP。父组件只需调 `open*`。
+ */
+const visible = ref(false)
+const mode = ref<'edit' | 'create'>('edit')
+const sopName = ref<string | null>(null)
+
+function open(m: 'edit' | 'create', name: string | null): void {
+  mode.value = m
+  sopName.value = name
+  visible.value = true
+}
+
+/** 顶部「角色配置」：编辑当前会话绑定的 SOP。 */
+function openRoleEditor(): void { open('edit', props.sessionSopName) }
+/** 「＋ 新建 SOP」。 */
+function openCreateRole(): void { open('create', null) }
+/** 卡片上的「编辑」：先指向要编的那份 SOP。 */
+function openEditSop(name: string): void { open('edit', name) }
+
+defineExpose({ openRoleEditor, openCreateRole, openEditSop, anyOpen: () => visible.value })
 
 const name = ref('')
 /** SOP 的显示标题。`name` 是目录名，改不了；标题随便改。 */
@@ -50,7 +64,7 @@ const saving = ref(false)
 /** 本 SOP 已有的模式（`spec.modes`），下拉用。 */
 const modes = ref<{ id: string; name: string }[]>([])
 
-const isCreate = computed(() => props.mode === 'create')
+const isCreate = computed(() => mode.value === 'create')
 
 /** 打开时手里的原始 spec —— 保存时以它为底，只覆盖本弹窗管的字段。 */
 const baseSpec = ref<SopSpec | null>(null)
@@ -59,7 +73,7 @@ const loading = ref(false)
 
 /** 打开时才回填 —— 弹窗关着的时候外部改 SOP，不该把手里的编辑冲掉。 */
 watch(
-  () => props.modelValue,
+  () => visible.value,
   async open => {
     if (!open) return
     if (isCreate.value) {
@@ -77,10 +91,10 @@ watch(
       baseHash.value = null
       return
     }
-    if (!props.sopName) return
+    if (!sopName.value) return
     loading.value = true
     try {
-      const d = await getSop(props.sopName)
+      const d = await getSop(sopName.value)
       if (!d.ok || !d.spec) {
         // 加载失败：把后端给的逐条原因摆出来，别糊成一句。
         ElMessage.error(d.errors.length ? d.errors.join('；') : 'SOP 加载失败')
@@ -160,7 +174,7 @@ const canSave = computed(() => {
 })
 
 async function save(): Promise<void> {
-  if (!props.sopName && !isCreate.value) return
+  if (!sopName.value && !isCreate.value) return
   saving.value = true
   try {
     const toolsMap = Object.fromEntries(
@@ -198,10 +212,10 @@ async function save(): Promise<void> {
       ElMessage.success('已创建')
       emit('saved', newName)
     } else {
-      if (!props.sopName) return
+      if (!sopName.value) return
       // 编辑：只发改动的那几项，节点 / 模式 / 策略原样不动 —— 后端保证不碰它们。
       await patchSopMeta(
-        props.sopName,
+        sopName.value,
         {
           title: title.value,
           prompt: prompt.value,
@@ -215,7 +229,7 @@ async function save(): Promise<void> {
         baseHash.value,
       )
       ElMessage.success('已保存')
-      emit('saved', props.sopName)
+      emit('saved', sopName.value)
     }
     visible.value = false
   } catch (e) {
