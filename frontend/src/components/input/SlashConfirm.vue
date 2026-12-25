@@ -52,6 +52,15 @@ const emit = defineEmits<{
       @update:model-value="emit('update:title', $event)"
     />
   </div>
+  <!-- send_command：要发出去的那条指令正文（选中后预填，可改） -->
+  <div v-if="kind === 'send_command'" class="title-line">
+    <el-input
+      :model-value="title ?? ''"
+      size="small"
+      placeholder="要发送的指令内容"
+      @update:model-value="emit('update:title', $event)"
+    />
+  </div>
   <div class="form-actions">
     <span class="form-hint">Enter 确认 · Esc 返回</span>
     <el-button size="small" :disabled="busy" @mousedown.prevent="emit('cancel')">取消</el-button>

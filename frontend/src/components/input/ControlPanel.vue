@@ -101,6 +101,7 @@ const quickForm = useQuickForm({
   currentStepId: () => props.currentStepId,
   sopName: () => props.sopName,
   onNodeInserted: () => emit('refreshFlow'),
+  onSendText: content => void sendMessage({ text: content, images: [] }),
   onDone: () => {
     inputMode.backToInput()
     inputText.value = ''
@@ -124,18 +125,28 @@ function onPickTool(t: ToolSuggestion): void {
 function onPickSlash(s: SlashItem): void {
   inputMode.pickSlash(s)
   quickForm.init({ slash: { item: s } })
-  // prune / scene 要新建节点，进确认态时先给个默认标题（中文名），
-  // 用户可直接改；空标题会在 submit 里被挡掉。
-  if (s.kind === 'prune' || s.kind === 'scene') quickForm.setField('__title', s.zh)
 }
 
 function onPickMode(modeId: string, label: string): void {
-  // switch_mode 的二级补全选中一个 mode：此时才真正进入 tool 确认态。
-  // 之前 `/` 列表选中 switch_mode 时只是 pushLayer，没有进模式。
+  // 兼容旧路径：直接进 confirm 态
   const s: SlashItem = { kind: 'switch_mode', label: 'switch_mode', zh: '切换工作模式' }
   inputMode.pickSlash(s)
   inputMode.pickMode(modeId, label)
   quickForm.init({ slash: { item: s, modeId, modeLabel: label } })
+}
+
+/**
+ * `switch_mode` 提交：候选选中或手打模式名后，Enter 直接建节点并走上去。
+ */
+function onCommitMode(modeId: string, label: string): void {
+  const item: SlashItem = { kind: 'switch_mode', label: 'switch_mode', zh: '切换工作模式' }
+  inputMode.pickSlash(item)
+  inputMode.pickMode(modeId, label)
+  quickForm.init({ slash: { item, modeId, modeLabel: label } })
+  void quickForm.submit(
+    { slash: { item, modeId, modeLabel: label } },
+    true,
+  )
 }
 
 function onPickRoute(stepId: string, label: string): void {
@@ -144,6 +155,34 @@ function onPickRoute(stepId: string, label: string): void {
   inputMode.pickSlash(s)
   inputMode.pickRoute(stepId, label)
   quickForm.init({ slash: { item: s, targetStepId: stepId, targetLabel: label } })
+}
+
+/** `/send_command` 选中一条已存指令：进确认态，Enter 才发。 */
+function onPickSend(content: string): void {
+  const s: SlashItem = { kind: 'send_command', label: 'send_command', zh: '发送一条指令' }
+  inputMode.pickSlash(s)
+  quickForm.init({ slash: { item: s } })
+  quickForm.setField('__title', content)
+}
+
+/** 填空题选中命令后把 `/scene ` 写回输入框（光标在末尾）。 */
+function onSetInput(text: string): void {
+  inputText.value = text
+  void nextTick(() => inputBox.value?.focus())
+}
+
+/** 填空题按 Enter：`/scene <标题>` / `/prune <标题>`。 */
+function onCommitText(kind: 'scene' | 'prune', text: string): void {
+  const item: SlashItem = {
+    kind,
+    label: kind,
+    zh: kind === 'scene' ? '场景分隔' : '清理（本场景未标记的消息）',
+    nodeType: kind,
+  }
+  inputMode.pickSlash(item)
+  quickForm.init({ slash: { item } })
+  quickForm.setField('__title', text)
+  void quickForm.submit({ slash: { item } }, true)
 }
 
 // ── 发送 / 执行 ──────────────────────────────────────────────────────────────
@@ -469,8 +508,11 @@ const instructionData = computed(() => inputMode.instruction())
         @pick-instruction="onPickInstruction"
         @pick-tool="onPickTool"
         @pick-slash="onPickSlash"
-        @pick-mode="onPickMode"
         @pick-route="onPickRoute"
+        @pick-send="onPickSend"
+        @commit-text="onCommitText"
+        @commit-mode="onCommitMode"
+        @set-input="onSetInput"
       />
     </template>
   </div>

@@ -17,6 +17,7 @@ import type {
   ToolSuggestion,
 } from '@/composables/quickSelectTypes'
 import { useCompletionStack } from '@/composables/useCompletionStack'
+import { getSop } from '@/api/flow'
 
 const props = defineProps<{
   /** 当前文本（受控） */
@@ -68,8 +69,11 @@ const emit = defineEmits<{
   pickInstruction: [x: Instruction]
   pickTool: [t: ToolSuggestion]
   pickSlash: [s: SlashItem]
-  pickMode: [modeId: string, label: string]
   pickRoute: [stepId: string, label: string]
+  pickSend: [content: string]
+  commitText: [kind: 'scene' | 'prune', text: string]
+  commitMode: [modeId: string, label: string]
+  setInput: [text: string]
 }>()
 
 // ── 补全（输入模式的一部分，归输入框管）──────────────────────────────────────
@@ -80,8 +84,18 @@ const { completion } = useCompletionStack({
   onPickInstruction: x => emit('pickInstruction', x),
   onPickTool: t => emit('pickTool', t),
   onPickSlash: s => emit('pickSlash', s),
-  onPickMode: (modeId, label) => emit('pickMode', modeId, label),
   onPickRoute: (stepId, label) => emit('pickRoute', stepId, label),
+  onPickSend: content => emit('pickSend', content),
+  onCommitText: (kind, text) => emit('commitText', kind, text),
+  onCommitMode: (modeId, label) => emit('commitMode', modeId, label),
+  onCommitModeByName: async name => {
+    const sop = props.sopName ? await getSop(props.sopName) : null
+    const modes = (sop?.spec?.modes ?? {}) as Record<string, { name?: string }>
+    const hit = Object.entries(modes).find(([id, m]) => (m.name ?? id) === name)
+    return hit ? hit[0] : null
+  },
+  setInput: text => emit('setInput', text),
+  onLine: text => emit('setInput', text),
 })
 
 watch(
@@ -154,6 +168,13 @@ defineExpose({ focus, blur, isFocused, canFocus })
     :completion="completion"
     @pick="i => void completion.pickIndex(i)"
   />
+
+  <!-- 提示栏：填空题（`/scene` `/prune`）等参数时显示 -->
+  <div
+    v-if="completion.promptText.value"
+    class="completion-prompt"
+    :class="{ 'completion-prompt--error': completion.promptError.value }"
+  >{{ completion.promptText.value }}</div>
 
   <!-- 录音波形条 -->
   <div v-if="voicePhase !== 'idle'" class="voice-wave">
@@ -313,6 +334,20 @@ defineExpose({ focus, blur, isFocused, canFocus })
 }
 
 @keyframes img-spin { to { transform: rotate(360deg); } }
+
+/* 提示栏：当前槽在等用户输入时的引导 / 报错 */
+.completion-prompt {
+  padding: 4px 10px;
+  margin-bottom: 4px;
+  font-size: 0.78rem;
+  color: var(--ds-text-dim);
+  border-left: 2px solid var(--ds-border-strong);
+}
+
+.completion-prompt--error {
+  color: var(--ds-danger);
+  border-left-color: var(--ds-danger);
+}
 
 /* 选图按钮：和语音按钮同为框内小按钮，位置在左下，避免和右上角的语音挤 */
 .image-btn {

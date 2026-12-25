@@ -6,9 +6,10 @@
  * 流程状态不用 props 传 —— 直接读 `useFlowEditor()` 的单例（ChatView 建的），
  * 少一层透传。
  */
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { getFlowEditor } from '@/composables/useFlowEditor'
 import { useChatCore } from '@/composables/useChatCore'
+import type { FlowChainNode, StepType } from '@/api/flow'
 
 defineProps<{
   /** 当前会话 id（null = 还没建，整条不渲染） */
@@ -34,6 +35,22 @@ const inputRef = ref<HTMLInputElement | null>(null)
 /** 链上这一项是不是当前节点（改名的可点范围只在它上面）。 */
 function isCurrent(n: { step_id: string }): boolean {
   return n.step_id === flow.flowState?.current_step?.id
+}
+
+/** 链节点上的文字：`类型：标题`。 */
+// 只在显示层用，不写进 sop.yaml —— 新建节点的默认标题是 `useSopDraft` 的 `DEFAULT_TITLE`，用途不同。
+const TYPE_LABEL: Record<StepType, string> = {
+  user_talk: '用户对话',
+  send_command: '发指令',
+  switch_mode: '切模式',
+  scene: '场景',
+  prune: '清理',
+  tool_call: '调用工具',
+}
+
+function typeText(n: FlowChainNode): string {
+  const label = TYPE_LABEL[n.type] ?? n.type
+  return `${label}：${n.title || '未命名节点'}`
 }
 
 async function startEdit(): Promise<void> {
@@ -67,6 +84,21 @@ function onKeydown(e: KeyboardEvent): void {
     cancelEdit()
   }
 }
+
+/**
+ * 链默认滚到最右端（最新/待选的节点那边）。
+ * 用 scrollLeft 而不是 justify-content: flex-end —— 后者在溢出时会吃掉左侧滚动。
+ */
+const chainEl = ref<HTMLDivElement | null>(null)
+watch(
+  () => chain.value.length,
+  async () => {
+    await nextTick()
+    const el = chainEl.value
+    if (el) el.scrollLeft = el.scrollWidth
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -94,7 +126,7 @@ function onKeydown(e: KeyboardEvent): void {
       title="编辑当前 SOP 的流程（f）"
       @click="flow.showDialog = true"
     ><Icon name="edit" :size="12" /></button>
-    <div v-if="chain.length" class="flow-chain">
+    <div v-if="chain.length" ref="chainEl" class="flow-chain">
       <template v-for="(n, i) in chain" :key="`${n.step_id}-${i}`">
         <span v-if="i > 0" class="chain-link" aria-hidden="true" />
         <!-- 当前节点：就地改名（点名字变输入框，Enter / 失焦提交，Esc 取消） -->
@@ -115,9 +147,9 @@ function onKeydown(e: KeyboardEvent): void {
             `t-${n.type}`,
             { 'is-current': isCurrent(n), 'is-pending': n.pending },
           ]"
-          :title="isCurrent(n) ? '点击改名' : (n.title || '未命名节点')"
+          :title="isCurrent(n) ? '点击改名' : typeText(n)"
           @click="isCurrent(n) && startEdit()"
-        >{{ n.title || '未命名节点' }}</span>
+        >{{ typeText(n) }}</span>
       </template>
     </div>
     <span v-if="flow.awaitingInput" class="flow-hint">在等你的输入，回车继续</span>
@@ -145,11 +177,17 @@ function onKeydown(e: KeyboardEvent): void {
   font-size: 12px;
   overflow-x: auto;
   min-width: 0;
+  scrollbar-width: none; /* 保留滚动，只是不显示滚动条 */
+  -ms-overflow-style: none;
+}
+.flow-chain::-webkit-scrollbar {
+  display: none;
 }
 
 .chain-node {
   flex-shrink: 0;
-  max-width: 160px;
+  /* 加了「类型：」前缀后变长，160px 会把标题挤没 —— 放宽到 220px */
+  max-width: 220px;
   padding: 2px 6px;
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-r-sm);

@@ -22,6 +22,8 @@ interface Options {
   onNodeInserted?: () => void
   /** 执行成功 / 关闭后，由 `ControlPanel` 退回输入模式。 */
   onDone?: () => void
+  /** `/send_command` 确认：把这段文字当作消息发出去。 */
+  onSendText?: (content: string) => void
 }
 
 export interface QuickSelection {
@@ -88,6 +90,11 @@ export function useQuickForm(opts: Options) {
           const from = opts.currentStepId()
           if (!s.targetStepId || !from) return false
           await routeTo(sid, from, s.targetStepId)
+        } else if (item.kind === 'send_command') {
+          // `/send` 选中一条已存指令：正文在 `__title` 里，发送即可。
+          const content = String(titleText ?? '').trim()
+          if (!content) throw new Error('指令内容不能为空')
+          opts.onSendText?.(content)
         } else if (item.kind === 'switch_mode') {
           if (!s.modeId) return false
           // 存节点 + 走上去：切模式、写切换记录、播报 get_mode 全由
