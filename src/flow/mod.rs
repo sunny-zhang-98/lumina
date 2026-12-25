@@ -213,6 +213,66 @@ impl FlowEngine {
         Ok(())
     }
 
+    /// `>` 导航：**先在 `from` 上连一条到 `to` 的边，再走上去**。
+    ///
+    /// 和 [`Self::next`] 的区别只有一件事：`next` 只改位置、不碰文件。
+    /// 这里的「导航」是录制动作的一环 —— 走过的路要留在 `sop.yaml` 里，
+    /// 下次不用再手画。
+    ///
+    /// 边是**追加**到 `from.next` 末尾的（已有出口一个不动）：`next` 是分支列表，
+    /// 不是链表，删别人的出口等于悄悄改掉画布上别人画的图。`from.next` 里已经有
+    /// `to` 就不重复加。
+    ///
+    /// 写盘走 `SopRegistry::update`（自带写锁 + 校验）。**写盘失败就不动位置** ——
+    /// 位置走了、边没连上，用户看到的是「跳过去了，但图里没这条线」。
+    pub async fn route_to(
+        &self,
+        state: &Arc<AppState>,
+        session_id: Uuid,
+        from_step_id: Uuid,
+        to_step_id: Uuid,
+    ) -> Result<(), String> {
+        let _guard = self.lock_flow(state, session_id).await?;
+        if self.current_step(state, session_id).await?.is_none() {
+            return Err("当前没有在跑流程".to_string());
+        }
+        let Some(sop) = state.sops.get_by_step(from_step_id) else {
+            return Err("起点节点不存在".to_string());
+        };
+        if sop.node(to_step_id).is_none() {
+            return Err("目标节点不存在".to_string());
+        }
+        // 跨 SOP 的边画不出来：两份文件各管各的节点表。
+        let target_sop_name = state.sops.get_by_step(to_step_id).map(|s| s.spec.name.clone());
+        if target_sop_name.as_deref() != Some(sop.spec.name.as_str()) {
+            return Err("目标节点不在同一份 SOP 里".to_string());
+        }
+
+        let name = sop.spec.name.clone();
+        state
+            .sops
+            .update(&name, None, |spec| {
+                let Some(pos) = spec.nodes.iter().position(|n| n.id == from_step_id) else {
+                    return Err(vec![format!("起点节点不存在: {from_step_id}")]);
+                };
+                if spec.nodes[pos].next.contains(&to_step_id) {
+                    return Ok(()); // 已经连着，不重复加
+                }
+                spec.nodes[pos].next.push(to_step_id);
+                let errs = crate::sop::validate::validate(spec, &name);
+                if errs.is_empty() {
+                    Ok(())
+                } else {
+                    Err(errs)
+                }
+            })
+            .map_err(|e| e.to_string())?;
+
+        self.commit_and_drive(state, session_id, to_step_id)
+            .await?;
+        Ok(())
+    }
+
     /// 用户在「等输入」的节点上提交那句话，然后继续推进。
     ///
     /// **不落库**：这句话的唯一去处是拼进本轮的 `content`，之后它就是一条普通的

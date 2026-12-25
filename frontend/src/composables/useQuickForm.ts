@@ -12,7 +12,7 @@
 
 import { ref } from 'vue'
 import { applyAfter, runTool, type NewNode, type ToolSuggestion } from '../api/quickActions'
-import { nextStep } from '../api/flow'
+import { nextStep, routeTo } from '../api/flow'
 import type { SlashItem } from './slashProvider'
 
 interface Options {
@@ -83,9 +83,11 @@ export function useQuickForm(opts: Options) {
       if (s) {
         const item = s.item
         if (item.kind === 'route') {
-          // 跳到某个 `scene` 节点 —— 节点本来就有，不新建。
-          if (!s.targetStepId) return false
-          await nextStep(sid, s.targetStepId)
+          // `>` 导航：在当前位置后面连一条到目标场景节点的边，再走上去。
+          // 边要落在 `sop.yaml` 里 —— 录过的动作下次不用再画。
+          const from = opts.currentStepId()
+          if (!s.targetStepId || !from) return false
+          await routeTo(sid, from, s.targetStepId)
         } else if (item.kind === 'switch_mode') {
           if (!s.modeId) return false
           // 存节点 + 走上去：切模式、写切换记录、播报 get_mode 全由
@@ -96,11 +98,17 @@ export function useQuickForm(opts: Options) {
             config: { mode_id: s.modeId },
           }))
         } else {
-          // prune / scene：存节点 + 走上去，实际动作由各自的执行器做
+          // prune / scene：存节点 + 走上去，实际动作由各自的执行器做。
+          // `scene` / `prune` 不需要 config（`prune` 删哪些是固定的、`scene`
+          // 只有标题），`__title` 已经进了 `title`，别把表单残留塞进 config。
+          const nodeTitle = String(titleText ?? '').trim()
+          if (!nodeTitle) {
+            throw new Error('节点标题不能为空')
+          }
           await advance(sid, await saveNode(true, {
             type: item.nodeType!,
-            title: String(titleText ?? item.zh),
-            config: params,
+            title: nodeTitle,
+            config: {},
           }))
         }
       } else if (t) {

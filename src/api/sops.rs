@@ -573,6 +573,46 @@ pub(crate) async fn apply_after(
     }
 }
 
+/// PATCH /api/sops/{name}/nodes/{node_id} —— 改一个节点的显示名（只动 `title`）。
+///
+/// 和 `apply_after` 一样走 `SopRegistry::update`（写锁 + 校验），只改这一个字段，
+/// 其余节点、`next`、`config` 原样保留。改名不改流程走向，不动任何运行态。
+pub(crate) async fn rename_node(
+    State(state): State<Arc<crate::AppState>>,
+    Path((name, node_id)): Path<(String, String)>,
+    Json(body): Json<RenameNodeBody>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let node_id: Uuid = node_id
+        .parse()
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid node_id".to_string()))?;
+    let title = body.title.trim().to_string();
+    if title.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "标题不能为空".to_string()));
+    }
+
+    let result = state
+        .sops
+        .update(&name, body.expect_hash.as_deref(), |spec| {
+            let Some(pos) = spec.nodes.iter().position(|n| n.id == node_id) else {
+                return Err(vec![format!("节点不存在: {node_id}")]);
+            };
+            spec.nodes[pos].title = title.clone();
+            Ok(())
+        });
+
+    match result {
+        Ok(()) => Ok(Json(json!({ "ok": true, "title": title }))),
+        Err(e) => Err(sop_err(e, &name)),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct RenameNodeBody {
+    title: String,
+    #[serde(default)]
+    expect_hash: Option<String>,
+}
+
 /// POST /api/sops/reload —— 重新扫描目录，刷新内存索引。
 ///
 /// 手工改过文件后调它，不用重启进程。

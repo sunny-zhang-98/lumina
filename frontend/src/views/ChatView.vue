@@ -714,6 +714,7 @@ provideControlBar(
 provideChatCore({
   get sessionId() { return s.sessionId },
   setSessionId: v => { s.sessionId = v },
+  get sessionSopName() { return s.sessionSopName },
   get messages() { return messages.value },
   pushMessage: m => { messages.value.push(m) },
   get isStreaming() { return isStreaming.value },
@@ -854,6 +855,7 @@ provideChatCore({
         <ControlPanel
           ref="inputArea"
           :current-step-id="flow.flowState?.current_step?.id ?? null"
+          :current-step-type="flow.flowState?.current_step?.type ?? null"
           :sop-name="s.sessionSopName"
           :awaiting-input="!!flow.awaitingInput"
           :input-hint="(flow.awaitingInput?.config?.input_hint as string | undefined)"

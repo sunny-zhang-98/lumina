@@ -31,16 +31,23 @@ import { useChatCore } from '@/composables/useChatCore'
 import { useInputMode } from '@/composables/useInputMode'
 import { useInputKeys } from '@/composables/useInputKeys'
 import { usePendingImages } from '@/composables/usePendingImages'
+import type { PendingImage } from '@/composables/usePendingImages'
 import { useQuickForm } from '@/composables/useQuickForm'
 import { useSendTurn } from '@/composables/useSendTurn'
 import { useVoiceInput } from '@/composables/useVoiceInput'
 import { createInstruction, touchInstruction } from '@/api/instructions'
+import { applyAfter } from '@/api/quickActions'
+import { nextStep } from '@/api/flow'
+import { getFlowEditor } from '@/composables/useFlowEditor'
 import type { Instruction, SlashItem, ToolSuggestion } from '@/composables/quickSelectTypes'
 import type { Provider } from '@/api/chat'
+import type { StepType } from '@/api/flow'
 
 const props = defineProps<{
   /** 当前流程节点 id（工具 suggest 用） */
   currentStepId: string | null
+  /** 当前流程节点类型。`user_talk` 才允许自由对话（约定，不做成节点属性） */
+  currentStepType?: StepType | null
   /** 当前 SOP 名 */
   sopName: string | null
   /** 流程是否在等用户输入（Enter 交给流程） */
@@ -117,6 +124,9 @@ function onPickTool(t: ToolSuggestion): void {
 function onPickSlash(s: SlashItem): void {
   inputMode.pickSlash(s)
   quickForm.init({ slash: { item: s } })
+  // prune / scene 要新建节点，进确认态时先给个默认标题（中文名），
+  // 用户可直接改；空标题会在 submit 里被挡掉。
+  if (s.kind === 'prune' || s.kind === 'scene') quickForm.setField('__title', s.zh)
 }
 
 function onPickMode(modeId: string, label: string): void {
@@ -171,10 +181,14 @@ const { interceptKey } = useInputKeys({
 
 function handleKeydown(e: KeyboardEvent): void {
   if (interceptKey(e)) return
-  // Ctrl+Enter：发送并存为指令
+  // Ctrl+Enter：在当前节点后接一个指令节点（send_command）并执行
   if (e.key === 'Enter' && e.ctrlKey) {
     e.preventDefault()
-    if (inputText.value.trim()) void saveAsInstructionText(inputText.value.trim())
+    const text = inputText.value.trim()
+    if (text) {
+      inputText.value = ''
+      void createInstructionNode(text)
+    }
     return
   }
   if (e.key === 'Enter' && !e.shiftKey) {
@@ -188,16 +202,22 @@ function handleModeKey(e: KeyboardEvent): void {
   if (interceptKey(e)) return
 }
 
-/** 进入模式后把焦点挪到模式面板，否则键盘事件没有落点。 */
+/** 进入模式后把焦点挪到模式面板，否则键盘事件没有落点。
+ *  有工具参数表单时优先聚焦第一个输入控件，方便直接打字。 */
 const modePanelEl = ref<HTMLElement | null>(null)
 watch(
   () => inputMode.mode.value,
   m => {
     if (m === 'input') {
       void nextTick(() => inputBox.value?.focus())
-    } else {
-      void nextTick(() => modePanelEl.value?.focus())
+      return
     }
+    void nextTick(() => {
+      const first = modePanelEl.value?.querySelector<HTMLElement>(
+        'input, textarea, [role="combobox"]',
+      )
+      ;(first ?? modePanelEl.value)?.focus()
+    })
   },
 )
 
@@ -217,6 +237,12 @@ const voice = useVoiceInput({
 
 // ── 发送 ─────────────────────────────────────────────────────────────────────
 
+/** 只有 `user_talk` 节点能自由对话 —— 这是约定，不是节点属性。 */
+const isUserTalk = computed(() => props.currentStepType === 'user_talk')
+
+/** 发送按钮文案：非 `user_talk` 节点上按下其实是「新建对话节点并进入」。 */
+const sendLabel = computed(() => (isUserTalk.value ? '发送' : '进入对话节点并发送'))
+
 /** 发送按钮可用：有文字或待发图片，且没有上传中的图。 */
 const canSend = computed(
   () =>
@@ -224,11 +250,41 @@ const canSend = computed(
     images.uploadingImages.value === 0,
 )
 
+/**
+ * 非 `user_talk` 节点上「发送」变成「建一个 user_talk 节点并进入」。
+ *
+ * 顺序不能反：先把节点连上去、等流程真的停在它上面（WS 推 `flow_state`），
+ * 再把这段文字当普通消息发出去。没停在 `user_talk` 上就发，消息会挂在旧节点上。
+ */
+async function enterTalkAndSend(text: string, pending: PendingImage[]): Promise<void> {
+  const sid = core.sessionId
+  const after = props.currentStepId
+  if (!sid || !after || !props.sopName) {
+    ElMessage.error('当前会话没有绑 SOP 或节点')
+    return
+  }
+  const { node_id } = await applyAfter(props.sopName, after, {
+    type: 'user_talk',
+    title: text.slice(0, 50) || '对话',
+    config: {},
+  })
+  emit('refreshFlow')
+  await nextStep(sid, node_id)
+  const flow = getFlowEditor()
+  if (flow) await flow.waitForNode(node_id)
+  await sendMessage({ text, images: pending })
+}
+
 function doSend(): void {
   const text = inputText.value.trim()
   if (!canSend.value || core.isStreaming) return
+  const pending = images.clear()
   inputText.value = ''
-  void sendMessage({ text, images: images.clear() })
+  if (isUserTalk.value) {
+    void sendMessage({ text, images: pending })
+  } else {
+    void enterTalkAndSend(text, pending)
+  }
 }
 
 /** 发送并把这个内容存为指令；保存失败给出可见提示，但不影响发送。 */
@@ -240,6 +296,29 @@ async function saveAsInstructionText(text: string): Promise<void> {
     ElMessage.error('保存指令失败')
   }
   await sendMessage({ text, images: [] })
+}
+
+/**
+ * Ctrl+Enter：在当前位置后面接一个 `send_command` 节点并走上去。
+ *
+ * 「连接法」和 `/scene` 一样：`apply-after` 接节点 → `nextStep` 走上去 →
+ * 等流程停在该节点（`send_command` 是执行器里跑的那一类，不是停点，会被
+ * 一路推着跑完）。不新建指令库条目，也不算「存指令」了。
+ */
+async function createInstructionNode(text: string): Promise<void> {
+  const sid = core.sessionId
+  const after = props.currentStepId
+  if (!sid || !after || !props.sopName) {
+    ElMessage.error('当前会话没有绑 SOP 或节点')
+    return
+  }
+  const { node_id } = await applyAfter(props.sopName, after, {
+    type: 'send_command',
+    title: text.slice(0, 50) || '指令',
+    config: { content: text },
+  })
+  emit('refreshFlow')
+  await nextStep(sid, node_id)
 }
 
 function saveAsInstruction(): void {
@@ -331,7 +410,9 @@ const instructionData = computed(() => inputMode.instruction())
         :mode-label="slashItem.modeLabel"
         :target-step-id="slashItem.targetStepId"
         :target-label="slashItem.targetLabel"
+        :title="String(quickForm.values.value.__title ?? '')"
         :busy="quickForm.busy.value"
+        @update:title="v => quickForm.setField('__title', v)"
         @cancel="inputMode.backToInput()"
       />
       <!-- 工具：工具名 + 参数表单 -->
@@ -373,6 +454,7 @@ const instructionData = computed(() => inputMode.instruction())
         :current-step-id="currentStepId"
         :sop-name="sopName"
         :can-send="canSend"
+        :send-label="sendLabel"
         :can-save-instruction="!!inputText.trim()"
         @keydown="handleKeydown"
         @paste="images.onPaste"

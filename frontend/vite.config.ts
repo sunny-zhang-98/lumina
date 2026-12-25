@@ -75,6 +75,8 @@ export default defineConfig({
   ],
   server: {
     host: '0.0.0.0',
+    // 允许任意 Host 访问（反代 / 内网 IP / 隧道域名都不被拦）
+    allowedHosts: true,
     proxy: {
       '/api': {
         // 后端地址。默认连开发端口 2666；要连别的用 `--` 的 env 覆盖：

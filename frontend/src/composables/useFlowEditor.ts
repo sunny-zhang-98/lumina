@@ -90,6 +90,15 @@ function createFlowEditor(deps: FlowEditorDeps) {
     refreshFlowState(sid: string | null): Promise<void>
     pickChoice(c: FlowChoice, sid: string | null): Promise<void>
     submitInput(text: string, sid: string | null): Promise<void>
+    /** 等流程真的停在这个节点上（靠 WS 的 `flow_state` 广播，不轮询）。 */
+    waitForNode(nodeId: string): Promise<void>
+    /**
+     * 改当前节点的显示名。
+     *
+     * `sopName` 由调用方给（会话绑定的 SOP）。成功后重拉一次 `flow_state`：
+     * 链、待选卡片、当前节点标题都来自它，不刷新界面还显示旧名字。
+     */
+    renameNode(sopName: string | null, nodeId: string, title: string): Promise<void>
   }
 
   const s = reactive({
@@ -219,6 +228,29 @@ function createFlowEditor(deps: FlowEditorDeps) {
     await waitForStop(sid)
   }
 
+  /**
+   * 改当前节点的显示名。
+   *
+   * 只写 `title`（后端 `PATCH /api/sops/{name}/nodes/{id}`），不动流程走向。
+   * 写完重拉 `flow_state` —— 链和待选卡片上显示的是同一份数据里的标题。
+   */
+  s.renameNode = async function (
+    sopName: string | null,
+    nodeId: string,
+    title: string,
+  ): Promise<void> {
+    const t = title.trim()
+    if (!sopName || !nodeId || !t) return
+    try {
+      await flowApi.renameNode(sopName, nodeId, t)
+    } catch (e) {
+      console.error('Failed to rename node:', e)
+      ElMessage.error(`改名失败：${e instanceof Error ? e.message : String(e)}`)
+      return
+    }
+    await s.refreshFlowState(deps.sessionId())
+  }
+
   /** 后端流程状态变了（走到新节点 / 结束）→ 重拉完整状态。 */
   function onFlowState(f: { session_id: string; state: unknown }): void {
     if (f.session_id !== deps.sessionId()) return
@@ -239,6 +271,38 @@ function createFlowEditor(deps: FlowEditorDeps) {
 
   /** 流程状态跟着会话走：挂载那一刻 sessionId 可能还是 null（异步赋值）。 */
   watch(deps.sessionId, sid => { if (sid) void s.refreshFlowState(sid) }, { immediate: true })
+
+  /**
+   * 等流程真的停在某个节点上。
+   *
+   * 靠 `flow_state` 广播（`onFlowState` → `refreshFlowState`），**不轮询**：
+   * 推进是后端 `tokio::spawn` 里跑的，轮询既慢又白费请求。广播到的那一帧
+   * 里 `current_step.id` 对上了就是到了。
+   *
+   * 超时 5 秒：走上去这一步通常是立即的（`user_talk` 是安全停点），等不到
+   * 多半是上游失败了，那时候 reject 让调用方别继续发消息。
+   */
+  s.waitForNode = function (nodeId: string): Promise<void> {
+    if (s.flowState?.current_step?.id === nodeId) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+      let done = false
+      const stop = watch(
+        () => s.flowState?.current_step?.id,
+        id => {
+          if (done || id !== nodeId) return
+          done = true
+          stop()
+          resolve()
+        },
+      )
+      setTimeout(() => {
+        if (done) return
+        done = true
+        stop()
+        reject(new Error(`流程没有停在节点 ${nodeId} 上`))
+      }, 5000)
+    })
+  }
 
   return s
 }

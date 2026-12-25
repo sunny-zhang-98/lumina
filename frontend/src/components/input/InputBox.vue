@@ -45,6 +45,8 @@ const props = defineProps<{
   sopName: string | null
   /** 发送按钮可用：有文字或待发图片，且没有上传中的图 */
   canSend: boolean
+  /** 发送按钮文案。非 `user_talk` 节点上它是「进入对话节点并发送」 */
+  sendLabel?: string
   /** 存指令按钮可用：有文字 */
   canSaveInstruction: boolean
 }>()
@@ -233,6 +235,7 @@ defineExpose({ focus, blur, isFocused, canFocus })
   <!-- 控件栏：思考 / 提示音 / 模式 / 信任度 / 模型 + 发送 / 存指令 / 继续 / 停止 -->
   <ControlBar
     :can-send="canSend"
+    :send-label="sendLabel"
     :can-save-instruction="canSaveInstruction"
     @send="emit('send')"
     @save-as-instruction="emit('saveAsInstruction')"

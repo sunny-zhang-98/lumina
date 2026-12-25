@@ -93,6 +93,7 @@ src/
 | **消息体走 POST body** | `EventSource` 只能 GET，长消息塞 URL 会 431/414 |
 | **落盘 map 用 `IndexMap`** | `HashMap` 序列化顺序随机，会打乱用户排的顺序 |
 | **工具名 `.` ↔ API 名 `_`** | 单射可逆，Registry 靠它还原。如 `fs.read_file` ↔ `fs_read_file` |
+| **有 WebSocket 就禁止轮询** | 这是**全局约定，对所有功能都生效**：凡是后端已有 WebSocket 广播的状态变化，前端一律监听事件，不许写 `setInterval` / `setTimeout` 循环反复拉接口 |
 
 ## 5. 常见任务怎么做
 

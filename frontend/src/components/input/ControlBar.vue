@@ -15,6 +15,8 @@ const bar = useControlBar()
 const props = defineProps<{
   /** 发送按钮可用：有文字或待发图片，且没有上传中的图 */
   canSend: boolean
+  /** 发送按钮文案。非 `user_talk` 节点上它其实是「建一个对话节点并进入」 */
+  sendLabel?: string
   /** 存指令按钮可用：有文字 */
   canSaveInstruction: boolean
 }>()
@@ -107,12 +109,15 @@ const trustLabel = computed(() => trustLabelOf(bar.trustLevels, bar.trustLevel))
         @click="emit('send')"
         :disabled="bar.isStreaming || !props.canSend"
         class="btn btn-primary"
-      >发送</button>
+        :title="props.sendLabel && props.sendLabel !== '发送'
+          ? '当前节点不能对话：新建一个对话节点并进入'
+          : '发送（Enter）'"
+      >{{ props.sendLabel ?? '发送' }}</button>
       <button
         @click="emit('saveAsInstruction')"
         :disabled="bar.isStreaming || !props.canSaveInstruction"
         class="btn"
-        title="发送并把这个内容存为指令（Ctrl+Enter）"
+        title="发送并把这个内容存为指令（Ctrl+Enter 是另一件事：接一个指令节点）"
       >存指令</button>
       <button
         @click="emit('resume')"

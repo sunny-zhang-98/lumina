@@ -465,6 +465,7 @@ async fn main() {
         .route("/api/chat/abort", axum::routing::post(api::chat::abort_run))
         // 流程存 SOP 文件里：整张图的读写走 /api/sops/{name}，这里只留运行时。
         .route("/api/flows/next", axum::routing::post(api::flows::next))
+        .route("/api/flows/route", axum::routing::post(api::flows::route))
         .route(
             "/api/flows/input",
             axum::routing::post(api::flows::submit_input),
@@ -526,6 +527,10 @@ async fn main() {
         .route(
             "/api/sops/{name}/apply-after",
             axum::routing::post(api::sops::apply_after),
+        )
+        .route(
+            "/api/sops/{name}/nodes/{node_id}",
+            axum::routing::patch(api::sops::rename_node),
         )
         .route(
             "/api/lua-tools",

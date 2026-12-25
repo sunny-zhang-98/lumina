@@ -99,7 +99,7 @@ function onFieldKey(e: KeyboardEvent): void {
       <span class="form-sub">{{ tool.tool }}</span>
     </div>
 
-    <el-form label-position="top" size="small" class="tool-form__body">
+    <el-form label-position="left" label-width="auto" size="small" class="tool-form__body">
       <el-form-item
         v-for="f in fields"
         :key="f.key"
@@ -130,15 +130,16 @@ function onFieldKey(e: KeyboardEvent): void {
           v-else-if="f.type === 'json'"
           type="textarea"
           :rows="2"
+          :placeholder="f.description"
           :model-value="textOf(f.key)"
           @update:model-value="onText(f.key, 'json', $event)"
         />
         <el-input
           v-else
+          :placeholder="f.description"
           :model-value="textOf(f.key)"
           @update:model-value="onText(f.key, 'string', $event)"
         />
-        <div v-if="f.description" class="desc">{{ f.description }}</div>
       </el-form-item>
     </el-form>
 
@@ -164,17 +165,15 @@ function onFieldKey(e: KeyboardEvent): void {
   padding: 8px 12px 0;
 }
 .tool-form__body :deep(.el-form-item) {
-  margin-bottom: 12px;
+  margin-bottom: 8px;
+}
+.tool-form__body :deep(.el-form-item__content) {
+  flex-wrap: wrap;
+  min-width: 0;
 }
 .tool-form__body :deep(.el-form-item__label) {
-  padding-bottom: 2px;
   line-height: 1.4;
-}
-.desc {
-  font-size: 11px;
-  color: var(--ds-text-dim);
-  line-height: 1.4;
-  margin-top: 2px;
+  padding-right: 8px;
 }
 .form-actions {
   display: flex;

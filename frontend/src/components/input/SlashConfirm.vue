@@ -19,12 +19,16 @@ defineProps<{
   /** route：已选的用户节点 */
   targetStepId?: string
   targetLabel?: string
+  /** prune / scene：节点标题（要写进新建节点的 `title`） */
+  title?: string
   /** 提交中（按钮禁用） */
   busy: boolean
 }>()
 
 const emit = defineEmits<{
   cancel: []
+  /** prune / scene 的标题输入 */
+  'update:title': [value: string]
 }>()
 </script>
 
@@ -38,6 +42,15 @@ const emit = defineEmits<{
   </div>
   <div v-if="kind === 'route'" class="mode-line">
     {{ targetStepId ? `跳转到：${targetLabel ?? targetStepId}` : '请选择场景节点' }}
+  </div>
+  <!-- prune / scene 需要给新建的节点起个名字（写进 sop.yaml 的 `title`） -->
+  <div v-if="kind === 'prune' || kind === 'scene'" class="title-line">
+    <el-input
+      :model-value="title ?? ''"
+      size="small"
+      placeholder="节点标题"
+      @update:model-value="emit('update:title', $event)"
+    />
   </div>
   <div class="form-actions">
     <span class="form-hint">Enter 确认 · Esc 返回</span>
@@ -59,6 +72,9 @@ const emit = defineEmits<{
   padding: 10px 12px;
   font-size: 13px;
   color: var(--ds-text);
+}
+.title-line {
+  padding: 10px 12px;
 }
 .form-actions {
   display: flex;

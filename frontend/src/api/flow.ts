@@ -238,6 +238,27 @@ export function patchSopPolicies(
  * 只删磁盘上的文件，不动数据库：已绑这条 SOP 的会话记录还在，
  * 只是它们之后再加载就找不到 spec 了。
  */
+/**
+ * 改一个节点的显示名。只动 `title`，其余字段原样保留。
+ *
+ * 和 `saveSop`（整份覆盖）不同：这里后端保证只改这一个字段，用来做
+ * 「流程条上点当前节点直接改名」这类轻量编辑。
+ */
+export function renameNode(
+  name: string,
+  nodeId: string,
+  title: string,
+  expectHash: string | null = null,
+): Promise<{ ok: boolean; title: string }> {
+  return req<{ ok: boolean; title: string }>(
+    `/api/sops/${encodeURIComponent(name)}/nodes/${encodeURIComponent(nodeId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ title, expect_hash: expectHash }),
+    },
+  )
+}
+
 export function deleteSop(name: string): Promise<{ deleted: boolean; name: string }> {
   return req<{ deleted: boolean; name: string }>(`/api/sops/${encodeURIComponent(name)}`, {
     method: 'DELETE',
@@ -267,6 +288,15 @@ export interface FlowFrame {
   created_at?: string
 }
 
+export interface FlowChainNode {
+  step_id: string
+  title: string
+  /** 节点类型（决定颜色，和 `.flow-choice.t-*` 一套） */
+  type: StepType
+  /** 待选 = 还没走、即将执行的。不点也能看出来它在哪 */
+  pending?: boolean
+}
+
 export interface FlowRuntimeState {
   /** 当前所在节点。没有 = 会话没绑 SOP 或 SOP 没有起点。 */
   current_step?: {
@@ -277,6 +307,8 @@ export interface FlowRuntimeState {
   } | null
   choices?: FlowChoice[]
   history?: FlowFrame[]
+  /** 走过的路 + 当前位置 + 待选，串成一条从左到右的链（后端排好的）。 */
+  chain?: FlowChainNode[]
   /** 诊断：当前节点的类型。 */
   at_type?: StepType | null
   at_id?: string | null
@@ -294,6 +326,27 @@ export function nextStep(sessionId: string, targetStepId: string): Promise<{ ok:
   return req<{ ok: boolean }>('/api/flows/next', {
     method: 'POST',
     body: JSON.stringify({ session_id: sessionId, target_step_id: targetStepId }),
+  })
+}
+
+/**
+ * `>` 导航：在 `from` 后面连一条到 `to` 的边，再走上去。
+ *
+ * 和 `nextStep` 的区别：这里**会改 `sop.yaml`**。`next` 只改位置不写文件，
+ * 走过的路留不下来；导航是录制动作的一环，边得留在图里。
+ */
+export function routeTo(
+  sessionId: string,
+  fromStepId: string,
+  toStepId: string,
+): Promise<{ ok: boolean }> {
+  return req<{ ok: boolean }>('/api/flows/route', {
+    method: 'POST',
+    body: JSON.stringify({
+      session_id: sessionId,
+      from_step_id: fromStepId,
+      to_step_id: toStepId,
+    }),
   })
 }
 

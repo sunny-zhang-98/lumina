@@ -48,6 +48,40 @@ pub async fn next(
 }
 
 #[derive(Deserialize)]
+pub struct RouteBody {
+    pub session_id: String,
+    /// 边从这里连出去（通常是当前节点）。
+    pub from_step_id: String,
+    /// 走到哪儿。
+    pub to_step_id: String,
+}
+
+/// POST /api/flows/route —— `>` 导航：连一条边，再走上去。
+///
+/// 和 `/api/flows/next` 的区别：这里**会写 `sop.yaml`**（在 `from` 后面接一条到
+/// `to` 的边）。同样是 fire-and-forget，界面靠 WS / 重拉拿新状态。
+pub async fn route(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<RouteBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let session_id = Uuid::parse_str(&body.session_id).map_err(|_| bad("invalid session_id"))?;
+    let from_step_id =
+        Uuid::parse_str(&body.from_step_id).map_err(|_| bad("invalid from_step_id"))?;
+    let to_step_id = Uuid::parse_str(&body.to_step_id).map_err(|_| bad("invalid to_step_id"))?;
+
+    let engine = state.flow_engine.clone();
+    tokio::spawn(async move {
+        if let Err(e) = engine
+            .route_to(&state, session_id, from_step_id, to_step_id)
+            .await
+        {
+            eprintln!("⚠️ [flow] 导航 {session_id} 失败: {e}");
+        }
+    });
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
 pub struct InputBody {
     pub session_id: String,
     /// 用户在「等输入」的节点上填的那句话。
@@ -152,6 +186,48 @@ pub async fn flow_state(
                 .map(str::to_string)
         });
 
+    // 走过的路 + 当前位置 + 待选，串成一条给人看的链（从左到右）。
+    //
+    // 只取**当前 SOP 里还存在的节点**：轨迹是历史的，节点可能已经被删掉 / 改名，
+    // 拿不存在的 id 画一个空心块只会让人以为流程断了。
+    // 相邻重复合并：一步走同一个节点两遍（比如回跳）只显示一次，否则链上一串
+    // 一模一样的方块，看不出走了几步。
+    let mut chain: Vec<serde_json::Value> = Vec::new();
+    let mut last_id: Option<Uuid> = None;
+    for frame in &history {
+        if Some(frame.step_id) == last_id {
+            continue;
+        }
+        let Some(node) = state.sops.node(frame.step_id) else {
+            continue;
+        };
+        last_id = Some(frame.step_id);
+        chain.push(serde_json::json!({
+            "step_id": node.id,
+            "title": node.title,
+            "type": node.r#type,
+        }));
+    }
+    // 当前位置可能还没进 history（老会话 / 刚建），补上，不然链尾对不上。
+    if let Some(cur) = step.as_ref() {
+        if last_id != Some(cur.id) {
+            chain.push(serde_json::json!({
+                "step_id": cur.id,
+                "title": cur.title,
+                "type": cur.r#type,
+            }));
+        }
+    }
+    // 待选 = 即将执行的：跟 `choices` 同源，只是不用点、只画出来。
+    for c in &choices {
+        chain.push(serde_json::json!({
+            "step_id": c["target_step_id"],
+            "title": c["title"],
+            "type": c["type"],
+            "pending": true,
+        }));
+    }
+
     // 为什么没有出口卡片？把判断依据原样给出去。
     //
     // 以前这里只回 `choices: []`，前端就「没有任何可点的按钮」，用户只能猜是
@@ -160,6 +236,7 @@ pub async fn flow_state(
         "current_step": step,
         "choices": choices,
         "history": history,
+        "chain": chain,
         // 给界面看的诊断：当前位置的类型。
         "at_type": step.as_ref().map(|s| s.r#type.clone()),
         "at_id": step.as_ref().map(|s| s.id),

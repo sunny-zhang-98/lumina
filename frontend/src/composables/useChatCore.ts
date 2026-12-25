@@ -19,6 +19,8 @@ export interface ChatCoreContext {
   /** 当前会话 id（null = 还没建）。ControlPanel 建出会话后会写回来。 */
   sessionId: string | null
   setSessionId: (sid: string | null) => void
+  /** 会话绑定的 SOP 名（`sessions.sop_name`）。改名 / 读 SOP 要用。 */
+  sessionSopName: string | null
 
   /** 消息列表（含从库里归一来的历史）。 */
   messages: Message[]
