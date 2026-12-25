@@ -37,7 +37,7 @@ const emit = defineEmits<{
     {{ modeId ? `模式：${modeLabel ?? modeId}` : '请选择工作模式' }}
   </div>
   <div v-if="kind === 'route'" class="mode-line">
-    {{ targetStepId ? `跳转到：${targetLabel ?? targetStepId}` : '请选择用户节点' }}
+    {{ targetStepId ? `跳转到：${targetLabel ?? targetStepId}` : '请选择场景节点' }}
   </div>
   <div class="form-actions">
     <span class="form-hint">Enter 确认 · Esc 返回</span>

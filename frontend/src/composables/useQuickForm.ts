@@ -83,7 +83,7 @@ export function useQuickForm(opts: Options) {
       if (s) {
         const item = s.item
         if (item.kind === 'route') {
-          // 跳到某个 `user_talk` 节点 —— 节点本来就有，不新建。
+          // 跳到某个 `scene` 节点 —— 节点本来就有，不新建。
           if (!s.targetStepId) return false
           await nextStep(sid, s.targetStepId)
         } else if (item.kind === 'switch_mode') {

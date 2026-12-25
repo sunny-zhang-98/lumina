@@ -6,7 +6,7 @@
 import { useCompletion } from './useCompletion'
 import { instructionProvider } from './instructionProvider'
 import { toolProvider } from './toolProvider'
-import { slashProvider } from './slashProvider'
+import { slashProvider, routeProvider } from './slashProvider'
 import type { Instruction } from '@/api/instructions'
 import type { ToolSuggestion } from '@/api/quickActions'
 import type { SlashItem } from './slashProvider'
@@ -22,7 +22,7 @@ export interface CompletionStackDeps {
   onPickSlash: (s: SlashItem) => void
   /** `switch_mode` 二级补全选中一个 mode */
   onPickMode: (modeId: string, label: string) => void
-  /** `route` 二级补全选中一个 `user_talk` 节点 */
+  /** `route` 二级补全选中一个 `scene` 节点 */
   onPickRoute: (stepId: string, label: string) => void
 }
 
@@ -35,6 +35,13 @@ export function useCompletionStack(deps: CompletionStackDeps) {
     onPickTool: deps.onPickTool,
   }))
   completion.register(slashProvider({
+    sopName: deps.sopName,
+    onPickNode: deps.onPickSlash,
+    onPickMode: deps.onPickMode,
+    onPickRoute: deps.onPickRoute,
+    pushLayer: completion.pushLayer,
+  }))
+  completion.register(routeProvider({
     sopName: deps.sopName,
     onPickNode: deps.onPickSlash,
     onPickMode: deps.onPickMode,

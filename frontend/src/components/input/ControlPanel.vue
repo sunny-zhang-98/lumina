@@ -130,7 +130,7 @@ function onPickMode(modeId: string, label: string): void {
 
 function onPickRoute(stepId: string, label: string): void {
   // 同上：二级补全选出一个 `user_talk` 节点，进确认态等 Enter 跳。
-  const s: SlashItem = { kind: 'route', label: 'route', zh: '跳到某个用户节点' }
+  const s: SlashItem = { kind: 'route', label: '场景跳转', zh: '跳到某个场景节点' }
   inputMode.pickSlash(s)
   inputMode.pickRoute(stepId, label)
   quickForm.init({ slash: { item: s, targetStepId: stepId, targetLabel: label } })

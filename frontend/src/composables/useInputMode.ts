@@ -31,7 +31,7 @@ export type Selection =
       data: SlashItem
       modeId?: string
       modeLabel?: string
-      /** `route`：要跳去的 `user_talk` 节点 */
+      /** `route`：要跳去的 `scene` 节点 */
       targetStepId?: string
       targetLabel?: string
     }
@@ -64,7 +64,7 @@ export function useInputMode() {
     selected.value = { ...selected.value, modeId, modeLabel }
   }
 
-  /** `route` 二级补全选中一个 `user_talk` 节点：同上，补上 targetStepId。 */
+  /** `route` 二级补全选中一个 `scene` 节点：同上，补上 targetStepId。 */
   function pickRoute(stepId: string, label: string): void {
     if (selected.value?.kind !== 'slash') return
     selected.value = { ...selected.value, targetStepId: stepId, targetLabel: label }

@@ -31,7 +31,7 @@ export interface PickModePayload {
   modeLabel: string
 }
 
-/** `route` 二级补全选中一个 `user_talk` 节点时的载荷。 */
+/** `route` 二级补全选中一个 `scene` 节点时的载荷。 */
 export interface PickRoutePayload {
   stepId: string
   targetLabel: string
