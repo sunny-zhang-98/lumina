@@ -15,13 +15,16 @@ import { computed, ref, watch } from 'vue'
 import { ElDialog } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import type { ToolDef, ToolParam } from '@/api/chat'
+import { useChatSession } from '@/stores/session'
 
 const props = defineProps<{
   visible: boolean
-  allTools: ToolDef[]
   /** 已选中的工具名，用来从候选里排除 */
   existing: string[]
 }>()
+
+/** 全部工具 —— 归 store。 */
+const core = useChatSession()
 
 const emit = defineEmits<{
   'update:visible': [visible: boolean]
@@ -60,7 +63,7 @@ watch(
 const available = computed(() => {
   const taken = new Set(props.existing)
   const kw = keyword.value.trim().toLowerCase()
-  return props.allTools.filter((t) => {
+  return core.allTools.filter((t) => {
     if (taken.has(t.name)) return false
     if (!kw) return true
     return (
@@ -121,7 +124,7 @@ const activeService = ref<string>(ALL_SERVICES)
  */
 const services = computed(() => {
   const total = new Map<string, number>()
-  for (const t of props.allTools) {
+  for (const t of core.allTools) {
     const id = serviceOf(t)
     total.set(id, (total.get(id) ?? 0) + 1)
   }

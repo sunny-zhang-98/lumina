@@ -19,7 +19,7 @@
  *
  * 「选」和「发」分开：候选列表里选中只进模式，Enter 才执行。
  */
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch, inject } from 'vue'
 import { ElMessage } from 'element-plus'
 import FlowBar from './FlowBar.vue'
 import InputBox from './InputBox.vue'
@@ -27,7 +27,7 @@ import InstructionBanner from './InstructionBanner.vue'
 import SlashConfirm from './SlashConfirm.vue'
 import ToolFormPanel from './ToolFormPanel.vue'
 import { cmd, useCommands } from '@/composables/useCommands'
-import { useChatCore } from '@/composables/useChatCore'
+import { useChatSession } from '@/stores/session'
 import { useInputMode } from '@/composables/useInputMode'
 import { useInputKeys } from '@/composables/useInputKeys'
 import { usePendingImages } from '@/composables/usePendingImages'
@@ -40,7 +40,6 @@ import { applyAfter } from '@/api/quickActions'
 import { nextStep } from '@/api/flow'
 import { getFlowEditor } from '@/composables/useFlowEditor'
 import type { Instruction, SlashItem, ToolSuggestion } from '@/composables/quickSelectTypes'
-import type { Provider } from '@/api/chat'
 import type { StepType } from '@/api/flow'
 
 const props = defineProps<{
@@ -54,10 +53,6 @@ const props = defineProps<{
   awaitingInput: boolean
   /** 等输入时流程给的提示语 */
   inputHint?: string
-  /** 可选模型（带 `vision` 标记）。用来判断当前模型能不能看图。 */
-  providers: Provider[]
-  /** 当前选中的模型 id。 */
-  selectedModelId: string | null
 }>()
 
 const emit = defineEmits<{
@@ -66,7 +61,7 @@ const emit = defineEmits<{
 }>()
 
 /** 整页共享的会话状态（`sessionId` / `messages` / `isStreaming` / 模型 / 思考…）。 */
-const core = useChatCore()
+const core = useChatSession()
 
 /**
  * 当前模型能不能看图。
@@ -75,9 +70,9 @@ const core = useChatCore()
  * 让用户传完再被后端拒 —— 后端那层仍然保留，因为模型可能在会话中途被换掉。
  */
 const modelVision = computed<boolean>(() => {
-  const id = props.selectedModelId
+  const id = core.selectedModelId
   if (!id) return false
-  for (const p of props.providers) {
+  for (const p of core.providers) {
     const m = p.models.find(x => x.id === id)
     if (m) return Boolean(m.vision)
   }
@@ -125,14 +120,6 @@ function onPickTool(t: ToolSuggestion): void {
 function onPickSlash(s: SlashItem): void {
   inputMode.pickSlash(s)
   quickForm.init({ slash: { item: s } })
-}
-
-function onPickMode(modeId: string, label: string): void {
-  // 兼容旧路径：直接进 confirm 态
-  const s: SlashItem = { kind: 'switch_mode', label: 'switch_mode', zh: '切换工作模式' }
-  inputMode.pickSlash(s)
-  inputMode.pickMode(modeId, label)
-  quickForm.init({ slash: { item: s, modeId, modeLabel: label } })
 }
 
 /**

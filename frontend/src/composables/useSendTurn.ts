@@ -9,10 +9,10 @@
 import { plainBlock } from '@/utils/markdown'
 import { postMessage, setTrustLevel as persistTrustLevel, startRun } from '@/api/chat'
 import { abortRun } from '@/api/chat'
-import type { ContentBlock } from '@/api/chat'
+import type { ContentBlock, Message as UiMessage } from '@/api/chat'
 import type { PendingImage } from '@/composables/usePendingImages'
 
-type Core = ReturnType<typeof import('@/composables/useChatCore').useChatCore>
+type Core = ReturnType<typeof import('@/stores/session').useChatSession>
 
 function uid(): string {
   return Math.random().toString(36).slice(2, 10)
@@ -44,7 +44,6 @@ export function useSendTurn(core: Core) {
     core.scrollToBottom(true)
 
     // 第一步：消息走 POST body 落库，换回 session_id。
-    // 消息不能再进 URL —— 长消息会被 HTTP 层 431/414 拒掉（见 postMessage）。
     let sid: string
     let inFlow = false
     try {
@@ -67,7 +66,7 @@ export function useSendTurn(core: Core) {
     }
 
     if (!core.sessionId) {
-      core.setSessionId(sid)
+      core.sessionId = sid
       // 刚建出来的会话：绑定保留本地已选的，后端也写了同一份
       // 档位是在会话存在**之前**选的，那时没地方可写。会话刚落库，补一次。
       // fire-and-forget：写失败不影响本轮（query 里已经带着档位了），

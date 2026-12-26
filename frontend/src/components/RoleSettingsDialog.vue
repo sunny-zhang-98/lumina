@@ -9,7 +9,7 @@
  * 新建角色也不在这里：会话里的角色已经存在了。
  */
 import { computed, ref, watch } from 'vue'
-import { type Provider, type ToolDef } from '@/api/chat'
+import { useChatSession } from '@/stores/session'
 import { getSop, saveSop, patchSopMeta, type SopSpec } from '@/api/flow'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
 import { ElMessage } from 'element-plus'
@@ -19,9 +19,10 @@ import 'element-plus/es/components/dialog/style/css'
 const props = defineProps<{
   /** 顶部「角色配置」编辑的就是它。 */
   sessionSopName: string | null
-  allTools: ToolDef[]
-  providers: Provider[]
 }>()
+
+const core = useChatSession()
+const providers = computed(() => core.providers)
 
 const emit = defineEmits<{
   /** 保存成功：带上 SOP 名。 */
@@ -352,7 +353,6 @@ async function save(): Promise<void> {
 
   <ToolPickerModal
     v-model:visible="showToolPicker"
-    :allTools="allTools"
     :existing="tools.map(t => t.name)"
     @pick="addTool"
   />

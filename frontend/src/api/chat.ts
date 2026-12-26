@@ -279,15 +279,6 @@ export async function fetchProviders(): Promise<Provider[]> {
   return resp.json()
 }
 
-/** 上下文视图的一条：这次真正喂给模型的内容。 */
-export interface ContextEntry {
-  /** 对应原消息 id；合成条目（简写）是它所在轮的锚点 id。 */
-  id: string
-  kind: 'original' | 'summarize'
-  /** `original` 时为空字符串。 */
-  text: string
-}
-
 export interface SessionInfo {
   id: string
   title: string
@@ -332,12 +323,6 @@ export interface SessionLive {
 export interface SessionDetail {
   session: SessionInfo
   messages: DbMessage[]
-  /**
-   * 「这次到底喂了什么」的上下文视图。`kind === 'original'` 的条目对应
-   * `messages` 里的一条原消息；`summarize` 是后端合成的文本
-   * （`id` 是它所在轮的锚点），前端渲染成一条只读卡片。
-   */
-  context_messages: ContextEntry[]
   /**
    * 本会话**明确写过**的实例绑定：`plugin_id` → `instance_id`。
    *
@@ -750,8 +735,15 @@ export async function fetchSessions(): Promise<SessionInfo[]> {
   return resp.json()
 }
 
-export async function fetchSession(id: string): Promise<SessionDetail> {
-  const resp = await fetch(`/api/sessions/${id}`)
+/** 会话详情的消息视图。`full` = 全部原始消息；`context` = 本次真喂给模型的那份。 */
+export type MessageView = 'full' | 'context'
+
+export async function fetchSession(
+  id: string,
+  view: MessageView = 'full',
+): Promise<SessionDetail> {
+  const url = `/api/sessions/${id}${view === 'full' ? '' : `?view=${view}`}`
+  const resp = await fetch(url)
   if (!resp.ok) throw new Error(`Failed to fetch session: ${resp.status}`)
   return resp.json()
 }
@@ -766,14 +758,17 @@ export async function deleteSession(id: string): Promise<void> {
 /** 一条消息的处理动作。NULL = 没标记（用户消息走窗口默认；助手跟随同轮）。 */
 export type MessageAction = 'keep' | 'exclude' | 'summarize'
 
-/** 会话轮概览：每轮的参考信息。 */
+/** 会话导航项：场景与用户输入混排。 */
 export interface TurnSummary {
-  /** 第几轮（1-based，和窗口边界同一套编号）。 */
-  turn_no: number
-  anchor_id: string
-  preview: string
-  tool_count: number
+  kind: 'scene' | 'user'
+  message_id: string
+  /** 要显示的文字：scene 是场景名，user 是输入前 50 字。 */
+  text: string
+  action: MessageAction | null
+  /** 导航序号。只有 scene 项有（场景序号，与窗口边界同一套）。 */
+  number?: number
   tokens: number
+  tool_count: number
 }
 
 /** 给一条消息设标记。`action` 为 null 表示清除标记。 */

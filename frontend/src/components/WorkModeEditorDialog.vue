@@ -13,8 +13,8 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ElDialog } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
-import type { ToolDef } from '@/api/chat'
 import type { ModeDef } from '@/api/flow'
+import { useChatSession } from '@/stores/session'
 import { patchSopMode, patchSopPolicies } from '@/api/flow'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
 import SopPolicyDialog from '@/components/policy/SopPolicyDialog.vue'
@@ -25,7 +25,6 @@ const props = defineProps<{
   modeId: string | null
   /** 该模式的当前定义。由父组件从草稿里取。 */
   mode: ModeDef | null
-  allTools: ToolDef[]
   /** SOP 顶层的策略库。策略弹窗要拿它列可选策略。 */
   policies?: Record<string, import('@/api/flow').PolicyDef>
   /**
@@ -39,6 +38,9 @@ const props = defineProps<{
    */
   sopName?: string
 }>()
+
+/** 工具表（判断「这个模式里的工具还在不在线」）—— 归 store。 */
+const core = useChatSession()
 
 const emit = defineEmits<{
   'update:modelValue': [v: boolean]
@@ -66,7 +68,7 @@ const selected = computed(() => Object.keys(autoRun.value).sort())
  * `allTools` 来自 `/api/tools`，只有在线工具在里面 —— 插件下线时后端会把它的
  * 工具从注册表摘掉。所以「模式里有、工具表里没有」= 提供它的插件已经断了。
  */
-const onlineNames = computed(() => new Set(props.allTools.map(t => t.name)))
+const onlineNames = computed(() => new Set(core.allTools.map(t => t.name)))
 function isOffline(n: string): boolean {
   return !onlineNames.value.has(n)
 }
@@ -277,7 +279,6 @@ defineExpose({ snapshot })
 
   <ToolPickerModal
     v-model:visible="showToolPicker"
-    :allTools="allTools ?? []"
     :existing="selected"
     @pick="addToolByName"
   />

@@ -13,7 +13,7 @@
 // 订阅方自己决定收到之后做什么（拉接口 / 改本地 / 弹窗）。
 //
 // 事件与后端 `src/api/ws/frame.rs` 的 `ServerFrame` 一一对应。加帧时两边一起改：
-// `ChatView` 里那段 `onFrame` 分派是唯一的「线上格式 → 业务事件」转换点。
+// `composables/agentLink.ts` 里那段 `onFrame` 分派是唯一的「线上格式 → 业务事件」转换点。
 
 import mitt from 'mitt'
 import type { SopChangedNotice } from './socket/frames'

@@ -9,50 +9,8 @@ use uuid::Uuid;
 
 use super::message::convert_messages;
 
-/// 一轮对话的跨度：锚点（用户输入 id）+ 该轮覆盖的所有 DB 消息 id（按序，含锚点自己）。
-#[derive(Debug)]
-pub(super) struct TurnSpan {
-    pub(super) anchor_id: Uuid,
-    pub(super) db_ids: Vec<Uuid>,
-}
-
-/// 把 DB 原始消息按「用户输入」切成轮。
-///
-/// 规则：`role == "user"` 且 content 里含 `text` 块（而非纯 tool_result）的消息
-/// 就是一条用户输入，它开启新的一轮；之后所有消息（assistant、tool_result）都归
-/// 入当前轮，直到下一条用户输入。
-///
-/// 首条消息不一定是用户输入（流程自动化工具执行、异常数据），这种情况
-/// **显式**建一个兜底轮：以该消息自身为锚点把开头这几条容下。兜底轮至多一个、
-/// 永远是第 1 轮，所以轮号偏移是确定的 —— 不要写成「先攒着等用户输入」的隐式分支。
-pub(super) fn split_turns(msgs: &[Message]) -> Vec<TurnSpan> {
-    let mut turns: Vec<TurnSpan> = Vec::new();
-    let Some(first) = msgs.first() else {
-        return turns;
-    };
-
-    let mut current = TurnSpan {
-        anchor_id: first.id,
-        db_ids: vec![first.id],
-    };
-
-    for m in &msgs[1..] {
-        if is_user_input(m) {
-            turns.push(current);
-            current = TurnSpan {
-                anchor_id: m.id,
-                db_ids: vec![m.id],
-            };
-        } else {
-            current.db_ids.push(m.id);
-        }
-    }
-    turns.push(current);
-    turns
-}
-
 /// 一条消息算不算「用户输入」：`user` 且带 `text` 块（纯 `tool_result` 不算）。
-/// 独立成函数，`split_turns` 与别的判定共用同一个口径，别再各写一遍。
+/// 独立成函数，`render_messages` 与 `turn_overviews` 共用同一个口径，别再各写一遍。
 fn is_user_input(m: &Message) -> bool {
     m.role == "user" && m.content.iter().any(|b| b["type"] == "text")
 }
@@ -60,53 +18,93 @@ fn is_user_input(m: &Message) -> bool {
 /// 轮概览：给「上下文视图」弹窗的轮列表做参考信息。
 /// 每轮给轮次编号 + anchor_id + 文本预览 + 工具调用数 + token 合计。
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct TurnSummary {
-    /// 第几轮（1-based，绝对编号，与窗口边界同一套口径）。
-    pub turn_no: i32,
-    pub anchor_id: Uuid,
-    pub preview: String,
-    pub tool_count: usize,
+pub struct TurnOverview {
+    /// 场景消息 / 用户输入，导航栏项（标记按 message_id 写）。
+    pub kind: &'static str,
+    pub message_id: Uuid,
+    /// 一行要显示的文字：scene 是场景名，user 是输入前 50 字。
+    pub text: String,
+    pub action: Option<String>,
+    /// 导航栏序号。只有 scene 项有（场景序号，与窗口边界同一套）。
+    pub number: Option<i32>,
     pub tokens: i64,
+    pub tool_count: usize,
 }
 
-/// 把 DB 原始消息按轮切分后，汇总每轮的工具调用数与 token 合计。
-///
-/// token 口径与 [`context_token_estimate`] 一致：按该轮**自身内容文本**估算
-/// （[`estimate_message_tokens`]）。刻意**不用** messages 的 usage 字段 ——
-/// `input_tokens` 是「那一次 LLM 调用整个上下文」的量，逐条累加会把历史
-/// 重复计很多遍（越靠后的轮越夸张），这正是这一列曾经算错的原因。
-pub fn turn_summaries(msgs: &[Message]) -> Vec<TurnSummary> {
-    let msgs = prepare(msgs);
-    let by_id: HashMap<Uuid, &Message> = msgs.iter().map(|m| (m.id, m)).collect();
-    let mut out = Vec::new();
-
-    for (idx, t) in split_turns(&msgs).iter().enumerate() {
-        let mut preview = String::new();
-        let mut tool_count = 0usize;
-        let mut tokens: i64 = 0;
-
-        for id in &t.db_ids {
-            let Some(m) = by_id.get(id) else { continue };
-            tokens += estimate_message_tokens(m) + estimate_image_tokens(m);
-            for b in &m.content {
-                match b["type"].as_str().unwrap_or("") {
-                    "tool_use" => tool_count += 1,
-                    "text" if preview.is_empty() && m.role == "user" => {
-                        preview = b["text"].as_str().unwrap_or("").chars().take(60).collect();
-                    }
-                    _ => {}
-                }
+/// 场景轮和用户轮概览获取
+pub fn turn_overviews(msgs: &[Message], win_from: i32, win_summarize: i32) -> Vec<TurnOverview> {
+    // 没手动标记的项按窗口边界补状态（user 跟所属场景）。
+    let window_action = |n: i32| -> Option<String> {
+        Some(
+            if n <= win_from {
+                "exclude"
+            } else if n <= win_summarize {
+                "summarize"
+            } else {
+                "original"
             }
+            .to_string(),
+        )
+    };
+
+    let mut out: Vec<TurnOverview> = Vec::new();
+    let mut scene_no: i32 = 1;
+    let mut turn_no: i32 = 0;
+
+    for m in msgs {
+        // ── 场景消息：自己的导航项，推进场景序号 ──
+        if m.role == "scene" {
+            let title = m
+                .content
+                .iter()
+                .find(|b| b["type"] == "scene")
+                .and_then(|b| b["step_name"].as_str())
+                .map(str::to_string)
+                .unwrap_or_default();
+            out.push(TurnOverview {
+                kind: "scene",
+                message_id: m.id,
+                text: title,
+                action: m.action.clone().or_else(|| window_action(scene_no)),
+                number: Some(scene_no),
+                tokens: 0,
+                tool_count: 0,
+            });
+            scene_no += 1;
+            continue;
         }
 
-        out.push(TurnSummary {
-            turn_no: idx as i32 + 1,
-            anchor_id: t.anchor_id,
-            preview,
-            tool_count,
-            tokens,
-        });
+        // ── 用户输入 → 开新轮 ──
+        if is_user_input(m) {
+            turn_no += 1;
+            let preview = m
+                .content
+                .iter()
+                .find(|b| b["type"] == "text")
+                .and_then(|b| b["text"].as_str())
+                .map(|s| s.chars().take(50).collect())
+                .unwrap_or_default();
+            out.push(TurnOverview {
+                kind: "user",
+                message_id: m.id,
+                text: preview,
+                action: m.action.clone().or_else(|| window_action(scene_no)),
+                number: None,
+                tokens: 0,
+                tool_count: 0,
+            });
+        }
+
+        // ── 累加到当前轮 ──
+        let Some(t) = out.last_mut() else { continue };
+        t.tokens += estimate_message_tokens(m) + estimate_image_tokens(m);
+        for b in &m.content {
+            if b["type"] == "tool_use" {
+                t.tool_count += 1;
+            }
+        }
     }
+
     out
 }
 
@@ -314,89 +312,123 @@ fn prepare(msgs: &[Message]) -> Vec<Message> {
         .collect()
 }
 
-/// 一轮的最终处置。判定只在这里做，渲染与「上下文视图」共用。
-enum TurnDisposition {
-    /// 整轮保留原文。
-    Keep,
-    /// 整轮排除。
-    Exclude,
-    /// 压成一条文本（窗口简写）。
-    Summarize(String),
-    /// 压成一条文本（锚点标了 summarize 且有现成的 `summarize_text`）。
-    Digest(String),
-}
-
-/// 判定一轮怎么处置（窗口距离 + 锚点标记）。见 [`apply_actions`] 的规则说明。
-fn disposition(
-    anchor: &Message,
-    turn_no: i32,
-    win_from: i32,
-    win_summarize: i32,
-    turn_msgs: &[Message],
-    registry: &ToolRegistry,
-) -> TurnDisposition {
-    match anchor.action.as_deref() {
-        Some("keep") => TurnDisposition::Keep,
-        Some("exclude") => TurnDisposition::Exclude,
-        Some("summarize") => match anchor.summarize_text.as_deref().filter(|s| !s.is_empty()) {
-            Some(text) => TurnDisposition::Digest(text.to_string()),
-            // 与窗口简写同一条路：标记只写 action，文本在渲染时现算（不写库、不排队）
-            None => TurnDisposition::Summarize(summarize_turn(turn_msgs, registry)),
-        },
-        None => {
-            if turn_no <= win_from {
-                TurnDisposition::Exclude
-            } else if turn_no <= win_summarize {
-                TurnDisposition::Summarize(summarize_turn(turn_msgs, registry))
-            } else {
-                TurnDisposition::Keep
-            }
-        }
-        _ => TurnDisposition::Keep,
-    }
-}
-
 /// 渲染（窗口 + 标记）后的消息列表，未转成 AnthropicMessage。
-/// 供 `apply_actions` 与 token 估算共用。
-fn render_messages(
+/// 供 `apply_actions`、`context_token_estimate` 与「上下文视图」共用 ——
+/// 同一份代码、同一套判定，所以看到的 == 喂进 LLM 的。
+///
+/// 单趟扫描，三个状态：
+/// - `scene_action`：最近一条 `scene` 消息的标记（换场景时更新），
+///   它同时决定「当前是第几个场景」`scene_no`（窗口按场景序号判）。
+/// - `turn_action`：当前轮锚点（用户输入）的标记，遇到新的用户输入时更新。
+///   工具结果消息的标记由 `prepare` 从它配对的 `tool_use` 继承。
+///
+/// 每条消息按 (scene_action, turn_action) 决定：丢 / 原样保留 / 自己简写自己。
+/// **不跨消息合并、不配对**：写 `tool_use` 的消息和写 `tool_result` 的消息各自
+/// 独立简写，产出都是 assistant 文本，出站前由 `convert_messages` 合并连续同 role。
+/// `scene` 消息本身**不进上下文**，只用来更新标记。
+pub fn render_messages(
     msgs: &[Message],
     win_from: i32,
     win_summarize: i32,
     registry: &ToolRegistry,
 ) -> Vec<Message> {
     let msgs = prepare(msgs);
-    let by_id: HashMap<Uuid, &Message> = msgs.iter().map(|m| (m.id, m)).collect();
-    let turns = split_turns(&msgs);
     let mut out: Vec<Message> = Vec::new();
 
-    for (idx, t) in turns.iter().enumerate() {
-        let turn_no = idx as i32 + 1;
-        let Some(anchor) = by_id.get(&t.anchor_id) else {
+    // ── 状态 ──
+    let mut scene_action: Option<String> = None;
+    // 场景序号 1-based：第一条 scene 之前的消息属于第 1 场景。
+    // `win_from` / `win_summarize` 按「第 N 场景及更早」判，0 = 不裁剪。
+    let mut scene_no: i32 = 1;
+    let mut turn_action: Option<String> = None;
+
+    for m in &msgs {
+        // ── 场景消息：更新 scene 状态，自己不进上下文 ──
+        if m.role == "scene" {
+            scene_action = m.action.clone();
+            scene_no += 1;
+            turn_action = None;
             continue;
-        };
-        let turn_msgs = collect_turn(t, &by_id);
-        match disposition(
-            anchor,
-            turn_no,
-            win_from,
-            win_summarize,
-            &turn_msgs,
-            registry,
-        ) {
-            TurnDisposition::Keep => render_keep(&mut out, t, &by_id),
-            TurnDisposition::Exclude => render_exclude(&mut out, t, &by_id),
-            TurnDisposition::Summarize(_text) => render_summarize(&mut out, t, anchor, &by_id, registry),
-            TurnDisposition::Digest(text) => {
-                out.push(synthetic_text_message(anchor, text))
+        }
+        // ── 用户输入：换轮，轮的标记更新 ──
+        if is_user_input(m) {
+            turn_action = m.action.clone();
+        }
+
+        // ── 逐条处置 ──
+        match combine(m.action.as_deref(), scene_action.as_deref(), turn_action.as_deref(), scene_no, win_from, win_summarize) {
+            Disposition::Drop => {}
+            Disposition::Keep => out.push(m.clone()),
+            Disposition::Summarize => {
+                let text = m
+                    .summarize_text
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| summarize_message(m, registry));
+                out.push(synthetic_text_message(m, text));
             }
         }
     }
+
     // 出站前**再配一次**：`prepare` 的配对跑在「排除 / 简写」之前，那时
     // assistant 的 `tool_use` 还在。`render_keep` 把它 exclude 丢掉（或
     // summarize 换成纯文本、`tool_use` 一起没了）后，名下的 `tool_result`
     // 就成了孤儿 —— API 会 400 `unexpected tool_use_id found in
     // tool_result blocks`。判据只有一份，见 `drop_orphan_tool_results`。
     drop_orphan_tool_results(&out, "render")
+}
+
+/// 一条消息的处置（消息自身标记 × 场景标记 × 轮标记 × 场景窗口）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Disposition {
+    Drop,
+    Keep,
+    Summarize,
+}
+
+/// 把「场景标记 / 轮标记 / 消息标记」合成一条消息的处置。
+fn combine(
+    msg_action: Option<&str>,
+    scene_action: Option<&str>,
+    turn_action: Option<&str>,
+    scene_no: i32,
+    win_from: i32,
+    win_summarize: i32,
+) -> Disposition {
+    // 1. 场景标记：无则按场景窗口补。
+    let scene = scene_action.unwrap_or_else(|| {
+        if scene_no <= win_from {
+            "exclude"
+        } else if scene_no <= win_summarize {
+            "summarize"
+        } else {
+            "keep"
+        }
+    });
+
+    // 2. 轮标记：无则用场景标记补。
+    let turn = turn_action.unwrap_or(scene);
+
+    // 3. 场景标记 = 删除 → 整场景丢。
+    if scene == "exclude" {
+        return Disposition::Drop;
+    }
+
+    // 4. 场景标记 = 简写 → 轮必须带「保持 / 简写」才留；无标记或删除 → 丢。
+    //    （轮标记已被场景补过，所以这里只看它是不是 keep / summarize。）
+    if scene == "summarize" && !matches!(turn, "keep" | "summarize") {
+        return Disposition::Drop;
+    }
+
+    // 5. 消息标记：无则用轮标记补。
+    let msg = msg_action.unwrap_or(turn);
+
+    match msg {
+        "exclude" => Disposition::Drop,
+        "summarize" => Disposition::Summarize,
+        _ => Disposition::Keep,
+    }
 }
 
 /// 丢掉没有配对 `tool_use` 的 `tool_result` 块 —— **配对判据的唯一实现**。
@@ -448,258 +480,52 @@ fn drop_orphan_tool_results(msgs: &[Message], stage: &str) -> Vec<Message> {
     out
 }
 
-/// 整轮简化：按 `keep` 切段，每段压成一条合成文本；`keep` 消息原文输出。
-///
-/// `exclude` 的消息直接丢弃，不参与分段（前后段不因此分开，也不合并）。
-/// 整轮没有 `keep` 时就是一段（= 整轮一条合成文本）。
-fn render_summarize(
-    out: &mut Vec<Message>,
-    t: &TurnSpan,
-    anchor: &Message,
-    by_id: &HashMap<Uuid, &Message>,
-    registry: &ToolRegistry,
-) {
-    let mut seg: Vec<Message> = Vec::new();
-    for id in &t.db_ids {
-        let Some(m) = by_id.get(id) else { continue };
-        match m.action.as_deref() {
-            Some("keep") => {
-                flush_segment(out, &mut seg, anchor, registry);
-                out.push((*m).clone());
-            }
-            Some("exclude") => {}
-            _ => seg.push((*m).clone()),
-        }
-    }
-    flush_segment(out, &mut seg, anchor, registry);
-}
-
-/// 把已攒的「非 keep」段压成一条合成文本追加到 `out` 并清空；空段不产出。
-fn flush_segment(
-    out: &mut Vec<Message>,
-    seg: &mut Vec<Message>,
-    anchor: &Message,
-    registry: &ToolRegistry,
-) {
-    if seg.is_empty() {
-        return;
-    }
-    let text = summarize_turn(seg, registry);
-    out.push(synthetic_text_message(anchor, text));
-    seg.clear();
-}
-
-/// 整轮保留原文；助手消息自己的 action 可覆盖（NULL 跟随锚点 = 保留）。
-fn render_keep(out: &mut Vec<Message>, t: &TurnSpan, by_id: &HashMap<Uuid, &Message>) {
-    for id in &t.db_ids {
-        let Some(m) = by_id.get(id) else { continue };
-        if m.role == "assistant" {
-            match m.action.as_deref() {
-                Some("exclude") => {}
-                Some("summarize") => match m.summarize_text.as_deref().filter(|s| !s.is_empty()) {
-                    Some(text) => out.push(synthetic_text_message(m, text.to_string())),
-                    None => out.push((*m).clone()),
-                },
-                _ => out.push((*m).clone()),
-            }
-        } else {
-            out.push((*m).clone());
-        }
-    }
-}
-
-/// 整轮排除；助手消息 keep 可自保。
-/// 助手自身标了 `keep` —— 能在锚点被排除时「自保」。
-fn is_self_keep(m: &Message) -> bool {
-    m.role == "assistant" && m.action.as_deref() == Some("keep")
-}
-
-/// 上下文视图的一条：这次真正喂给模型的内容。
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ContextEntry {
-    /// 对应的原消息 id。合成消息（简写 / 摘要）= 它所在轮的锚点 id。
-    pub id: Uuid,
-    /// `original` / `summarize`。
-    pub kind: String,
-    /// `original` 时为空，其余是合成出来的文本。
-    pub text: String,
-}
-
-/// 「这次到底喂了什么」—— 前端「只看未排除」照它渲染。
-///
-/// 与 [`render_messages`] 共用 [`disposition`] 判定，所以看到的 == 喂进去的：
-/// 简写的轮显示成**一条合成的只读消息**，而不是原消息，也不会出现
-/// 「用户消息留着、助手消息全没了」。
-pub fn context_entries(
-    msgs: &[Message],
-    win_from: i32,
-    win_summarize: i32,
-    registry: &ToolRegistry,
-) -> Vec<ContextEntry> {
-    let msgs = prepare(msgs);
-    let by_id: HashMap<Uuid, &Message> = msgs.iter().map(|m| (m.id, m)).collect();
-    let turns = split_turns(&msgs);
-    let mut out: Vec<ContextEntry> = Vec::new();
-
-    let original = |id: Uuid| ContextEntry {
-        id,
-        kind: "original".to_string(),
-        text: String::new(),
-    };
-
-    for (idx, t) in turns.iter().enumerate() {
-        let turn_no = idx as i32 + 1;
-        let Some(anchor) = by_id.get(&t.anchor_id) else {
-            continue;
-        };
-        let turn_msgs = collect_turn(t, &by_id);
-        match disposition(
-            anchor,
-            turn_no,
-            win_from,
-            win_summarize,
-            &turn_msgs,
-            registry,
-        ) {
-            TurnDisposition::Keep => {
-                for id in &t.db_ids {
-                    let Some(m) = by_id.get(id) else { continue };
-                    // 自身的标记可覆盖：exclude 丢掉，summarize
-                    // 换成一条摘要（与 `render_keep` 逐条对齐）。
-                    //
-                    // `tool_result` 消息的 action 在 `prepare` 里已从配对的
-                    // `tool_use` 继承过来，所以这一步对它们是同一套判定。
-                    match m.action.as_deref() {
-                        Some("exclude") => continue,
-                        Some("summarize") if m.role == "assistant" => {
-                            if let Some(t) = m.summarize_text.as_deref().filter(|s| !s.is_empty()) {
-                                out.push(ContextEntry {
-                                    id: *id,
-                                    kind: "summarize".to_string(),
-                                    text: t.to_string(),
-                                });
-                                continue;
-                            }
-                        }
-                        _ => {}
-                    }
-                    out.push(original(*id));
-                }
-            }
-            TurnDisposition::Exclude => {
-                for id in &t.db_ids {
-                    if by_id.get(id).map(|m| is_self_keep(m)).unwrap_or(false) {
-                        out.push(original(*id));
-                    }
-                }
-            }
-            TurnDisposition::Summarize(_) => {
-                // 与 `render_summarize` 逐条对齐：按 keep 切段，
-                // keep 消息 → original 条目，非 keep 段 → 一条 summarize 条目。
-                let mut seg: Vec<Message> = Vec::new();
-                for id in &t.db_ids {
-                    let Some(m) = by_id.get(id) else { continue };
-                    match m.action.as_deref() {
-                        Some("keep") => {
-                            if !seg.is_empty() {
-                                out.push(ContextEntry {
-                                    id: anchor.id,
-                                    kind: "summarize".to_string(),
-                                    text: summarize_turn(&seg, registry),
-                                });
-                                seg.clear();
-                            }
-                            out.push(original(*id));
-                        }
-                        Some("exclude") => {}
-                        _ => seg.push((*m).clone()),
-                    }
-                }
-                if !seg.is_empty() {
-                    out.push(ContextEntry {
-                        id: anchor.id,
-                        kind: "summarize".to_string(),
-                        text: summarize_turn(&seg, registry),
-                    });
-                }
-            }
-            TurnDisposition::Digest(text) => {
-                out.push(ContextEntry {
-                    id: anchor.id,
-                    kind: "summarize".to_string(),
-                    text,
-                });
-            }
-        }
-    }
-    out
-}
-
-fn render_exclude(out: &mut Vec<Message>, t: &TurnSpan, by_id: &HashMap<Uuid, &Message>) {
-    for id in &t.db_ids {
-        let Some(m) = by_id.get(id) else { continue };
-        if is_self_keep(m) {
-            out.push((*m).clone());
-        }
-    }
-}
-
-/// 取一轮的所有消息（按序克隆）。
-fn collect_turn(t: &TurnSpan, by_id: &HashMap<Uuid, &Message>) -> Vec<Message> {
-    t.db_ids
-        .iter()
-        .filter_map(|id| by_id.get(id).map(|m| (*m).clone()))
-        .collect()
-}
-
 /// 助手文本的首尾截断长度：开头 / 结尾各取这么多字。
 const ASSISTANT_EDGE: usize = 200;
 
-/// 把一轮消息压成一段「工具简写」文本（summarize 动作 / 窗口简写层）。
+/// 把**一条**要简写的消息压成一段摘要文本。
+///
+/// 工具调用与工具结果各自独立简写、不配对：两者都是助手侧的文本块，
+/// 连续的同 role 消息在出站前由 `convert_messages` 合并。
 ///
 /// 纯规则变换，不调模型：留完整的用户意图、调用了哪些工具（按工具的
-/// `tpl.args_label` 渲染成一句人话），以及助手首个文本的开头与结尾各一段。
-fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
+/// `tpl.args_label` 渲染成一句人话），以及助手文本的开头与结尾各一段。
+fn summarize_message(m: &Message, registry: &ToolRegistry) -> String {
     let mut intent = String::new();
-    let mut tools: Vec<(String, String)> = Vec::new(); // (tool_use_id, 调用行)
-    let mut results: HashMap<String, String> = HashMap::new(); // tool_use_id → 结果行
+    let mut calls: Vec<String> = Vec::new();
+    let mut results: Vec<String> = Vec::new();
     let mut reply_parts: Vec<String> = Vec::new();
 
-    for m in msgs {
-        for b in &m.content {
-            match b["type"].as_str().unwrap_or("") {
-                "text" => {
-                    if intent.is_empty() && m.role == "user" {
-                        intent = b["text"].as_str().unwrap_or("").to_string();
-                    } else if m.role == "assistant" {
-                        let t = b["text"].as_str().unwrap_or("");
-                        if !t.trim().is_empty() {
-                            reply_parts.push(t.to_string());
-                        }
+    for b in &m.content {
+        match b["type"].as_str().unwrap_or("") {
+            "text" => {
+                if intent.is_empty() && m.role == "user" {
+                    intent = b["text"].as_str().unwrap_or("").to_string();
+                } else if m.role == "assistant" {
+                    let t = b["text"].as_str().unwrap_or("");
+                    if !t.trim().is_empty() {
+                        reply_parts.push(t.to_string());
                     }
                 }
-                // 用户只发了图没配文字时，`intent` 会一直是空的 ——
-                // 整个简写就只剩工具和回复，用户意图丢了。用占位补上。
-                "image" => {
-                    if intent.is_empty() && m.role == "user" {
-                        intent = "[图片]".to_string();
-                    }
-                }
-                "tool_use" => {
-                    let api = b["name"].as_str().unwrap_or("");
-                    let input = &b["input"];
-                    let id = b["id"].as_str().unwrap_or("").to_string();
-                    tools.push((id, render_tool_call(registry, api, input)));
-                }
-                "tool_result" => {
-                    let id = b["tool_use_id"].as_str().unwrap_or("").to_string();
-                    let api = tool_api_by_use_id(msgs, &id).unwrap_or_default();
-                    results
-                        .entry(id)
-                        .or_insert_with(|| render_tool_result(registry, &api, b));
-                }
-                _ => {}
             }
+            // 用户只发了图没配文字时，`intent` 会一直是空的 ——
+            // 整个简写就只剩工具和回复，用户意图丢了。用占位补上。
+            "image" => {
+                if intent.is_empty() && m.role == "user" {
+                    intent = "[图片]".to_string();
+                }
+            }
+            "tool_use" => {
+                let api = b["name"].as_str().unwrap_or("");
+                calls.push(render_tool_call(registry, api, &b["input"]));
+            }
+            "tool_result" => {
+                // 单条简写拿不到配对的 tool_use，工具名无从得知 ——
+                // 没有 api 名就没有 `tpl.args_label`，也没有 `tpl.result_label`，
+                // 退化成裸结果文本。
+                results.push(render_tool_result(registry, b));
+            }
+            _ => {}
         }
     }
 
@@ -707,17 +533,11 @@ fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
     if !intent.is_empty() {
         parts.push(format!("用户：{intent}"));
     }
-    if !tools.is_empty() {
-        // 一行调用 + 紧跟它的一行结果（按 tool_use_id 配对）。
-        // 结果缺失（工具还没跑完 / 被丢）就只出调用行。
-        let lines: Vec<String> = tools
-            .into_iter()
-            .map(|(id, call)| match results.get(&id) {
-                Some(res) => format!("{call}\n  → {res}"),
-                None => call,
-            })
-            .collect();
-        parts.push(format!("调用：\n{}", lines.join("\n")));
+    if !calls.is_empty() {
+        parts.push(format!("调用：\n{}", calls.join("\n")));
+    }
+    if !results.is_empty() {
+        parts.push(format!("结果：\n{}", results.join("\n")));
     }
     if !reply_parts.is_empty() {
         parts.push(format!("助手：{}", head_tail(&reply_parts.join("\n"))));
@@ -725,24 +545,13 @@ fn summarize_turn(msgs: &[Message], registry: &ToolRegistry) -> String {
     parts.join("\n")
 }
 
-/// 从同一轮的消息里找 `tool_use_id` 对应的工具名。找不到返回 None。
-fn tool_api_by_use_id(msgs: &[Message], use_id: &str) -> Option<String> {
-    for m in msgs {
-        for b in &m.content {
-            if b["type"] == "tool_use" && b["id"].as_str() == Some(use_id) {
-                return b["name"].as_str().map(str::to_string);
-            }
-        }
-    }
-    None
-}
-
-/// 一次工具结果压成一行：优先用工具的 `tpl.result_label` 渲染
-/// （变量上下文是 `{ result: <tool_result.content> }`，与前端 `tpl.result`
-/// 同一套）；没有模板 / 渲染失败 / 渲染为空，就取结果的纯文本前 200 字。
-fn render_tool_result(registry: &ToolRegistry, api_name: &str, block: &Value) -> String {
+/// 一条工具结果压成一行。
+///
+/// 简写是**单条**做的，拿不到配对的 `tool_use`，所以没有 api 名 —— 传空串，
+/// `lookup_by_api_name("")` 自然回落，取结果的纯文本前 200 字。
+fn render_tool_result(registry: &ToolRegistry, block: &Value) -> String {
     let content = &block["content"];
-    if let Some(tool) = registry.lookup_by_api_name(api_name) {
+    if let Some(tool) = registry.lookup_by_api_name("") {
         if let Some(template) = tool.def().tpl.result_label.as_deref() {
             if !template.trim().is_empty() {
                 let mut ctx = tera::Context::new();
@@ -818,13 +627,15 @@ fn head_tail(text: &str) -> String {
     format!("{head}…{tail}")
 }
 
-/// 合成一条 `user` 文本消息，继承锚点消息的会话/角色/分支信息。
-/// 用于工具简写这类「把一轮替换成一段文本」的场合。
+/// 合成一条**助手**文本消息，继承锚点消息的会话/分支信息。
+///
+/// 简写出来的消息统一是 assistant：工具调用与工具结果都变成助手文本，
+/// 连续的同 role 消息在出站前由 `convert_messages` 合并成一条。
 fn synthetic_text_message(anchor: &Message, text: String) -> Message {
     Message {
         id: anchor.id,
         session_id: anchor.session_id,
-        role: "user".to_string(),
+        role: "assistant".to_string(),
         content: vec![serde_json::json!({ "type": "text", "text": text })],
         step_id: anchor.step_id,
         model_id: None,
@@ -996,46 +807,6 @@ mod tests {
         assert_eq!(estimate_image_tokens(&text_only), 0);
     }
 
-    #[test]
-    fn split_turns_groups_by_user_input() {
-        let (u1, a1, t1, u2, a2) = (uid(), uid(), uid(), uid(), uid());
-        let msgs = vec![
-            msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "x"})]),
-            msg(a1, "assistant", vec![serde_json::json!({"type": "tool_use"})]),
-            msg(t1, "user", vec![serde_json::json!({"type": "tool_result"})]),
-            msg(u2, "user", vec![serde_json::json!({"type": "text", "text": "y"})]),
-            msg(a2, "assistant", vec![serde_json::json!({"type": "text", "text": "z"})]),
-        ];
-
-        let turns = split_turns(&msgs);
-        assert_eq!(turns.len(), 2);
-        assert_eq!(turns[0].anchor_id, u1);
-        assert_eq!(turns[0].db_ids, vec![u1, a1, t1]);
-        assert_eq!(turns[1].anchor_id, u2);
-        assert_eq!(turns[1].db_ids, vec![u2, a2]);
-    }
-
-    /// 首条消息不是用户输入（流程自动化工具执行写入的 `tool_result` / 摘要）时，
-    /// 显式建一个兜底轮：它**永远是第 1 轮**，后续轮号整体 +1，但偏移确定。
-    #[test]
-    fn split_turns_first_message_not_user_input_gets_fallback_turn() {
-        let (a0, r0, u1, a1) = (uid(), uid(), uid(), uid());
-        let msgs = vec![
-            // 自动化工具执行先写了 assistant + tool_result，没有开头的用户输入
-            msg(a0, "assistant", vec![serde_json::json!({"type": "tool_use", "id": "t1"})]),
-            msg(r0, "user", vec![serde_json::json!({"type": "tool_result", "tool_use_id": "t1"})]),
-            msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "第一轮问题"})]),
-            msg(a1, "assistant", vec![serde_json::json!({"type": "text", "text": "回答"})]),
-        ];
-
-        let turns = split_turns(&msgs);
-        assert_eq!(turns.len(), 2, "兜底轮 + 正常的用户输入轮");
-        assert_eq!(turns[0].anchor_id, a0, "兜底轮锚点 = 首条消息");
-        assert_eq!(turns[0].db_ids, vec![a0, r0]);
-        assert_eq!(turns[1].anchor_id, u1);
-        assert_eq!(turns[1].db_ids, vec![u1, a1]);
-    }
-
     /// 并发工具执行时 result 按**完成顺序**落库，会跑到别的 use / mode 记录
     /// 之后。`prepare` 必须把 result 重排回它 use 的紧邻位置，否则发出去就是
     /// 400 `tool_use ids were found without tool_result blocks immediately
@@ -1161,7 +932,7 @@ mod tests {
         assert_eq!(out[1].action.as_deref(), Some("exclude"), "result 跟着 use 一起被排除");
     }
 
-    /// 回归：assistant 被 `exclude` 时，它名下的 `tool_result` 必须一起消失。
+    /// 回归：一轮被 `exclude` 时，它名下的 `tool_result` 必须一起消失。
     ///
     /// `prepare` 里的配对跑在排除之前，管不到这一步；若不在渲染后再配一次，
     /// 出站就出现「tool_result 找不到 tool_use」，API 直接 400
@@ -1180,18 +951,17 @@ mod tests {
             msg(a2, "assistant", vec![serde_json::json!({"type": "text", "text": "回答"})]),
             msg(u2, "user", vec![serde_json::json!({"type": "text", "text": "下一个问题"})]),
         ];
-        // 用户把带 tool_use 的那条 assistant 排除了（截图里「已拒绝」的 vscode.apply_edit）
-        msgs[1].action = Some("exclude".into());
+        // 轮锚点标 exclude → 整轮（含带 tool_use 的 assistant 与它的 result）都不进上下文。
+        msgs[0].action = Some("exclude".into());
 
         let out = apply_actions(&msgs, 0, 0, &ToolRegistry::default(), true);
         let joined = format!("{out:?}");
         assert!(out.iter().all(|m| m.role == "user" || m.role == "assistant"));
-        assert!(joined.contains("回答"), "助手文本回复要留着");
-        assert!(joined.contains("下一个问题"), "用户输入要留着");
+        assert!(joined.contains("下一个问题"), "下一轮的用户输入要留着");
         assert!(!joined.contains("t1"), "use 被排除后，它的 tool_result 不能留在出站消息里");
     }
 
-    /// 同上，但走 `summarize` —— 它把 assistant 整条换成纯文本，`tool_use` 同样没了。
+    /// 同上，但走 `summarize` —— 整轮换成纯文本，`tool_use` 同样没了。
     #[test]
     fn render_drops_tool_result_when_its_tool_use_was_summarized() {
         let (u1, a1, r1) = (uid(), uid(), uid());
@@ -1204,8 +974,8 @@ mod tests {
                 "type": "tool_result", "tool_use_id": "t1", "content": "ok"
             })]),
         ];
-        msgs[1].action = Some("summarize".into());
-        msgs[1].summarize_text = Some("[摘要]".into());
+        msgs[0].action = Some("summarize".into());
+        msgs[0].summarize_text = Some("[摘要]".into());
 
         let out = apply_actions(&msgs, 0, 0, &ToolRegistry::default(), true);
         let joined = format!("{out:?}");
@@ -1231,10 +1001,11 @@ mod tests {
 
         // 窗口传 0/0：这一条只测锚点标记，不要让轮次窗口也参与裁剪。
         let out = apply_actions(&msgs, 0, 0, &ToolRegistry::default(), true);
-        assert_eq!(out.len(), 3);
+        // 简写产物是 assistant 文本，与前一条 assistant 连续 → 合并。
+        // 剩下：user(问题1) + assistant(回答1, [摘要3])。
+        assert_eq!(out.len(), 2, "简写后的 user 消息变成 assistant 文本，与前一条合并: {out:?}");
         assert_eq!(out[0].role, "user");
         assert_eq!(out[1].role, "assistant");
-        assert_eq!(out[2].role, "user");
 
         let joined = format!("{out:?}");
         assert!(!joined.contains("问题2"));
@@ -1250,7 +1021,7 @@ mod tests {
     ///
     /// 注意区分两个 `[图片]`：
     /// - `convert_messages` 的 `!vision` 分支（模型不吃图）→ 降级文本，合理；
-    /// - `summarize_turn` 里给「纯图用户输入」补 intent 占位 → 只该出现在
+    /// - `summarize_message` 里给「纯图用户输入」补 intent 占位 → 只该出现在
     ///   Summarize 分支的合成文本里。
     /// 本测试验的是**未简写的 Keep 轮**，它一个字都不该变成 `[图片]`。
     #[test]
@@ -1288,91 +1059,79 @@ mod tests {
         );
     }
 
-    /// 一轮简写要保留**全部** assistant 文本 + **每个**工具调用及其配对结果
-    /// （按 `tool_use_id` 配对，跟调用挨着）。
+    /// 每条消息独立简写：user 意图、assistant 文本、`tool_use` 的调用行、
+    /// `tool_result` 的结果行，各出一条助手文本，**不配对**。
     ///
-    /// 回归：`summarize_turn` 曾只收第一条 assistant 文本（`reply.is_empty()` 拦），
+    /// 回归：`summarize_message` 的前身曾只收第一条 assistant 文本（`reply.is_empty()` 拦），
     /// 一轮里来回调 37 次工具时，后面的 assistant 文字全丢；`tool_result` 也一概跳过。
     #[test]
-    fn summarize_keeps_all_assistant_texts_and_pairs_tool_results() {
+    fn summarize_message_renders_each_message_on_its_own() {
         let (u1, a1, r1, a2, r2, a3) = (uid(), uid(), uid(), uid(), uid(), uid());
-        let msgs = vec![
-            msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "改一下"})]),
-            msg(a1, "assistant", vec![
-                serde_json::json!({"type": "text", "text": "第一步：读文件"}),
-                serde_json::json!({"type": "tool_use", "id": "u-A", "name": "unknown_tool_A", "input": {}}),
-            ]),
-            msg(r1, "user", vec![serde_json::json!({
-                "type": "tool_result", "tool_use_id": "u-A", "content": "A 的结果文本"
-            })]),
-            msg(a2, "assistant", vec![
-                serde_json::json!({"type": "text", "text": "第二步：再读"}),
-                serde_json::json!({"type": "tool_use", "id": "u-B", "name": "unknown_tool_B", "input": {}}),
-            ]),
-            msg(r2, "user", vec![serde_json::json!({
-                "type": "tool_result", "tool_use_id": "u-B", "content": "B 的结果文本"
-            })]),
-            msg(a3, "assistant", vec![serde_json::json!({"type": "text", "text": "完成"})]),
-        ];
+        let registry = ToolRegistry::default();
+        let user = msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "改一下"})]);
+        let a1 = msg(a1, "assistant", vec![
+            serde_json::json!({"type": "text", "text": "第一步：读文件"}),
+            serde_json::json!({"type": "tool_use", "id": "u-A", "name": "unknown_tool_A", "input": {}}),
+        ]);
+        let r1 = msg(r1, "user", vec![serde_json::json!({
+            "type": "tool_result", "tool_use_id": "u-A", "content": "A 的结果文本"
+        })]);
+        let a2 = msg(a2, "assistant", vec![
+            serde_json::json!({"type": "text", "text": "第二步：再读"}),
+            serde_json::json!({"type": "tool_use", "id": "u-B", "name": "unknown_tool_B", "input": {}}),
+        ]);
+        let r2 = msg(r2, "user", vec![serde_json::json!({
+            "type": "tool_result", "tool_use_id": "u-B", "content": "B 的结果文本"
+        })]);
+        let a3 = msg(a3, "assistant", vec![serde_json::json!({"type": "text", "text": "完成"})]);
 
-        let text = summarize_turn(&msgs, &ToolRegistry::default());
+        // 用户意图
+        let t = summarize_message(&user, &registry);
+        assert!(t.contains("用户：改一下"), "用户意图在: {t}");
 
-        assert!(text.contains("第一步：读文件"), "第一条 assistant 文本在");
-        assert!(text.contains("第二步：再读"), "后续 assistant 文本不能丢: {text}");
-        assert!(text.contains("完成"), "最后一条 assistant 文本在: {text}");
+        // assistant：文本 + 调用行，同一条消息里都有
+        let t = summarize_message(&a1, &registry);
+        assert!(t.contains("第一步：读文件"), "assistant 文本在: {t}");
+        assert!(t.contains("unknown_tool_A"), "调用行在: {t}");
 
-        // 调用行与结果行配对：`call` 之后紧跟 `→ 结果`
-        let lines: Vec<&str> = text.lines().collect();
-        for (call, result) in [("unknown_tool_A", "A 的结果文本"), ("unknown_tool_B", "B 的结果文本")] {
-            let ci = lines.iter().position(|l| l.contains(call)).expect("调用行存在");
-            let ri = lines.iter().position(|l| l.contains(result)).expect("结果行存在");
-            assert_eq!(ri, ci + 1, "{call} 的结果应紧跟调用行: {text}");
-        }
+        // tool_result：只有结果行，配不到工具，也没有调用行
+        let t = summarize_message(&r1, &registry);
+        assert!(t.contains("结果："), "结果行在: {t}");
+        assert!(t.contains("A 的结果文本"), "结果文本在: {t}");
+        assert!(!t.contains("调用："), "单条简写不该有调用行: {t}");
+
+        // 后续消息不丢
+        assert!(summarize_message(&a2, &registry).contains("第二步：再读"));
+        assert!(summarize_message(&r2, &registry).contains("B 的结果文本"));
+        assert!(summarize_message(&a3, &registry).contains("完成"));
     }
 
-    /// 工具声明了 `tpl.result_label` 时，结果行用模板渲染而不是原始文本。
+    /// 简写出来的消息全是 assistant 文本 → 出站时被 `convert_messages`
+    /// 合并成一条，界面上看到的就是一段连续的简写文本。
     #[test]
-    fn summarize_uses_result_label_template() {
-        struct Stub(crate::tools::ToolDef);
-
-        #[async_trait::async_trait]
-        impl crate::tools::Tool for Stub {
-            fn def(&self) -> &crate::tools::ToolDef {
-                &self.0
-            }
-            async fn execute(&self, _input: Value) -> Result<String, String> {
-                Ok(String::new())
-            }
-        }
-
-        let def = crate::tools::ToolDef {
-            name: "demo.tool".into(),
-            chinese_name: "demo".into(),
-            group: String::new(),
-            description: String::new(),
-            parameters: serde_json::json!({"type": "object"}),
-            tpl: {
-                let mut t = crate::tools::ToolTpl::default();
-                t.result_label = Some("已写 `{{ result }}` 行".into());
-                t
-            },
-        };
-
-        let registry = ToolRegistry::default();
-        registry.register(std::sync::Arc::new(Stub(def))).expect("注册失败");
-
+    fn summarized_tool_messages_merge_into_one_assistant_message() {
         let (u1, a1, r1) = (uid(), uid(), uid());
-        let msgs = vec![
+        let registry = ToolRegistry::default();
+        let mut msgs = vec![
             msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "写文件"})]),
             msg(a1, "assistant", vec![serde_json::json!({
-                "type": "tool_use", "id": "u-1", "name": "demo_tool", "input": {}
+                "type": "tool_use", "id": "u-1", "name": "unknown_tool", "input": {}
             })]),
             msg(r1, "user", vec![serde_json::json!({
                 "type": "tool_result", "tool_use_id": "u-1", "content": "42"
             })]),
         ];
+        // 整轮标记 summarize → 三条消息各自简写
+        for m in msgs.iter_mut() {
+            m.action = Some("summarize".into());
+        }
 
-        let text = summarize_turn(&msgs, &registry);
-        assert!(text.contains("已写 `42` 行"), "result_label 模板生效: {text}");
+        let out = render_messages(&msgs, 0, 0, &registry);
+        // 每条都 Summarize → 每条各合成一条 assistant 文本
+        assert!(out.iter().all(|m| m.role == "assistant"), "简写产物统一是助手文本: {out:?}");
+
+        let converted = convert_messages(&out, true);
+        // 连续同 role 合并成一条
+        assert_eq!(converted.len(), 1, "连续 assistant 文本应合并成一条: {converted:?}");
     }
 }

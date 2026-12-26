@@ -20,15 +20,6 @@ const props = defineProps<{
   sopName?: string | null
   /** 会话当前停在的节点 id（来自运行态）—— 透传给编辑器高亮。 */
   currentStepId?: string | null
-  /** 当前会话的实时开关：send_command 编辑时用作未填项的默认值。 */
-  sessionDefaults?: {
-    thinking: boolean
-    model_id: string | null
-    trust_level: number | null
-  }
-  providers?: import('@/api/chat').Provider[]
-  /** 全量工具定义 —— 右侧「模式」栏编辑放行策略时要用。 */
-  allTools?: import('@/api/chat').ToolDef[]
 }>()
 </script>
 
@@ -48,9 +39,6 @@ const props = defineProps<{
         :key="props.sopName"
         :sop-name="props.sopName"
         :current-step-id="props.currentStepId"
-        :session-defaults="props.sessionDefaults"
-        :providers="props.providers"
-        :all-tools="props.allTools ?? []"
         @close="visible = false"
       />
       <p v-else class="fd-hint">这个会话没有绑定 SOP —— 没有 SOP 就没有图。</p>

@@ -5,16 +5,16 @@
  *
  * ## 谁写什么
  *
- * - 这里写：`plugins` / `pluginsLoading` / `sessionBindings`。
- * - 外面写：`sessionBindings` 在换会话时由 `useChatSession` 的 `onPluginBindings`
- *   回调覆盖（会话详情里带了绑定），面板里选完实例又由 `PluginModal` emit 回写 ——
- *   写请求归面板自己发（它才拿得到失败详情，失败回滚也在那一处）。
+ * - 这里写：`plugins` / `pluginsLoading`；本会话的实例绑定**不在这里**，
+ *   归 `stores/session.ts` 的 `sessionBindings`（换会话时由会话详情覆盖，
+ *   面板里选完实例又由 `PluginModal` 回写）。
  *
  * 写法同 `useChatSession`：一个 `reactive` 对象持全部状态与动作，
  * 调用方只写 `plugins.xxx`。
  */
 import { reactive, watch } from 'vue'
 import { fetchPlugins, type PluginInfo } from '@/api/chat'
+import { useChatSession } from '@/stores/session'
 
 export interface UsePluginsDeps {
   /** 当前会话 id（`null` = 还没建会话，此时只拉全局插件表）。 */
@@ -24,11 +24,11 @@ export interface UsePluginsDeps {
 }
 
 export function usePlugins(deps: UsePluginsDeps) {
+  const core = useChatSession()
+
   interface S {
     plugins: PluginInfo[]
     pluginsLoading: boolean
-    /** 本会话**明确写过**的实例绑定（不含系统自动解析出来的） */
-    sessionBindings: Record<string, string>
 
     refreshPlugins(): Promise<void>
   }
@@ -36,7 +36,6 @@ export function usePlugins(deps: UsePluginsDeps) {
   const s = reactive({
     plugins: [],
     pluginsLoading: false,
-    sessionBindings: {},
   } as unknown as S)
 
   s.refreshPlugins = async function (): Promise<void> {
@@ -50,7 +49,7 @@ export function usePlugins(deps: UsePluginsDeps) {
       // 拷的那份快照会显示成过期值 —— 下拉里写着 A、实际执行的是 B。
       const res = await fetchPlugins(sid)
       s.plugins = res.plugins
-      if (sid) s.sessionBindings = res.bindings
+      if (sid) core.sessionBindings = res.bindings
     } catch (e) {
       console.error('Failed to fetch plugins:', e)
     } finally {

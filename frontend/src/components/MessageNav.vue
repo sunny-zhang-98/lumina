@@ -1,35 +1,60 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
-import type { Message, MessageAction } from '@/api/chat'
+import { fetchSessionTurns, setMessageActions, type Message, type MessageAction, type TurnSummary } from '@/api/chat'
+import { useChatSession } from '@/stores/session'
 
 const props = defineProps<{
   messages: Message[]
-  /** 窗口起点：轮次 ≤ 它的整轮排除（0 = 不排除）。 */
-  winFrom: number
-  /** 简写终点：起点之后到这一轮（含）简写；再往后保留原文。 */
-  winSummarize: number
-  /** 当前分支一共几轮。 */
-  totalTurns: number
-  /** 每轮 token：轮锚点 id → 估算值。 */
-  turnTokens: Record<string, number>
-  /** 轮号：轮锚点 id → 后端给的 turn_no（1-based）。所有轮号判定都读它。 */
-  turnIndex: Record<string, number>
   /** 只显示会进上下文的消息。 */
   onlyInContext: boolean
 }>()
 
 const emit = defineEmits<{
   scrollTo: [messageId: string]
-  /** 设窗口两个轮次边界。 */
-  setWindows: [winFrom: number, winSummarize: number]
   /** 切换「只看未排除」。 */
   toggleOnlyInContext: []
-  /** 批量改标记（拖选出来的若干轮锚点）。 */
-  bulkAction: [ids: string[], action: MessageAction | null]
 }>()
 
-/** 面板里拖选中的消息 id（= 轮锚点）。 */
+// 会话 store（`useChatSession` = Pinia store）
+const s = useChatSession()
+
+/** 导航项：场景与用户输入混排，后端给的。 */
+const navItems = ref<TurnSummary[]>([])
+
+/** 拉导航项。会话变了、消息变了都重拉。 */
+async function refreshNav(): Promise<void> {
+  try {
+    navItems.value = await fetchSessionTurns(s.sessionId!)
+  } catch (e) {
+    console.error('Failed to fetch session turns:', e)
+  }
+}
+
+watch(
+  () => [s.sessionId, props.messages.length, s.winFrom, s.winSummarize],
+  refreshNav,
+  { immediate: true }
+)
+
+/** 面板里拖选中的消息 id。 */
 const selectedIds = ref<Set<string>>(new Set())
+
+/** 场景 / 用户开关：关着只显示场景行。 */
+const showUserMessages = ref(false)
+
+/** 渲染视图开关：绑定到 props.onlyInContext，改动时通知父级。 */
+const ctxOnly = computed<boolean>({
+  get: () => props.onlyInContext,
+  set: () => emit('toggleOnlyInContext'),
+})
+
+/** 列表里显示的项：先按「只看场景」开关，再按「只看未排除」开关。 */
+const visibleItems = computed(() => {
+  const list = showUserMessages.value ? navItems.value : navItems.value.filter(t => t.kind === 'scene')
+  return props.onlyInContext ? list.filter(t => statusOf(t) !== 'exclude') : list
+})
+
+watch(showUserMessages, () => { selectedIds.value = new Set() })
 
 /** 目录列表的滚动容器：轮次一多就撑出滚动条，要贴到最新那一轮。 */
 const listEl = ref<HTMLElement | null>(null)
@@ -81,38 +106,15 @@ watch(expanded, open => {
 
 onBeforeUnmount(clearHoverTimer)
 
-/** 每条轮锚点的当前状态：手动标记优先，否则按窗口边界算。 */
-const statuses = computed<Record<string, string>>(() => {
-  const out: Record<string, string> = {}
-  for (const m of props.messages) {
-    const turnNo = props.turnIndex[m.id]
-    if (turnNo === undefined) continue // 不是轮锚点
-    if (m.action) {
-      out[m.id] = m.action
-    } else if (turnNo <= props.winFrom) {
-      out[m.id] = 'exclude'
-    } else if (turnNo <= props.winSummarize) {
-      out[m.id] = 'summarize'
-    } else {
-      out[m.id] = 'original'
-    }
-  }
-  return out
-})
+/** 每项的当前状态：后端算好的（手动标记优先，否则按窗口边界）。 */
+function statusOf(t: TurnSummary): string {
+  return t.action ?? 'original'
+}
 
-const userMessages = computed(() => {
-  // 只列**轮锚点**（后端 `split_turns` 认的那些），不按 role 猜 ——
-  // `role === 'user'` 里混着 `tool_result` 行，它们不是轮，列出来轮号就错位了。
-  const anchors = props.messages.filter(m => props.turnIndex[m.id] !== undefined)
-  // 「只看未排除」：把被排除的轮滤掉。
-  if (!props.onlyInContext) return anchors
-  return anchors.filter(m => statuses.value[m.id] !== 'exclude')
-})
-
-// 轮数一变就把目录贴到底：从上往下是旧→新，最新那一轮在最下面，
+// 条数一变就把目录贴到底：从上往下是旧→新，最新那一项在最下面，
 // 停在顶部看到的是最早的话。刷新灌入历史、发新消息、切「只看未排除」都走这里。
 watch(
-  () => userMessages.value.length,
+  () => visibleItems.value.length,
   async () => {
     await nextTick()
     if (listEl.value) listEl.value.scrollTop = listEl.value.scrollHeight
@@ -137,41 +139,31 @@ function formatTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}M`
 }
 
-function getPreview(msg: Message): string {  const textBlock = msg.content.find(b => b.type === 'text')
-  if (!textBlock || textBlock.type !== 'text') return '(非文本消息)'
-  return textBlock.text.slice(0, 50) + (textBlock.text.length > 50 ? '...' : '')
-}
-
-/** 这一行的轮号（后端口径）。不是轮锚点就退 0 —— 正常情况下不会出现。 */
-function turnOf(msg: Message): number {
-  return props.turnIndex[msg.id] ?? 0
-}
-
 // ── 拖选（按住一行拖到另一行 = 区间多选）───────────────────────────────────
 // 用自绘的选择条而不是 CSS `user-select`：这些行本来就是可点的目录项，
 // 真去选文本会和点击打架。
 const anchorIdx = ref<number | null>(null)
 
-function idxOf(msg: Message): number {
-  return userMessages.value.indexOf(msg)
+function idxOf(t: TurnSummary): number {
+  return visibleItems.value.indexOf(t)
 }
 
-function applyDrag(from: number, to: number): void {
+async function applyDrag(from: number, to: number): Promise<void> {
   const a = Math.min(from, to)
   const b = Math.max(from, to)
-  selectedIds.value = new Set(userMessages.value.slice(a, b + 1).map(m => m.id))
+  selectedIds.value = new Set(visibleItems.value.slice(a, b + 1).map(t => t.message_id))
 }
 
-function onItemDown(e: MouseEvent, msg: Message): void {
+function onItemDown(e: MouseEvent, t: TurnSummary): void {
   if (e.button !== 0 || e.shiftKey) return
   e.preventDefault()
   const startX = e.clientX
   const startY = e.clientY
-  const startIdx = idxOf(msg)
+  const startIdx = idxOf(t)
   // 按下即选中这一行；已经只有它被选中 = 取消。preventDefault 会吃掉后面的
   // click 事件，所以选中必须在这里做，不能靠 @click。
-  const already = selectedIds.value.size === 1 && selectedIds.value.has(msg.id)
-  selectedIds.value = already ? new Set() : new Set([msg.id])
+  const already = selectedIds.value.size === 1 && selectedIds.value.has(t.message_id)
+  selectedIds.value = already ? new Set() : new Set([t.message_id])
   anchorIdx.value = startIdx
   let moved = false
   const onMove = (ev: MouseEvent) => {
@@ -179,24 +171,51 @@ function onItemDown(e: MouseEvent, msg: Message): void {
     moved = true
     const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null
     const id = el?.closest('[data-msg-id]')?.getAttribute('data-msg-id')
-    const idx = id ? userMessages.value.findIndex(m => m.id === id) : -1
+    const idx = id ? visibleItems.value.findIndex(x => x.message_id === id) : -1
     if (idx >= 0) applyDrag(startIdx, idx)
   }
   const onUp = () => {
     window.removeEventListener('mousemove', onMove)
     window.removeEventListener('mouseup', onUp)
     anchorIdx.value = null
-    if (!moved && !already) emit('scrollTo', msg.id)
+    if (!moved && !already) emit('scrollTo', t.message_id)
   }
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
 }
 
-/** 批量改标记。整轮锚点在这里 = 用户消息本身，后端按轮渲染。 */
-function applyBulk(action: MessageAction | null): void {
+/** 批量改标记。 */
+async function applyBulk(action: MessageAction | null): Promise<void> {
   if (!selectedIds.value.size) return
-  emit('bulkAction', [...selectedIds.value], action)
+  const ids = [...selectedIds.value]
+  try {
+    await setMessageActions(ids, action)
+    await refreshNav()
+  } catch (e) {
+    console.error('Failed to set message actions:', e)
+  }
 }
+
+/** 浮动操作窗的位置：贴在选区首行左侧。fixed 定位，不受列表 overflow 裁剪。 */
+const actionsPos = ref<{ top: number; left: number } | null>(null)
+
+/** 依据选区首行算浮窗坐标。已选中的行可能在滚动后不可见，那就用第一个还在列表里的。 */
+function measureActions(): void {
+  const ids = selectedIds.value
+  if (!ids.size) { actionsPos.value = null; return }
+  const rows = listEl.value?.querySelectorAll('.nav-item') ?? []
+  for (const el of rows) {
+    const id = el.getAttribute('data-msg-id')
+    if (!id || !ids.has(id)) continue
+    const rect = el.getBoundingClientRect()
+    actionsPos.value = { top: rect.top + rect.height / 2, left: rect.left }
+    return
+  }
+  actionsPos.value = null
+}
+
+watch(selectedIds, () => nextTick(measureActions))
+watch(visibleItems, () => nextTick(measureActions))
 
 const bulkLabel: Record<MessageAction, string> = {
   keep: '保留',
@@ -204,31 +223,38 @@ const bulkLabel: Record<MessageAction, string> = {
   exclude: '排除',
 }
 
-/** 选中区间开头的轮号（1-based，后端口径）。 */
-function selectedFirstTurn(): number {
+/** 选中项全是 user 时不显示窗口操作（窗口按场景边界，行是用户输入时点它没有意义）。 */
+const hasSceneSelection = computed(() =>
+  [...selectedIds.value].some(id => visibleItems.value.find(t => t.message_id === id)?.kind === 'scene'),
+)
+
+/** 选中项里最小的场景号。 */
+function selectedFirstNumber(): number {
   const nums = [...selectedIds.value]
-    .map(id => props.turnIndex[id])
+    .map(id => visibleItems.value.find(t => t.message_id === id)?.number)
     .filter((n): n is number => n !== undefined)
   return nums.length ? Math.min(...nums) : 0
 }
 
-/**
- * 把「排除边界」设在选中范围的开头：这一轮以及更早的整轮排除。
- * 简写终点保持在原处（不小于新起点）。
- */
-function excludeFromHere(): void {
-  const from = selectedFirstTurn()
+/** 把「排除边界」设在选中范围的开头：这一场景及更早的整段排除。已排除至此则归零。 */
+async function excludeFromHere(): Promise<void> {
+  const from = selectedFirstNumber()
   if (!from) return
-  emit('setWindows', from, Math.max(from, props.winSummarize))
+  const nextFrom = s.winFrom === from ? 0 : from
+  await s.setWindowBounds(nextFrom, Math.max(nextFrom, s.winSummarize))
 }
 
-/** 把「简写终点」设在选中范围的开头：这一轮及更早的简写，再往后保留原文。 */
-function summarizeToHere(): void {
-  const to = selectedFirstTurn()
+/** 把「简写终点」设在选中范围的开头：这一场景及更早的简写，再往后保留原文。已简写至此则归零。 */
+async function summarizeToHere(): Promise<void> {
+  const to = selectedFirstNumber()
   if (!to) return
+  if (s.winSummarize === to) {
+    await s.setWindowBounds(s.winFrom, 0)
+    return
+  }
   // 简写终点必须 > 排除边界，否则窗口里没有可简写的区间。选中范围比边界靠前时
   // 把排除边界一起收窄到 to-1。
-  emit('setWindows', Math.min(props.winFrom, to - 1), to)
+  await s.setWindowBounds(Math.min(s.winFrom, to - 1), to)
 }
 </script>
 
@@ -239,41 +265,43 @@ function summarizeToHere(): void {
     @mouseenter="onEnter"
     @mouseleave="onLeave"
   >
-    <div class="nav-list" v-if="userMessages.length" ref="listEl">
+    <div class="nav-list" v-if="visibleItems.length" ref="listEl">
       <div
-        v-for="msg in userMessages"
-        :key="msg.id"
+        v-for="t in visibleItems"
+        :key="t.message_id"
         class="nav-item"
-        :class="{ selected: selectedIds.has(msg.id) }"
-        :data-msg-id="msg.id"
+        :class="{ selected: selectedIds.has(t.message_id) }"
+        :data-msg-id="t.message_id"
         :title="expanded
-          ? '单击选中这一轮（再点取消）；按住拖到另一行 = 区间多选'
-          : `第 ${turnOf(msg)} 轮 · ${statusLabel(statuses[msg.id] ?? 'original')}`"
-        @mousedown="expanded && onItemDown($event, msg)"
+          ? '单击选中（再点取消）；按住拖到另一行 = 区间多选'
+          : `${statusLabel(statusOf(t))}`"
+        @mousedown="expanded && onItemDown($event, t)"
       >
-        <!-- 左列：序号 / 预览 / token / 状态，折叠时整块隐藏 -->
+        <!-- 左列：序号 / 文字 / token / 状态，折叠时整块隐藏 -->
         <span class="nav-main">
           <span
+            v-if="t.kind === 'scene'"
             class="nav-index"
-            :class="{ 'idx-exclude': turnOf(msg) <= winFrom, 'idx-summary': turnOf(msg) > winFrom && turnOf(msg) <= winSummarize }"
-          >{{ turnOf(msg) }}</span>
-          <span class="nav-preview">{{ getPreview(msg) }}</span>
-          <span v-if="turnTokens[msg.id] !== undefined" class="nav-tokens" title="这一轮自身内容的 token 估算">{{ formatTokens(turnTokens[msg.id] ?? 0) }}</span>
-          <span
-            v-if="statuses[msg.id]"
-            class="nav-status"
-            :class="statuses[msg.id]"
-          >{{ statusLabel(statuses[msg.id] ?? '') }}</span>
+            :class="{ 'idx-exclude': statusOf(t) === 'exclude', 'idx-summary': statusOf(t) === 'summarize' }"
+          >{{ t.number }}</span>
+          <span class="nav-preview">{{ t.text }}</span>
+          <span v-if="t.tokens" class="nav-tokens" title="这一项自身内容的 token 估算">{{ formatTokens(t.tokens) }}</span>
+          <span class="nav-status" :class="statusOf(t)">{{ statusLabel(statusOf(t)) }}</span>
         </span>
         <!-- 右列：横条。永远在这一列，位置不随状态变 -->
-        <span class="nav-bar" :class="statuses[msg.id] ?? 'original'"></span>
+        <span class="nav-bar" :class="statusOf(t)"></span>
       </div>
     </div>
-    <div v-else class="nav-empty">暂无用户消息</div>
+    <div v-else class="nav-empty">暂无消息</div>
 
-    <!-- 拖选出来的区间：批量改标记。折叠时选中已被清空，不会渲染 -->
-    <div v-if="selectedIds.size" class="nav-bulk">
-      <span class="bulk-count">已选 {{ selectedIds.size }} 轮</span>
+    <!-- 浮窗：选中任意行时在该行左侧浮出。fixed 定位，不受 .nav-list 的 overflow 裁剪 -->
+    <div
+      v-if="actionsPos"
+      class="nav-actions"
+      :style="{ top: `${actionsPos.top}px`, left: `${actionsPos.left}px` }"
+      @mousedown.stop
+    >
+      <span class="bulk-count">已选 {{ selectedIds.size }} 项</span>
       <div class="bulk-btns">
         <button
           v-for="(label, key) in bulkLabel"
@@ -285,33 +313,35 @@ function summarizeToHere(): void {
         <button class="action-chip" title="清除标记" @click="applyBulk(null)">清除</button>
         <button class="action-chip" @click="selectedIds = new Set()">取消选择</button>
       </div>
-    </div>
-
-    <!-- 上下文窗口控制器 -->
-    <div class="nav-controls">
       <span class="ctrl-total">
-        <b>{{ winFrom }}</b> 前排除 ／ 简写止 <b>{{ winSummarize }}</b> ／ 共 <b>{{ totalTurns }}</b> 轮
+        <b>{{ s.winFrom }}</b> 前排除 ／ 简写止 <b>{{ s.winSummarize }}</b> ／ 共 <b>{{ navItems.length }}</b> 项
       </span>
-      <div class="bulk-btns">
+      <div v-if="hasSceneSelection" class="bulk-btns">
         <button
           class="action-chip chip-danger"
-          :disabled="!selectedIds.size"
-          title="选中范围的第一轮及更早的整轮排除"
+          title="选中项的最早场景及更早的整段排除"
           @click="excludeFromHere"
         >排除至此</button>
         <button
           class="action-chip chip-warn"
-          :disabled="!selectedIds.size"
           title="选中范围的第一轮及更早的简写，再往后保留原文"
           @click="summarizeToHere"
         >简写至此</button>
       </div>
-      <button
-        class="only-toggle"
-        :class="{ active: onlyInContext }"
-        title="只显示这次会进上下文的消息（超出窗口和排除的都隐藏）"
-        @click="emit('toggleOnlyInContext')"
-      ><Icon name="view" :size="13" /> {{ onlyInContext ? '全部' : '渲染视图' }}</button>
+    </div>
+
+    <!-- 上下文窗口控制器 -->
+    <div class="nav-controls">
+      <div style="display:flex;width: 100%;gap: 12px">
+        <el-switch v-model="showUserMessages" size="small" title="显示用户消息"
+            active-text="用户消息"
+            inactive-text="仅场景"
+         />
+        <el-switch v-model="ctxOnly" size="small" title="渲染视图"
+            active-text="渲染视图"
+            inactive-text="全部"
+        />
+      </div>
     </div>
   </aside>
 </template>
@@ -450,15 +480,22 @@ function summarizeToHere(): void {
   border-color: var(--ds-primary);
 }
 
-/* 拖选区间的批量操作条（贴着消息列表底部） */
-.nav-bulk {
-  flex-shrink: 0;
-  border-top: 1px solid var(--ds-border);
+/* 浮动操作窗：贴着选区首行左侧。fixed 脱离 .nav-list 的 overflow 裁剪。
+   translate(-100%) 把自身推到行左边缘之外；margin-left 再往左让出一点距离。 */
+.nav-actions {
+  position: fixed;
+  z-index: 40;
+  transform: translate(-100%, -50%);
+  margin-left: -100px;
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-md);
+  box-shadow: var(--ds-shadow-float);
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 100%;
+  max-width: 320px;
   min-width: 0;
   overflow-wrap: break-word;
 }
@@ -606,25 +643,4 @@ function summarizeToHere(): void {
   color: var(--ds-text-dim);
 }
 .ctrl-total b { color: var(--ds-text-strong); }
-
-.only-toggle {
-  background: var(--ds-surface-2);
-  border: 1px solid var(--ds-border);
-  color: var(--ds-text-soft);
-  border-radius: var(--ds-r-sm);
-  padding: 5px 10px;
-  font-size: 0.76rem;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-.only-toggle:hover {
-  background: var(--ds-surface-3);
-  border-color: var(--ds-border-strong);
-  color: var(--ds-text);
-}
-.only-toggle.active {
-  background: var(--ds-primary);
-  border-color: var(--ds-primary);
-  color: var(--ds-primary-ink);
-}
 </style>

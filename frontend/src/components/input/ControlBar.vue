@@ -3,14 +3,24 @@
  * 输入区的控件栏：左边管「这一轮怎么跑」（思考 / 提示音 / 模式 / 信任度 / 模型），
  * 右边是发送 + 流程控制（继续 / 停止）。只在输入模式渲染。
  *
- * 状态与动作全部来自 `useControlBar()`（ChatView provide），不接 props。
+ * 状态与动作全部 inject：会话状态走 `chat-session`（Pinia store），提示音 /
+ * 工作模式表走 `control-bar`（ChatView provide），不接 props。
  * 唯一的外来输入是「发送按钮可用吗」—— 那是输入框自己的事（有没有字 / 图）。
  */
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
 import ModelSelector from '@/components/ModelSelector.vue'
-import { trustLabelOf, useControlBar } from '@/composables/useChatUi'
+import { useChatSession } from '@/stores/session'
 
-const bar = useControlBar()
+/** 会话状态（思考 / 模式 id / 信任度 / 模型 / 流式中 / sessionId）直接从这边取。 */
+const s = useChatSession()
+
+/** 控制栏专有（`s` 上没有）：提示音 + 工作模式表。 */
+const ctx = inject<{ value: Record<string, any> }>('control-bar')
+if (!ctx) throw new Error('ControlBar 缺少 control-bar 上下文：须由 ChatView 提供')
+/** 属性读取转发到 `computed.value` 上，渲染时读 `bar.x` 会自动追踪依赖。 */
+const bar = new Proxy({} as Record<string, any>, {
+  get: (_t, k: string) => ctx.value[k],
+})
 
 const props = defineProps<{
   /** 发送按钮可用：有文字或待发图片，且没有上传中的图 */
@@ -28,7 +38,11 @@ const emit = defineEmits<{
   stop: []
 }>()
 
-const trustLabel = computed(() => trustLabelOf(bar.trustLevels, bar.trustLevel))
+const trustLabel = computed(
+  () =>
+    (s.trustLevels as { level: number; label: string }[]).find((t) => t.level === s.trustLevel)?.label ??
+    `${s.trustLevel} 档`,
+)
 </script>
 
 <template>
@@ -38,8 +52,8 @@ const trustLabel = computed(() => trustLabelOf(bar.trustLevels, bar.trustLevel))
         <span class="think-label">思考</span>
         <input
           type="checkbox"
-          :checked="bar.showThinking"
-          @change="bar.setShowThinking(($event.target as HTMLInputElement).checked)"
+          :checked="s.showThinking"
+          @change="s.showThinking = ($event.target as HTMLInputElement).checked"
         />
         <span class="toggle-slider"></span>
       </label>
@@ -58,14 +72,14 @@ const trustLabel = computed(() => trustLabelOf(bar.trustLevels, bar.trustLevel))
           class="mode-name"
           :title="
             bar.currentMode
-              ? (bar.modeId ? '本会话覆盖的模式' : '跟随 SOP 默认模式')
+              ? (s.modeId ? '本会话覆盖的模式' : '跟随 SOP 默认模式')
               : '跟随 SOP 默认'
           "
         >
           {{ bar.currentMode?.name ?? '跟随 SOP 默认' }}
         </span>
         <span
-          v-if="!bar.sopMetaTools"
+          v-if="!s.sopMetaTools"
           class="mode-off"
           title="这份 SOP 没开「元工具」，模型看不见 tool.invoke —— 换工作模式不会有任何效果。去 SOP 设置里打开元工具。"
         ><Icon name="warnFilled" :size="11" /> 切换不生效</span>
@@ -79,35 +93,35 @@ const trustLabel = computed(() => trustLabelOf(bar.trustLevels, bar.trustLevel))
         ><Icon name="edit" :size="12" /></button>
       </div>
 
-      <div v-if="bar.trustLevels.length > 0" class="trust-level">
+      <div v-if="s.trustLevels.length > 0" class="trust-level">
         <span
           class="trust-label"
           title="信任度：决定本会话每轮可用于思考与回答的 token 总量。到顶时会明确停下，并给出「继续」。"
         ><Icon name="lock" :size="12" /> 信任度</span>
         <div class="trust-segs">
           <button
-            v-for="t in bar.trustLevels"
+            v-for="t in s.trustLevels"
             :key="t.level"
-            :class="['trust-seg', { active: t.level === bar.trustLevel }]"
+            :class="['trust-seg', { active: t.level === s.trustLevel }]"
             :title="`${t.emoji} ${t.label}：思考 ${t.budget_tokens} / 输出 ${t.max_tokens} tokens`"
-            @click="bar.changeTrust(t.level)"
+            @click="s.changeTrustLevel(t.level)"
           >{{ t.emoji }}</button>
         </div>
         <span class="trust-name">{{ trustLabel }}</span>
       </div>
 
       <ModelSelector
-        v-if="bar.providers.length > 0"
-        :providers="bar.providers"
-        :modelId="bar.selectedModelId"
-        @update:modelId="bar.selectModel($event)"
+        v-if="s.providers.length > 0"
+        :providers="s.providers"
+        :modelId="s.selectedModelId"
+        @update:modelId="s.selectedModelId = $event"
       />
     </div>
 
     <div class="input-actions">
       <button
         @click="emit('send')"
-        :disabled="bar.isStreaming || !props.canSend"
+        :disabled="s.isStreaming || !props.canSend"
         class="btn btn-primary"
         :title="props.sendLabel && props.sendLabel !== '发送'
           ? '当前节点不能对话：新建一个对话节点并进入'
@@ -115,17 +129,17 @@ const trustLabel = computed(() => trustLabelOf(bar.trustLevels, bar.trustLevel))
       >{{ props.sendLabel ?? '发送' }}</button>
       <button
         @click="emit('saveAsInstruction')"
-        :disabled="bar.isStreaming || !props.canSaveInstruction"
+        :disabled="s.isStreaming || !props.canSaveInstruction"
         class="btn"
         title="发送并把这个内容存为指令（Ctrl+Enter 是另一件事：接一个指令节点）"
       >存指令</button>
       <button
         @click="emit('resume')"
-        :disabled="bar.isStreaming || !bar.sessionId"
+        :disabled="s.isStreaming || !s.sessionId"
         class="btn btn-accent"
         title="不新增消息，让模型接着往下说"
       >继续</button>
-      <button v-if="bar.isStreaming" @click="emit('stop')" class="btn btn-danger">停止</button>
+      <button v-if="s.isStreaming" @click="emit('stop')" class="btn btn-danger">停止</button>
     </div>
   </div>
 </template>

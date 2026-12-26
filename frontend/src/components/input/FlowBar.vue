@@ -8,7 +8,7 @@
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { getFlowEditor } from '@/composables/useFlowEditor'
-import { useChatCore } from '@/composables/useChatCore'
+import { useChatSession } from '@/stores/session'
 import type { FlowChainNode, StepType } from '@/api/flow'
 
 defineProps<{
@@ -18,7 +18,7 @@ defineProps<{
 
 // 单例由上层（ChatView）创建，这里只读。
 const flow = getFlowEditor()!
-const core = useChatCore()
+const core = useChatSession()
 
 /** 链：后端排好序的「走过 + 当前 + 待选」。空链时不画。 */
 const chain = computed(() => flow.flowState?.chain ?? [])

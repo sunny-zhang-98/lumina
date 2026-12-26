@@ -1,9 +1,9 @@
-use crate::agent::{self, turn_summaries};
+use crate::agent::{self, turn_overviews};
 use crate::models;
 use crate::repositories::session::{MessageRepository, SessionRepository};
 use crate::AppState;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -67,30 +67,43 @@ pub(crate) async fn list_sessions(
     Ok(Json(items))
 }
 
+/// `GET /api/sessions/:id` 的查询参数。
+#[derive(Debug, Deserialize)]
+pub(crate) struct SessionQuery {
+    /// 要哪一份消息：
+    /// - `full`（缺省）：当前分支的全部原始消息，前端画聊天区；
+    /// - `context`：喂 LLM 的那份 —— 就是 `render_messages` 的产物，
+    ///   与真正进上下文的内容是**同一次调用、同一份代码**，不会走样。
+    view: Option<String>,
+}
+
 /// GET /api/sessions/:id
 pub(crate) async fn get_session(
     State(state): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
+    Query(q): Query<SessionQuery>,
 ) -> Result<Json<serde_json::Value>, String> {
     let session = SessionRepository::find_by_id(&state.sea_db, id)
         .await
         .map_err(|e| format!("db: {e}"))?
         .ok_or_else(|| "Session not found".to_string())?;
 
-    // 前端要画 scene 分隔线，所以带上。
-    let messages = MessageRepository::find_path(&state.sea_db, id, session.active_branch_id, true)
+    // 带上 scene：前端画分隔线要用，`view=context` 时也要靠它扫描场景标记。
+    let msgs = MessageRepository::find_path(&state.sea_db, id, session.active_branch_id, true)
         .await
         .map_err(|e| format!("db: {e}"))?;
 
-    // 「这次到底喂了什么」：上下文视图。前端「只看未排除」直接照它渲染 ——
-    // 简写的轮会是一条合成文本，而不是原消息（否则会出现「用户消息
-    // 留着、助手消息不见了」的错觉）。
-    let context_messages = crate::agent::context_entries(
-        &messages,
-        session.win_from,
-        session.win_summarize,
-        &state.registry,
-    );
+    // `view=context` → 走 `render_messages`（真喂 LLM 的同一份），
+    // 其余情况原样返回全部消息。
+    let messages = match q.view.as_deref() {
+        Some("context") => crate::agent::render_messages(
+            &msgs,
+            session.win_from,
+            session.win_summarize,
+            &state.registry,
+        ),
+        _ => msgs,
+    };
 
     // 实时开关：内存态，会话没有 run 时也会被创建，所以这里总能拿到
     let live = state.runs.live(&id, &state).await;
@@ -103,7 +116,6 @@ pub(crate) async fn get_session(
     Ok(Json(serde_json::json!({
         "session": session,
         "messages": messages,
-        "context_messages": context_messages,
         "trust_level": trust_level,
         // 工作目录是**持久属性**（`sessions.workspace_root`），不算实时开关 ——
         // 它决定本机工具能不能用，重启丢了会让用户第二天打开就发现文件工具全废。
@@ -244,14 +256,18 @@ pub(crate) async fn set_trust_level(
 pub(crate) async fn list_session_turns(
     State(state): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
-) -> Result<Json<Vec<agent::TurnSummary>>, String> {
+) -> Result<Json<Vec<agent::TurnOverview>>, String> {
     let branch = SessionRepository::active_branch(&state.sea_db, id)
         .await
         .map_err(|e| format!("db: {e}"))?;
     let msgs = MessageRepository::find_path(&state.sea_db, id, branch, true)
         .await
         .map_err(|e| format!("db: {e}"))?;
-    Ok(Json(turn_summaries(&msgs)))
+    let session = SessionRepository::find_by_id(&state.sea_db, id)
+        .await
+        .map_err(|e| format!("db: {e}"))?
+        .ok_or_else(|| "Session not found".to_string())?;
+    Ok(Json(turn_overviews(&msgs, session.win_from, session.win_summarize)))
 }
 
 #[derive(Debug, Deserialize)]

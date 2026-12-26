@@ -33,22 +33,17 @@ import ToolSchemaHint from '@/components/flow/ToolSchemaHint.vue'
 import CodeEditor from '@/components/CodeEditor.vue'
 import WorkModeEditorDialog from '@/components/WorkModeEditorDialog.vue'
 import { useSopDraft } from '@/composables/useSopDraft'
+import { useChatSession } from '@/stores/session'
 import type { StepNode, StepType } from '@/api/flow'
 
 const props = defineProps<{
   /** 要编辑哪份 SOP。名字就是身份（目录名 = spec.name）。 */
   sopName: string
   currentStepId?: string | null
-  /** 会话实时开关：send_command 表单里未填的项用它兜底。 */
-  sessionDefaults?: {
-    thinking: boolean
-    model_id: string | null
-    trust_level: number | null
-  }
-  providers?: import('@/api/chat').Provider[]
-  /** 全量工具定义 —— 模式 / 策略编辑器要用它列出工具。 */
-  allTools?: import('@/api/chat').ToolDef[]
 }>()
+
+/** 会话状态：可选模型 + 「send_command 未填项」的兜底默认值。 */
+const core = useChatSession()
 const emit = defineEmits<{ close: []; changed: [] }>()
 
 const draftApi = useSopDraft()
@@ -273,13 +268,10 @@ async function relayout(): Promise<void> {
 
 /** 所有可选模型（摊平 providers）。 */
 const allModels = computed(() =>
-  (props.providers ?? []).flatMap(p =>
+  core.providers.flatMap(p =>
     p.models.map(m => ({ id: m.id, label: `${p.label} · ${m.label}` })),
   ),
 )
-
-/** 会话默认值。 */
-const sd = computed(() => props.sessionDefaults)
 
 // ── 调工具节点：工具下拉 + 参数 JSON 文本 ────────────────────────────────
 //
@@ -288,7 +280,7 @@ const sd = computed(() => props.sessionDefaults)
 // 放一个 ref，只在解析成功时才写回 `form.config.params`。
 
 const sortedTools = computed(() =>
-  [...(props.allTools ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
+  [...core.allTools].sort((a, b) => a.name.localeCompare(b.name)),
 )
 const paramsText = ref('{}')
 const paramsError = ref('')
@@ -685,14 +677,14 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
               :checked="form.config.thinking === true"
               @change="form.config = { ...form.config, thinking: ($event.target as HTMLInputElement).checked }"
             />
-            <span>开启思考（默认跟随会话：{{ sd?.thinking ? '开' : '关' }}）</span>
+            <span>开启思考（默认跟随会话：{{ core.showThinking ? '开' : '关' }}）</span>
           </label>
           <label>信任度档位
             <select
               :value="form.config.trust_level ?? ''"
               @change="form.config = { ...form.config, trust_level: ($event.target as HTMLSelectElement).value === '' ? undefined : Number(($event.target as HTMLSelectElement).value) }"
             >
-              <option value="">跟随会话（{{ sd?.trust_level ?? '默认' }} 档）</option>
+              <option value="">跟随会话（{{ core.trustLevel }} 档）</option>
               <option v-for="l in [1,2,3,4,5]" :key="l" :value="l">{{ l }} 档</option>
             </select>
           </label>
@@ -701,7 +693,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
               :value="String(form.config.model_id ?? '')"
               @change="form.config = { ...form.config, model_id: ($event.target as HTMLSelectElement).value || undefined }"
             >
-              <option value="">跟随会话（{{ sd?.model_id ?? '默认' }}）</option>
+              <option value="">跟随会话（{{ core.selectedModelId || '默认' }}）</option>
               <option v-for="m in allModels" :key="m.id" :value="m.id">{{ m.label }}</option>
             </select>
           </label>
@@ -720,7 +712,6 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
       v-model="showModeEditor"
       :mode-id="editingModeId"
       :mode="draft?.modes[editingModeId] ?? null"
-      :all-tools="allTools ?? []"
       :policies="draft?.policies ?? {}"
       @saved="onModeSaved"
       @update:policies="onPoliciesUpdated"

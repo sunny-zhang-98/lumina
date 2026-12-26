@@ -13,14 +13,16 @@
  */
 import { computed, ref } from 'vue'
 import PluginSandbox from '@/components/PluginSandbox.vue'
-import type { ToolDef, ToolUseBlock } from '@/api/chat'
+import type { ToolUseBlock } from '@/api/chat'
+import { useChatSession } from '@/stores/session'
 import { getToolPreviewTpl, renderToolTemplate } from '@/utils/toolTemplate'
 
 const props = defineProps<{
   block: ToolUseBlock
-  /** 工具表 —— 预览模板（`tpl.preview`）在它里面 */
-  allTools: ToolDef[]
 }>()
+
+/** 工具表（预览模板 `tpl.preview` 在它里面）—— 归 store。 */
+const core = useChatSession()
 
 const emit = defineEmits<{
   close: []
@@ -35,7 +37,7 @@ const reason = ref('')
 const html = computed(() => {
   const data = props.block.previewData
   if (data === undefined) return ''
-  const tpl = getToolPreviewTpl(props.allTools, props.block.name)
+  const tpl = getToolPreviewTpl(core.allTools, props.block.name)
   if (!tpl) return ''
   const ctx =
     data && typeof data === 'object' && !Array.isArray(data)

@@ -135,12 +135,13 @@ impl<'a> AgentLoop<'a> {
             .await
             .map_err(|e| format!("db: {e}"))?
             .ok_or_else(|| "session not found".to_string())?;
-        // 喂 LLM 的路径不带 scene —— Anthropic API 只认 user / assistant。
+        // 带上 scene：它不进上下文（render_messages 只扫描它更新 scene_action），
+        // 但场景的 action 标记是这条链路的输入 —— 不带就无从判断这一段该不该出现。
         let msgs = MessageRepository::find_path(
             &env.state.sea_db,
             env.spec.session_id,
             session.active_branch_id,
-            false,
+            true,
         )
         .await
         .map_err(|e| format!("db: {e}"))?;
