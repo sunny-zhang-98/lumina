@@ -24,7 +24,7 @@ const props = defineProps<{
 }>()
 
 /** 全部工具 —— 归 store。 */
-const core = useChatSession()
+const session = useChatSession()
 
 const emit = defineEmits<{
   'update:visible': [visible: boolean]
@@ -63,7 +63,7 @@ watch(
 const available = computed(() => {
   const taken = new Set(props.existing)
   const kw = keyword.value.trim().toLowerCase()
-  return core.allTools.filter((t) => {
+  return session.allTools.filter((t) => {
     if (taken.has(t.name)) return false
     if (!kw) return true
     return (
@@ -124,7 +124,7 @@ const activeService = ref<string>(ALL_SERVICES)
  */
 const services = computed(() => {
   const total = new Map<string, number>()
-  for (const t of core.allTools) {
+  for (const t of session.allTools) {
     const id = serviceOf(t)
     total.set(id, (total.get(id) ?? 0) + 1)
   }

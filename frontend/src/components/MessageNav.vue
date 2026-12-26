@@ -16,7 +16,7 @@ const emit = defineEmits<{
 }>()
 
 // 会话 store（`useChatSession` = Pinia store）
-const s = useChatSession()
+const session = useChatSession()
 
 /** 导航项：场景与用户输入混排，后端给的。 */
 const navItems = ref<TurnSummary[]>([])
@@ -24,14 +24,14 @@ const navItems = ref<TurnSummary[]>([])
 /** 拉导航项。会话变了、消息变了都重拉。 */
 async function refreshNav(): Promise<void> {
   try {
-    navItems.value = await fetchSessionTurns(s.sessionId!)
+    navItems.value = await fetchSessionTurns(session.id!)
   } catch (e) {
     console.error('Failed to fetch session turns:', e)
   }
 }
 
 watch(
-  () => [s.sessionId, props.messages.length, s.winFrom, s.winSummarize],
+  () => [session.id, props.messages.length, session.winFrom, session.winSummarize],
   refreshNav,
   { immediate: true }
 )
@@ -240,21 +240,21 @@ function selectedFirstNumber(): number {
 async function excludeFromHere(): Promise<void> {
   const from = selectedFirstNumber()
   if (!from) return
-  const nextFrom = s.winFrom === from ? 0 : from
-  await s.setWindowBounds(nextFrom, Math.max(nextFrom, s.winSummarize))
+  const nextFrom = session.winFrom === from ? 0 : from
+  await session.setWindowBounds(nextFrom, Math.max(nextFrom, session.winSummarize))
 }
 
 /** 把「简写终点」设在选中范围的开头：这一场景及更早的简写，再往后保留原文。已简写至此则归零。 */
 async function summarizeToHere(): Promise<void> {
   const to = selectedFirstNumber()
   if (!to) return
-  if (s.winSummarize === to) {
-    await s.setWindowBounds(s.winFrom, 0)
+  if (session.winSummarize === to) {
+    await session.setWindowBounds(session.winFrom, 0)
     return
   }
   // 简写终点必须 > 排除边界，否则窗口里没有可简写的区间。选中范围比边界靠前时
   // 把排除边界一起收窄到 to-1。
-  await s.setWindowBounds(Math.min(s.winFrom, to - 1), to)
+  await session.setWindowBounds(Math.min(session.winFrom, to - 1), to)
 }
 </script>
 
@@ -314,7 +314,7 @@ async function summarizeToHere(): Promise<void> {
         <button class="action-chip" @click="selectedIds = new Set()">取消选择</button>
       </div>
       <span class="ctrl-total">
-        <b>{{ s.winFrom }}</b> 前排除 ／ 简写止 <b>{{ s.winSummarize }}</b> ／ 共 <b>{{ navItems.length }}</b> 项
+        <b>{{ session.winFrom }}</b> 前排除 ／ 简写止 <b>{{ session.winSummarize }}</b> ／ 共 <b>{{ navItems.length }}</b> 项
       </span>
       <div v-if="hasSceneSelection" class="bulk-btns">
         <button

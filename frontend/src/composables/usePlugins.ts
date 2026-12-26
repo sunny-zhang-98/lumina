@@ -6,7 +6,7 @@
  * ## 谁写什么
  *
  * - 这里写：`plugins` / `pluginsLoading`；本会话的实例绑定**不在这里**，
- *   归 `stores/session.ts` 的 `sessionBindings`（换会话时由会话详情覆盖，
+ *   归 `stores/session.ts` 的 `bindings`（换会话时由会话详情覆盖，
  *   面板里选完实例又由 `PluginModal` 回写）。
  *
  * 写法同 `useChatSession`：一个 `reactive` 对象持全部状态与动作，
@@ -24,7 +24,7 @@ export interface UsePluginsDeps {
 }
 
 export function usePlugins(deps: UsePluginsDeps) {
-  const core = useChatSession()
+  const session = useChatSession()
 
   interface S {
     plugins: PluginInfo[]
@@ -49,7 +49,7 @@ export function usePlugins(deps: UsePluginsDeps) {
       // 拷的那份快照会显示成过期值 —— 下拉里写着 A、实际执行的是 B。
       const res = await fetchPlugins(sid)
       s.plugins = res.plugins
-      if (sid) core.sessionBindings = res.bindings
+      if (sid) session.bindings = res.bindings
     } catch (e) {
       console.error('Failed to fetch plugins:', e)
     } finally {

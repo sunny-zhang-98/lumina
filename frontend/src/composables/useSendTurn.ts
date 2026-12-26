@@ -3,7 +3,7 @@
  *
  * 从 ControlPanel 抽出来的原因只有一个：它占了 135 行，和它的大小成正比的是
  * 注释而不是逻辑。触发点（按钮 / Enter / Ctrl+Enter）在 ControlPanel，状态
- * （`sessionId` / `messages` / `isStreaming`）在 `useChatCore()`，这里只做一个
+ * （`id` / `messages` / `isStreaming`）在 `useChatSession()`，这里只做一个
  * 中转站。
  */
 import { plainBlock } from '@/utils/markdown'
@@ -12,18 +12,18 @@ import { abortRun } from '@/api/chat'
 import type { ContentBlock, Message as UiMessage } from '@/api/chat'
 import type { PendingImage } from '@/composables/usePendingImages'
 
-type Core = ReturnType<typeof import('@/stores/session').useChatSession>
+type SessionStore = ReturnType<typeof import('@/stores/session').useChatSession>
 
 function uid(): string {
   return Math.random().toString(36).slice(2, 10)
 }
 
-export function useSendTurn(core: Core) {
+export function useSendTurn(session: SessionStore) {
   async function sendMessage(payload: { text: string; images: PendingImage[] }): Promise<void> {
     const text = payload.text.trim()
     const pending = payload.images
     // 有图没字也是合法的一轮（只发图问「这是什么」）。
-    if ((!text && pending.length === 0) || core.isStreaming) return
+    if ((!text && pending.length === 0) || session.isStreaming) return
     const attached = pending.map(p => p.assetId)
 
     const content: ContentBlock[] = []
@@ -33,7 +33,7 @@ export function useSendTurn(core: Core) {
     }
     if (text) content.push(plainBlock(text))
 
-    core.pushMessage({
+    session.pushMessage({
       id: uid(),
       role: 'user',
       content,
@@ -41,22 +41,22 @@ export function useSendTurn(core: Core) {
     })
 
     // 自己发的消息一定要看见 → 强制吸底，同时把开关打开
-    core.scrollToBottom(true)
+    session.scrollToBottom(true)
 
     // 第一步：消息走 POST body 落库，换回 session_id。
     let sid: string
     let inFlow = false
     try {
       const res = await postMessage(
-        core.sessionId,
+        session.id,
         text,
-        core.sessionId ? undefined : core.sessionBindings,
+        session.id ? undefined : session.bindings,
         attached,
       )
       sid = res.session_id
       inFlow = Boolean((res as { flow?: boolean }).flow)
     } catch (e) {
-      core.pushMessage({
+      session.pushMessage({
         id: uid(),
         role: 'assistant',
         content: [plainBlock(`执行失败：${e instanceof Error ? e.message : String(e)}`)],
@@ -65,13 +65,13 @@ export function useSendTurn(core: Core) {
       return
     }
 
-    if (!core.sessionId) {
-      core.sessionId = sid
+    if (!session.id) {
+      session.id = sid
       // 刚建出来的会话：绑定保留本地已选的，后端也写了同一份
       // 档位是在会话存在**之前**选的，那时没地方可写。会话刚落库，补一次。
       // fire-and-forget：写失败不影响本轮（query 里已经带着档位了），
       // 只是下次刷新会退回默认档。
-      persistTrustLevel(sid, core.trustLevel).catch(e =>
+      persistTrustLevel(sid, session.trustLevel).catch(e =>
         console.error('Failed to persist trust level:', e),
       )
     }
@@ -87,7 +87,7 @@ export function useSendTurn(core: Core) {
     //
     // 流程通道例外：消息已被流程执行器接手，它自己起 run，前端不再开流。
     if (inFlow) {
-      core.onFlowChanged(sid)
+      session.onFlowChanged(sid)
       return
     }
 
@@ -102,15 +102,15 @@ export function useSendTurn(core: Core) {
    * 就是「消息发出去了，然后没了」，完全无从判断该改什么。
    */
   async function startRunSafely(sid: string): Promise<void> {
-    core.setLocalRunError(null)
+    session.setLocalRunError(null)
     try {
       await startRun(sid, {
-        thinkingEnabled: core.showThinking,
-        modelId: core.selectedModelId,
-        trustLevel: core.trustLevel,
+        thinkingEnabled: session.showThinking,
+        modelId: session.selectedModelId,
+        trustLevel: session.trustLevel,
       })
     } catch (e) {
-      core.setLocalRunError(e instanceof Error ? e.message : String(e))
+      session.setLocalRunError(e instanceof Error ? e.message : String(e))
       console.error('Failed to start run:', e)
     }
   }
@@ -125,20 +125,20 @@ export function useSendTurn(core: Core) {
    * 代价是界面上会多一个「继续」气泡 —— 那正是用户今天手打的内容，只是省了打字。
    */
   function continueTurn(): void {
-    if (core.isStreaming || !core.sessionId) return
+    if (session.isStreaming || !session.id) return
     void sendMessage({ text: '继续', images: [] })
   }
 
   /** 补一个 run（审批通过后后端没起流时、控件栏「继续」也走这条）。 */
   async function resume(): Promise<void> {
-    if (!core.sessionId || core.isStreaming) return
-    await startRunSafely(core.sessionId)
+    if (!session.id || session.isStreaming) return
+    await startRunSafely(session.id)
   }
 
   /** 中断本轮。关流不再等于中断 —— loop 在后端跑，必须显式发一个 abort。 */
   function stop(): void {
-    if (core.sessionId) {
-      abortRun(core.sessionId).catch(e => console.error('Failed to abort:', e))
+    if (session.id) {
+      abortRun(session.id).catch(e => console.error('Failed to abort:', e))
     }
   }
 

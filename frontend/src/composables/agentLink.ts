@@ -3,7 +3,7 @@
  *
  * 从 `ChatView` 抽出来的：连接是**连接级**的东西（一条 WS 收所有会话的帧），
  * 不是会话状态，所以不进 `stores/session.ts`（store 换会话要整份替换，连接不能
- * 跟着被清掉）；但它要用 store 的 `chatSessions` / `sessionId` / `selectSession`，
+ * 跟着被清掉）；但它要用 store 的 `chatSessions` / `id` / `select`，
  * 所以做成模块级单例，写法和 `useFlowEditor` 一致。
  *
  * 职责只有三件：
@@ -27,8 +27,8 @@ let onPluginStatus: (() => void) | null = null
 export function startAgentLink(): void {
   if (socket) return
 
-  const s = useChatSession()
-  const chatSessions = s.chatSessions
+  const session = useChatSession()
+  const chatSessions = session.chatSessions
   socket = new AgentSocket()
 
   agentEvents({
@@ -39,14 +39,14 @@ export function startAgentLink(): void {
       unmuteSound('alert')
       // 只在「本标签页正在看的那个会话」响。多开标签页时每个页面都收得到同一条
       // WS 事件，不过滤就会一片齐鸣 —— 而用户只关心眼前这一个。
-      if (sid === s.sessionId) {
+      if (sid === session.id) {
         // 报错也走这里（`done` / `error` 都算结束）。出错时**不**响「完成音」：
         // 那一下等于告诉用户「好了」，而实际什么都没拿到。
         if (!chatSessions.get(sid).run.error) playSound('done')
       }
       // 结束后重新读库：落库的是真相，本地攒的那份只是过程。
       // 注意顺序 —— 先 reload 再 clearRun，否则界面会先闪一下空白再填上。
-      if (sid === s.sessionId) void s.selectSession(sid)
+      if (sid === session.id) void session.select(sid)
       // 出错时**不能 clearRun**：`run.error` 就是界面上那条错误提示 (`runError`)
       // 的唯一来源。清掉等于刚显示就被抹掉，用户什么都看不到。判 `error` 不判
       // `phase`：`error` 之后紧跟着的 `done` 事件也已经无条件保留了 error。
@@ -55,7 +55,7 @@ export function startAgentLink(): void {
     },
     onAttention(sid) {
       // 同 `onRunEnd`：本标签页没在看这个会话就不响，否则所有页面一起响。
-      if (sid !== s.sessionId) return
+      if (sid !== session.id) return
       // 有工具等着点头才响。别的情况音效已经由 `onRunEnd` 覆盖。
       if (chatSessions.get(sid).run.pendingApprovals.length > 0) playSound('alert')
     },
@@ -66,8 +66,8 @@ export function startAgentLink(): void {
      * 这里直接把那张卡翻面。结果本身已经落库，缺的只是「卡片该更新」这个动作。
      */
     onOrphanToolResult(sid, toolUseId, isError) {
-      if (sid !== s.sessionId) return
-      for (const m of s.messages) {
+      if (sid !== session.id) return
+      for (const m of session.messages) {
         for (const b of m.content) {
           if (b.type === 'tool_use' && b.id === toolUseId) {
             b.approvalStatus = isError ? 'denied' : 'approved'
@@ -111,16 +111,16 @@ export function startAgentLink(): void {
   // 自己打字发消息时前端已乐观插入，这里按「当前会话 + 非流式」才拉，
   // 避免和正在跑的一轮抢消息列表。
   onUserMessage = f => {
-    if (f.session_id !== s.sessionId) return
-    if (s.isStreaming) return
-    void s.selectSession(s.sessionId)
+    if (f.session_id !== session.id) return
+    if (session.isStreaming) return
+    void session.select(session.id)
   }
   bus.on('user_message', onUserMessage)
 
   // 插件上下线是连接级推送 → 重拉工具表。插件一断线，后端就把它的工具从注册表
   // 摘掉，可前端手里的 `allTools` 还是旧的 —— 「当前模式有工具离线」的提示因此
   // 永远不会亮。这里把它接到推送上来。
-  onPluginStatus = () => { void s.refreshTools() }
+  onPluginStatus = () => { void session.refreshTools() }
   bus.on('plugin_status', onPluginStatus)
 }
 

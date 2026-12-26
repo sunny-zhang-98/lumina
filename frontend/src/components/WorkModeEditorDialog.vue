@@ -40,7 +40,7 @@ const props = defineProps<{
 }>()
 
 /** 工具表（判断「这个模式里的工具还在不在线」）—— 归 store。 */
-const core = useChatSession()
+const session = useChatSession()
 
 const emit = defineEmits<{
   'update:modelValue': [v: boolean]
@@ -68,7 +68,7 @@ const selected = computed(() => Object.keys(autoRun.value).sort())
  * `allTools` 来自 `/api/tools`，只有在线工具在里面 —— 插件下线时后端会把它的
  * 工具从注册表摘掉。所以「模式里有、工具表里没有」= 提供它的插件已经断了。
  */
-const onlineNames = computed(() => new Set(core.allTools.map(t => t.name)))
+const onlineNames = computed(() => new Set(session.allTools.map(t => t.name)))
 function isOffline(n: string): boolean {
   return !onlineNames.value.has(n)
 }

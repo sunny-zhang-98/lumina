@@ -36,7 +36,7 @@ import {preloadSounds, setSoundEnabled, soundEnabled} from '@/utils/sound'
 // ── Shared state ────────────────────────────────────────────────────────────
 
 /** 当前会话是否在跑：从 chatSessions 推导，多会话并行时不能用一个全局布尔。 */
-const isStreaming = computed<boolean>(() => s.isStreaming)
+const isStreaming = computed<boolean>(() => session.isStreaming)
 
 const messagesContainer = ref<HTMLElement | null>(null)
 
@@ -49,10 +49,10 @@ const inputArea = ref<{
 } | null>(null)
 
 // ── 实时事件：建连与帧转发都在 agentLink.ts（连接级，不进会话 store），这里只启停 ──
-/** 会话 store（`s.init(deps)` 在下面，等 scroll / flow 都建好之后调）。 */
-const s = useChatSession()
+/** 会话 store（`session.init(deps)` 在下面，等 scroll / flow 都建好之后调）。 */
+const session = useChatSession()
 /** 多会话运行时表（谁在跑、谁在等审批）—— 归 store。 */
-const chatSessions = s.chatSessions
+const chatSessions = session.chatSessions
 
 startAgentLink()
 
@@ -82,27 +82,27 @@ type DisplayItem = { key: string; msg: Message }
 const displayItems = computed<DisplayItem[]>(() => {
   if (!onlyInContext.value) {
     // 用 visibleMessages：正在生成的那条还没落库，只存在于 RunState。
-    return s.visibleMessages.map(m => ({ key: m.id, msg: m }))
+    return session.visibleMessages.map(m => ({ key: m.id, msg: m }))
   }
-  const items: DisplayItem[] = toUiMessages(s.contextMessages, s.allTools)
+  const items: DisplayItem[] = toUiMessages(session.contextMessages, session.allTools)
     .map(m => ({ key: m.id, msg: m }))
-  // 流式消息还没落库，`s.contextMessages` 里没有它，单独补到末尾
-  for (const m of s.streamingMessages) items.push({ key: m.id, msg: m })
+  // 流式消息还没落库，`session.contextMessages` 里没有它，单独补到末尾
+  for (const m of session.streamingMessages) items.push({ key: m.id, msg: m })
   return items
 })
 
 
-s.init({
+session.init({
   markAction: (messageId, action) => {
-    const m = s.messages.find(x => x.id === messageId)
+    const m = session.messages.find(x => x.id === messageId)
     if (m) m.action = action
   },
   captureAnchor: scroll.captureAnchor,
   restoreScroll: scroll.restoreScroll,
   scrollToBottom: scroll.scrollToBottom,
   refetchPreviews: () => refetchPreviews(),
-  onFlowChanged: sid => { void flow.refreshFlowState(sid); void s.syncLiveMode(sid) },
-  submitFlowInput: text => flow.submitInput(text, s.sessionId),
+  onFlowChanged: sid => { void flow.refreshFlowState(sid); void session.syncLiveMode(sid) },
+  submitFlowInput: text => flow.submitInput(text, session.id),
 })
 
 // ── 工具审批：预览块 / 待审批定位 / 批准与拒绝 ──────────────────────────────
@@ -116,9 +116,9 @@ const {
   handleApprove,
   denyTool,
 } = useToolApproval({
-  sessionId: () => s.sessionId,
-  messages: () => s.messages,
-  visibleMessages: () => s.visibleMessages,
+  sessionId: () => session.id,
+  messages: () => session.messages,
+  visibleMessages: () => session.visibleMessages,
   sessions: chatSessions,
   resume: () => inputArea.value?.resume(),
 })
@@ -129,14 +129,14 @@ watch(
 )
 // 流式那条的高度是在同一条消息里长出来的，长度不变但内容变了，得单独盯一次
 watch(
-  () => s.streamingMessages.map(m => m.content.length).join(','),
+  () => session.streamingMessages.map(m => m.content.length).join(','),
   () => scroll.scrollToBottom()
 )
-// `s.sessionId` 等会话状态由 `useChatSession` 提供（见下方），这里不再自己声明。
+// `session.id` 等会话状态由 `useChatSession` 提供（见下方），这里不再自己声明。
 
 // ── Plugins：状态与拉取在 usePlugins.ts，写请求由 PluginModal 自己发（它拿得到失败详情） ──
 const pluginsCtl = usePlugins({
-  sessionId: () => s.sessionId,
+  sessionId: () => session.id,
   isOpen: () => showPluginModal.value,
 })
 
@@ -149,18 +149,18 @@ async function loadToolsAndProviders(): Promise<void> {
   const [tools, provs] = await Promise.all([
     fetchTools().catch(e => {
       console.error('Failed to load tools:', e)
-      return s.allTools
+      return session.allTools
     }),
     fetchProviders().catch(e => {
       console.error('Failed to load providers:', e)
-      return s.providers
+      return session.providers
     }),
   ])
-  s.allTools = tools
-  s.providers = provs
+  session.allTools = tools
+  session.providers = provs
   // 设置默认模型
   const firstModel = provs[0]?.models[0]
-  if (firstModel && !s.selectedModelId) s.selectedModelId = firstModel.id
+  if (firstModel && !session.selectedModelId) session.selectedModelId = firstModel.id
 
   await loadTrustLevels()
   // SOP 单独拉：它挂了只影响「能不能建会话」，不该把角色和工具一起拖下水。
@@ -182,8 +182,8 @@ async function refreshSops(): Promise<void> {
 async function loadTrustLevels(): Promise<void> {
   try {
     const { default_level, levels } = await fetchTrustLevels()
-    s.trustLevels = levels
-    s.trustLevel = default_level
+    session.trustLevels = levels
+    session.trustLevel = default_level
   } catch (e) {
     console.error('Failed to fetch trust levels:', e)
   }
@@ -201,10 +201,10 @@ function queryValue(name: string): string {
 }
 
 function syncUrl(): void {
-  if (s.isRestoring()) return
+  if (session.isRestoring()) return
 
   const next: Record<string, string> = {}
-  if (s.sessionId) next.session = s.sessionId
+  if (session.id) next.session = session.id
   if (onlyInContext.value) next.view = 'context'
 
   // 没变就别动 history。否则每个 watch 触发都是一次真实的导航。
@@ -223,16 +223,16 @@ function setOnlyInContext(v: boolean): void {
 
 /** 从 URL 恢复会话（绑定的 SOP 由 session.sop_name 决定，URL 不记角色）。 */
 async function restoreFromUrl(): Promise<void> {
-  s.setRestoring(true)
+  session.setRestoring(true)
   try {
     const sid = queryValue('session')
-    if (sid && !(await s.selectSession(sid))) {
+    if (sid && !(await session.select(sid))) {
       // 会话被删了 / id 是脏的：留在 URL 里会每次刷新都白失败一次
-      s.sessionId = null
+      session.id = null
     }
   } finally {
     // 收尾这一次是**权威的**：无论上面成功与否，都把 URL 对齐到真实状态
-    s.setRestoring(false)
+    session.setRestoring(false)
     syncUrl()
   }
 }
@@ -247,17 +247,17 @@ onMounted(async () => {
 
 // 之后再 watch。`useWorkModes` 内部的 watch 用的是 getter，此刻取值才有效。
 const modes = useWorkModes({
-  sessionSopName: () => s.sessionSopName,
-  modeId: () => s.modeId,
-  allTools: () => s.allTools,
+  sessionSopName: () => session.sopName,
+  modeId: () => session.modeId,
+  allTools: () => session.allTools,
 })
 
-// 会话 id 变了就同步 URL —— 同上，必须在解构出 `s.sessionId` 之后再 watch。
-watch(() => s.sessionId, syncUrl)
+// 会话 id 变了就同步 URL —— 同上，必须在解构出 `session.id` 之后再 watch。
+watch(() => session.id, syncUrl)
 
 // 每轮结束（含出错/停止）重拉上下文估算，否则 chip 停在旧值。
 watch(isStreaming, streaming => {
-  if (!streaming) void s.refreshContextTokens()
+  if (!streaming) void session.refreshContextTokens()
 })
 
 /** 顶部「角色设置」：打开角色编辑弹窗。 */
@@ -285,13 +285,13 @@ const roleEditorsRef = ref<{
 
 /** 新建会话：清掉当前会话相关的一切，回到创建面板。 */
 function handleNewSession(): void {
-  s.newSession()
+  session.reset()
   inputArea.value?.clear()
 }
 
 /** 删掉的正好是当前会话 → 界面回到创建面板。 */
 function handleSessionDeleted(sid: string): void {
-  if (sid === s.sessionId) handleNewSession()
+  if (sid === session.id) handleNewSession()
 }
 
 
@@ -300,8 +300,8 @@ function handleSessionDeleted(sid: string): void {
 
 /** 流程：弹窗与运行态都在 useFlowEditor 里，这里只接线。 */
 const flow = useFlowEditor({
-  sessionId: () => s.sessionId,
-  syncLiveMode: sid => { void s.syncLiveMode(sid) },
+  sessionId: () => session.id,
+  syncLiveMode: sid => { void session.syncLiveMode(sid) },
 })
 
 /** 全局快捷键：判定规则在 useCommands 里，裸字母只在非输入框时生效。 */
@@ -386,10 +386,10 @@ provide(
     <!-- ═══ CENTER ═══ -->
     <!-- 还没建会话：满屏创建面板，传 sops 而非 roles（建会话认 sop_name）。 -->
     <CreateSessionPanel
-      v-if="!s.sessionId"
+      v-if="!session.id"
       :sops="sops"
-      :creating="s.creatingSession"
-      @create="s.createAndSelect"
+      :creating="session.creating"
+      @create="session.create"
       @createSop="openCreateRole"
       @editSop="openEditSop"
       @openSessions="showSessions = true"
@@ -398,7 +398,7 @@ provide(
 
     <main v-else class="chat-view">
       <div class="chat-header">
-        <h1><Icon name="agent" :size="18" /> {{ s.sessionSopTitle || s.sessionSopName || '未绑定 SOP' }}</h1>
+        <h1><Icon name="agent" :size="18" /> {{ session.sopTitle || session.sopName || '未绑定 SOP' }}</h1>
 
         <!-- 角色 = 流：提示词就是这张流的「人设」，放在顶部随手可改 -->
         <button class="hdr-link" title="编辑当前角色的提示词与工具" @click="openRoleEditor">角色配置</button>
@@ -409,44 +409,44 @@ provide(
         <button class="hdr-link" title="查看插件与实例绑定" @click="showPluginModal = true">插件</button>
 
         <BranchSwitcher
-          v-if="s.sessionId"
-          :activeBranchId="s.activeBranchId"
-          :branches="s.branches"
-          :branchLabels="s.branchLabels"
-          @switch="s.switchBranch"
+          v-if="session.id"
+          :activeBranchId="session.activeBranchId"
+          :branches="session.branches"
+          :branchLabels="session.branchLabels"
+          @switch="session.switchBranch"
         />
 
         <!-- 工作目录：本机工具的作用范围。放顶栏，和角色 / 会话这些「这一整个会话怎么跑」的在同一层 -->
-        <WorkspacePicker v-model="s.workspaceRoot" :disabled="!s.sessionId" />
+        <WorkspacePicker v-model="session.workspaceRoot" :disabled="!session.id" />
 
         <UsageMeter
-          v-if="s.sessionId"
-          :usage="s.sessionUsage"
-          :contextTokens="s.contextTokens"
+          v-if="session.id"
+          :usage="session.usage"
+          :contextTokens="session.contextTokens"
         />
       </div>
 
       <div class="messages-wrap">
         <!-- 消息目录：浮在右侧的浮动层，放 messages-wrap 里避免参与 flex 宽度分配。 -->
         <MessageNav
-          :messages="s.messages"
+          :messages="session.messages"
           :onlyInContext="onlyInContext"
           @scrollTo="scroll.scrollToMessage"
           @toggleOnlyInContext="setOnlyInContext(!onlyInContext)"
         />
 
         <!-- 本轮报错：错误事件在这里显形。以前只进 `run.error`，界面无一处读取。 -->
-        <div v-if="s.runError" class="run-error">
+        <div v-if="session.runError" class="run-error">
           <span class="run-error__icon"><Icon name="warnFilled" :size="14" /></span>
-          <span class="run-error__text">{{ s.runError }}</span>
-          <el-button v-if="s.errorAction" link type="primary" @click="router.push(s.errorAction.to)">
-            {{ s.errorAction.label }}
+          <span class="run-error__text">{{ session.runError }}</span>
+          <el-button v-if="session.errorAction" link type="primary" @click="router.push(session.errorAction.to)">
+            {{ session.errorAction.label }}
           </el-button>
         </div>
         <div class="messages" ref="messagesContainer" @scroll="scroll.onScroll">
-        <div v-if="s.messages.length === 0" class="empty-hint">
-          <p v-if="!s.sessionSopName">这个会话没有绑定 SOP，没有流程可走。</p>
-          <p v-else>向「{{ s.sessionSopTitle || s.sessionSopName }}」发送消息</p>
+        <div v-if="session.messages.length === 0" class="empty-hint">
+          <p v-if="!session.sopName">这个会话没有绑定 SOP，没有流程可走。</p>
+          <p v-else>向「{{ session.sopTitle || session.sopName }}」发送消息</p>
         </div>
 
         <!-- 每条消息独立成组件：流式时只有正在变的那条重渲，其余历史条目不进 diff。 -->
@@ -475,10 +475,10 @@ provide(
           ref="inputArea"
           :current-step-id="flow.flowState?.current_step?.id ?? null"
           :current-step-type="flow.flowState?.current_step?.type ?? null"
-          :sop-name="s.sessionSopName"
+          :sop-name="session.sopName"
           :awaiting-input="!!flow.awaitingInput"
           :input-hint="(flow.awaitingInput?.config?.input_hint as string | undefined)"
-          @refresh-flow="flow.refreshFlowState(s.sessionId)"
+          @refresh-flow="flow.refreshFlowState(session.id)"
         />
 
         <!-- 快捷键提示：与真正参与匹配的是同一份 available 判定，无可用命令时整条不占位。 -->
@@ -493,8 +493,8 @@ provide(
     <!-- ═══ 会话列表弹窗（s）═══ -->
     <SessionDialog
       v-model:visible="showSessions"
-      :currentSessionId="s.sessionId"
-      @select="sid => void s.selectSession(sid)"
+      :currentSessionId="session.id"
+      @select="sid => void session.select(sid)"
       @create="handleNewSession"
       @deleted="handleSessionDeleted"
     />
@@ -502,20 +502,20 @@ provide(
     <!-- ═══ SOP 弹窗：顶部「角色配置」/ ＋新建 / 卡片「编辑」 ═══ -->
     <RoleSettingsDialog
       ref="roleEditorsRef"
-      :sessionSopName="s.sessionSopName"
+      :sessionSopName="session.sopName"
       @saved="refreshSops"
-      @refreshTools="s.refreshTools"
+      @refreshTools="session.refreshTools"
     />
 
     <!-- ═══ Plugin Modal ═══ -->
     <PluginModal
       v-model:visible="showPluginModal"
-      :sessionId="s.sessionId"
+      :sessionId="session.id"
       :plugins="pluginsCtl.plugins"
       :pluginsLoading="pluginsCtl.pluginsLoading"
-      :bindings="s.sessionBindings"
+      :bindings="session.bindings"
       @refresh="pluginsCtl.refreshPlugins"
-      @update:bindings="s.sessionBindings = $event"
+      @update:bindings="session.bindings = $event"
     />
 
     <!-- ═══ Context View Modal ═══ -->
@@ -531,11 +531,11 @@ provide(
 
     <!-- 模式编辑：只改当前一个模式，传 sop-name 让它自己发 PATCH。 -->
     <WorkModeEditorDialog
-      v-if="modes.editingModeId && s.sessionSopName"
+      v-if="modes.editingModeId && session.sopName"
       v-model="modes.showModeEditor"
       :mode-id="modes.editingModeId"
       :mode="modes.editingMode"
-      :sop-name="s.sessionSopName"
+      :sop-name="session.sopName"
       :policies="modes.sopSpec?.policies ?? {}"
       @saved="modes.loadWorkModes"
     />
@@ -543,7 +543,7 @@ provide(
     <!-- ═══ 流程编排弹窗（f） ═══ -->
     <FlowDialog
       v-model="flow.showDialog"
-      :sop-name="s.sessionSopName"
+      :sop-name="session.sopName"
       :current-step-id="flow.flowState?.current_step?.id ?? null"
     />
   </div>

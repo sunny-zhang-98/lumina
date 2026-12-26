@@ -103,7 +103,7 @@ function asData(v: unknown): Record<string, unknown> {
  * 产物不可信 → 必须经 `PluginSandbox`（沙箱 iframe）渲染。
  */
 function previewHtmlOf(block: ToolUseBlock): string {
-  const tpl = getToolPreviewTpl(core.allTools, renderNameOf(block))
+  const tpl = getToolPreviewTpl(session.allTools, renderNameOf(block))
   if (!tpl || block.previewData === undefined) return ''
   return renderToolTemplate(tpl, asData(block.previewData))
 }
@@ -158,10 +158,10 @@ function formatTime(): string {
   })
 }
 
-const core = useChatSession()
+const session = useChatSession()
 
 function trustLabel(level: number): string {
-  return core.trustLevels.find(t => t.level === level)?.label ?? `${level} 档`
+  return session.trustLevels.find(t => t.level === level)?.label ?? `${level} 档`
 }
 
 /**
@@ -280,7 +280,7 @@ function inputOf(block: ToolUseBlock): Record<string, unknown> {
  * 没写 `tpl.args_label` 的工具，样子和以前一模一样。
  */
 function collapseTextOf(block: ToolUseBlock): string {
-  const tpl = getToolArgsLabel(core.allTools, renderNameOf(block))
+  const tpl = getToolArgsLabel(session.allTools, renderNameOf(block))
   if (!tpl) return ''
   return renderToolText(tpl, inputOf(block)).trim()
 }
@@ -388,7 +388,7 @@ const modeLabel = computed(() => {
 })
 
 function toggleAction(key: MessageAction): void {
-  void core.setAction(props.msg.id, currentAction.value === key ? null : key)
+  void session.setAction(props.msg.id, currentAction.value === key ? null : key)
 }
 </script>
 
@@ -451,15 +451,15 @@ function toggleAction(key: MessageAction): void {
           :key="opt.key"
           :class="['action-chip', opt.chip, { active: currentAction === opt.key }]"
           :title="currentAction === opt.key ? '再点一次清除' : `标记为「${opt.label}」`"
-          :disabled="core.isStreaming"
+          :disabled="session.isStreaming"
           @click="toggleAction(opt.key)"
         >{{ opt.label }}</button>
         <button
           v-if="msg.role === 'user'"
           class="action-chip fork-chip"
           title="从这条消息分叉出一条新对话线"
-          :disabled="core.isStreaming"
-          @click="void core.fork(msg.id)"
+          :disabled="session.isStreaming"
+          @click="void session.fork(msg.id)"
         >⤴ 分叉</button>
       </span>
     </div>
@@ -468,7 +468,7 @@ function toggleAction(key: MessageAction): void {
         <details
           v-if="block.type === 'thinking'"
           class="thinking-block"
-          :open="core.isStreaming"
+          :open="session.isStreaming"
         >
           <summary>思考中...</summary>
           <div class="thinking-content">{{ block.thinking }}</div>
@@ -492,7 +492,7 @@ function toggleAction(key: MessageAction): void {
           />
         </div>
         <span
-          v-if="block.type === 'text' && msg.role === 'assistant' && core.isStreaming && i === msg.content.length - 1"
+          v-if="block.type === 'text' && msg.role === 'assistant' && session.isStreaming && i === msg.content.length - 1"
           class="cursor"
         >▊</span>
 
@@ -553,13 +553,13 @@ function toggleAction(key: MessageAction): void {
                     @resize="onPreviewResize"
                   />
                   <PluginSandbox
-                    v-else-if="getToolTemplate(core.allTools, renderNameOf(block), 'result') && isSandboxedTool(core.allTools, renderNameOf(block))"
-                    :html="renderToolTemplate(getToolTemplate(core.allTools, renderNameOf(block), 'result'), { result: resultOf(block.id)!.content })"
+                    v-else-if="getToolTemplate(session.allTools, renderNameOf(block), 'result') && isSandboxedTool(session.allTools, renderNameOf(block))"
+                    :html="renderToolTemplate(getToolTemplate(session.allTools, renderNameOf(block), 'result'), { result: resultOf(block.id)!.content })"
                     @resize="onPreviewResize"
                   />
                   <div
-                    v-else-if="getToolTemplate(core.allTools, renderNameOf(block), 'result')"
-                    v-html="renderToolTemplate(getToolTemplate(core.allTools, renderNameOf(block), 'result'), { result: resultOf(block.id)!.content })"
+                    v-else-if="getToolTemplate(session.allTools, renderNameOf(block), 'result')"
+                    v-html="renderToolTemplate(getToolTemplate(session.allTools, renderNameOf(block), 'result'), { result: resultOf(block.id)!.content })"
                   ></div>
                   <pre v-else>{{ resultOf(block.id)!.content }}</pre>
                 </template>
@@ -596,18 +596,18 @@ function toggleAction(key: MessageAction): void {
               </details>
             </template>
             <div
-              v-else-if="getToolTemplate(core.allTools, renderNameOf(block), 'params')"
+              v-else-if="getToolTemplate(session.allTools, renderNameOf(block), 'params')"
               class="tool-call-body"
             >
               <PluginSandbox
-                v-if="isSandboxedTool(core.allTools, renderNameOf(block))"
-                :html="renderToolTemplate(getToolTemplate(core.allTools, renderNameOf(block), 'params'), inputOf(block))"
+                v-if="isSandboxedTool(session.allTools, renderNameOf(block))"
+                :html="renderToolTemplate(getToolTemplate(session.allTools, renderNameOf(block), 'params'), inputOf(block))"
                 :data="inputOf(block)"
                 @resize="onPreviewResize"
               />
               <div
                 v-else
-                v-html="renderToolTemplate(getToolTemplate(core.allTools, renderNameOf(block), 'params'), inputOf(block))"
+                v-html="renderToolTemplate(getToolTemplate(session.allTools, renderNameOf(block), 'params'), inputOf(block))"
               ></div>
             </div>
             <div v-else class="tool-call-body tool-call-fallback">
@@ -667,17 +667,17 @@ function toggleAction(key: MessageAction): void {
             <div v-if="block.content" class="tool-result-caption">{{ block.content }}</div>
           </div>
           <template
-            v-else-if="getToolTemplate(core.allTools, findToolName(msg, block.tool_use_id) ?? '', 'result')"
+            v-else-if="getToolTemplate(session.allTools, findToolName(msg, block.tool_use_id) ?? '', 'result')"
           >
             <div class="tool-result-body">
               <PluginSandbox
-                v-if="isSandboxedTool(core.allTools, findToolName(msg, block.tool_use_id) ?? '')"
-                :html="renderToolTemplate(getToolTemplate(core.allTools, findToolName(msg, block.tool_use_id) ?? '', 'result'), { result: block.content })"
+                v-if="isSandboxedTool(session.allTools, findToolName(msg, block.tool_use_id) ?? '')"
+                :html="renderToolTemplate(getToolTemplate(session.allTools, findToolName(msg, block.tool_use_id) ?? '', 'result'), { result: block.content })"
                 @resize="onPreviewResize"
               />
               <div
                 v-else
-                v-html="renderToolTemplate(getToolTemplate(core.allTools, findToolName(msg, block.tool_use_id) ?? '', 'result'), { result: block.content })"
+                v-html="renderToolTemplate(getToolTemplate(session.allTools, findToolName(msg, block.tool_use_id) ?? '', 'result'), { result: block.content })"
               ></div>
             </div>
           </template>
@@ -704,7 +704,7 @@ function toggleAction(key: MessageAction): void {
                 : '本轮回复在没有任何结束标记的情况下中断了，已停下。'
             }}
           </span>
-          <button class="btn btn-accent" :disabled="core.isStreaming" @click="emit('continue')">
+          <button class="btn btn-accent" :disabled="session.isStreaming" @click="emit('continue')">
             继续
           </button>
         </div>

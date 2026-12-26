@@ -61,7 +61,7 @@ const emit = defineEmits<{
 }>()
 
 /** 整页共享的会话状态（`sessionId` / `messages` / `isStreaming` / 模型 / 思考…）。 */
-const core = useChatSession()
+const session = useChatSession()
 
 /**
  * 当前模型能不能看图。
@@ -70,9 +70,9 @@ const core = useChatSession()
  * 让用户传完再被后端拒 —— 后端那层仍然保留，因为模型可能在会话中途被换掉。
  */
 const modelVision = computed<boolean>(() => {
-  const id = core.selectedModelId
+  const id = session.selectedModelId
   if (!id) return false
-  for (const p of core.providers) {
+  for (const p of session.providers) {
     const m = p.models.find(x => x.id === id)
     if (m) return Boolean(m.vision)
   }
@@ -80,7 +80,7 @@ const modelVision = computed<boolean>(() => {
 })
 
 /** 「发送一轮」整套动作：发消息 / 启动 run / 继续 / 补流 / 中断。 */
-const { sendMessage, continueTurn, resume, stop } = useSendTurn(core)
+const { sendMessage, continueTurn, resume, stop } = useSendTurn(session)
 
 // ── 输入文本 ────────────────────────────────────────────────────────────────
 
@@ -92,7 +92,7 @@ const inputBox = ref<InstanceType<typeof InputBox> | null>(null)
 
 const inputMode = useInputMode()
 const quickForm = useQuickForm({
-  sessionId: () => core.sessionId,
+  sessionId: () => session.id,
   currentStepId: () => props.currentStepId,
   sopName: () => props.sopName,
   onNodeInserted: () => emit('refreshFlow'),
@@ -283,7 +283,7 @@ const canSend = computed(
  * 再把这段文字当普通消息发出去。没停在 `user_talk` 上就发，消息会挂在旧节点上。
  */
 async function enterTalkAndSend(text: string, pending: PendingImage[]): Promise<void> {
-  const sid = core.sessionId
+  const sid = session.id
   const after = props.currentStepId
   if (!sid || !after || !props.sopName) {
     ElMessage.error('当前会话没有绑 SOP 或节点')
@@ -303,7 +303,7 @@ async function enterTalkAndSend(text: string, pending: PendingImage[]): Promise<
 
 function doSend(): void {
   const text = inputText.value.trim()
-  if (!canSend.value || core.isStreaming) return
+  if (!canSend.value || session.isStreaming) return
   const pending = images.clear()
   inputText.value = ''
   if (isUserTalk.value) {
@@ -332,7 +332,7 @@ async function saveAsInstructionText(text: string): Promise<void> {
  * 一路推着跑完）。不新建指令库条目，也不算「存指令」了。
  */
 async function createInstructionNode(text: string): Promise<void> {
-  const sid = core.sessionId
+  const sid = session.id
   const after = props.currentStepId
   if (!sid || !after || !props.sopName) {
     ElMessage.error('当前会话没有绑 SOP 或节点')
@@ -354,7 +354,7 @@ function saveAsInstruction(): void {
 
 /** 等输入时把一句话交给流程节点（走 ChatView 提供的提交入口，带 waitForStop 轮询）。 */
 async function sendFlowInput(text: string): Promise<void> {
-  await core.submitFlowInput(text)
+  await session.submitFlowInput(text)
 }
 
 // ── 外部可调 ────────────────────────────────────────────────────────────────
@@ -402,7 +402,7 @@ registerCommands(
      * 转写中再按 v 什么都不会发生（`toggle` 自己忽略），这是对的：
      * 上传已经在跑，反悔没有意义。
      */
-    () => !core.isStreaming,
+    () => !session.isStreaming,
     () => voice.toggle(),
   ),
 )
@@ -416,7 +416,7 @@ const instructionData = computed(() => inputMode.instruction())
   <div class="input-area-root">
     <!-- 流程条：只在 input 模式显示 -->
     <template v-if="inputMode.mode.value === 'input'">
-      <FlowBar :session-id="core.sessionId" />
+      <FlowBar :session-id="session.id" />
     </template>
 
     <div
@@ -472,7 +472,7 @@ const instructionData = computed(() => inputMode.instruction())
         :uploading-images="images.uploadingImages.value"
         :awaiting-input="awaitingInput"
         :input-hint="inputHint"
-        :is-streaming="core.isStreaming"
+        :is-streaming="session.isStreaming"
         :can-attach-image="modelVision"
         :voice-phase="voice.phase.value"
         :voice-seconds="voice.seconds.value"

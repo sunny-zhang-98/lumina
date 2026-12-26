@@ -21,8 +21,8 @@ const props = defineProps<{
   sessionSopName: string | null
 }>()
 
-const core = useChatSession()
-const providers = computed(() => core.providers)
+const session = useChatSession()
+const providers = computed(() => session.providers)
 
 const emit = defineEmits<{
   /** 保存成功：带上 SOP 名。 */

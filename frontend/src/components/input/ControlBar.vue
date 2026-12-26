@@ -12,7 +12,7 @@ import ModelSelector from '@/components/ModelSelector.vue'
 import { useChatSession } from '@/stores/session'
 
 /** 会话状态（思考 / 模式 id / 信任度 / 模型 / 流式中 / sessionId）直接从这边取。 */
-const s = useChatSession()
+const session = useChatSession()
 
 /** 控制栏专有（`s` 上没有）：提示音 + 工作模式表。 */
 const ctx = inject<{ value: Record<string, any> }>('control-bar')
@@ -40,8 +40,8 @@ const emit = defineEmits<{
 
 const trustLabel = computed(
   () =>
-    (s.trustLevels as { level: number; label: string }[]).find((t) => t.level === s.trustLevel)?.label ??
-    `${s.trustLevel} 档`,
+    (session.trustLevels as { level: number; label: string }[]).find((t) => t.level === session.trustLevel)?.label ??
+    `${session.trustLevel} 档`,
 )
 </script>
 
@@ -52,8 +52,8 @@ const trustLabel = computed(
         <span class="think-label">思考</span>
         <input
           type="checkbox"
-          :checked="s.showThinking"
-          @change="s.showThinking = ($event.target as HTMLInputElement).checked"
+          :checked="session.showThinking"
+          @change="session.showThinking = ($event.target as HTMLInputElement).checked"
         />
         <span class="toggle-slider"></span>
       </label>
@@ -72,14 +72,14 @@ const trustLabel = computed(
           class="mode-name"
           :title="
             bar.currentMode
-              ? (s.modeId ? '本会话覆盖的模式' : '跟随 SOP 默认模式')
+              ? (session.modeId ? '本会话覆盖的模式' : '跟随 SOP 默认模式')
               : '跟随 SOP 默认'
           "
         >
           {{ bar.currentMode?.name ?? '跟随 SOP 默认' }}
         </span>
         <span
-          v-if="!s.sopMetaTools"
+          v-if="!session.sopMetaTools"
           class="mode-off"
           title="这份 SOP 没开「元工具」，模型看不见 tool.invoke —— 换工作模式不会有任何效果。去 SOP 设置里打开元工具。"
         ><Icon name="warnFilled" :size="11" /> 切换不生效</span>
@@ -93,35 +93,35 @@ const trustLabel = computed(
         ><Icon name="edit" :size="12" /></button>
       </div>
 
-      <div v-if="s.trustLevels.length > 0" class="trust-level">
+      <div v-if="session.trustLevels.length > 0" class="trust-level">
         <span
           class="trust-label"
           title="信任度：决定本会话每轮可用于思考与回答的 token 总量。到顶时会明确停下，并给出「继续」。"
         ><Icon name="lock" :size="12" /> 信任度</span>
         <div class="trust-segs">
           <button
-            v-for="t in s.trustLevels"
+            v-for="t in session.trustLevels"
             :key="t.level"
-            :class="['trust-seg', { active: t.level === s.trustLevel }]"
+            :class="['trust-seg', { active: t.level === session.trustLevel }]"
             :title="`${t.emoji} ${t.label}：思考 ${t.budget_tokens} / 输出 ${t.max_tokens} tokens`"
-            @click="s.changeTrustLevel(t.level)"
+            @click="session.changeTrustLevel(t.level)"
           >{{ t.emoji }}</button>
         </div>
         <span class="trust-name">{{ trustLabel }}</span>
       </div>
 
       <ModelSelector
-        v-if="s.providers.length > 0"
-        :providers="s.providers"
-        :modelId="s.selectedModelId"
-        @update:modelId="s.selectedModelId = $event"
+        v-if="session.providers.length > 0"
+        :providers="session.providers"
+        :modelId="session.selectedModelId"
+        @update:modelId="session.selectedModelId = $event"
       />
     </div>
 
     <div class="input-actions">
       <button
         @click="emit('send')"
-        :disabled="s.isStreaming || !props.canSend"
+        :disabled="session.isStreaming || !props.canSend"
         class="btn btn-primary"
         :title="props.sendLabel && props.sendLabel !== '发送'
           ? '当前节点不能对话：新建一个对话节点并进入'
@@ -129,17 +129,17 @@ const trustLabel = computed(
       >{{ props.sendLabel ?? '发送' }}</button>
       <button
         @click="emit('saveAsInstruction')"
-        :disabled="s.isStreaming || !props.canSaveInstruction"
+        :disabled="session.isStreaming || !props.canSaveInstruction"
         class="btn"
         title="发送并把这个内容存为指令（Ctrl+Enter 是另一件事：接一个指令节点）"
       >存指令</button>
       <button
         @click="emit('resume')"
-        :disabled="s.isStreaming || !s.sessionId"
+        :disabled="session.isStreaming || !session.id"
         class="btn btn-accent"
         title="不新增消息，让模型接着往下说"
       >继续</button>
-      <button v-if="s.isStreaming" @click="emit('stop')" class="btn btn-danger">停止</button>
+      <button v-if="session.isStreaming" @click="emit('stop')" class="btn btn-danger">停止</button>
     </div>
   </div>
 </template>

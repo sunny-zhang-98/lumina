@@ -18,7 +18,7 @@ defineProps<{
 
 // 单例由上层（ChatView）创建，这里只读。
 const flow = getFlowEditor()!
-const core = useChatSession()
+const session = useChatSession()
 
 /** 链：后端排好序的「走过 + 当前 + 待选」。空链时不画。 */
 const chain = computed(() => flow.flowState?.chain ?? [])
@@ -74,7 +74,7 @@ async function commitEdit(): Promise<void> {
   editing.value = false
   // 没变 / 空 → 当作取消，不发请求
   if (!step || !t || t === (step.title ?? '')) return
-  await flow.renameNode(core.sessionSopName, step.id, t)
+  await flow.renameNode(session.sopName, step.id, t)
 }
 
 /** Esc 取消 —— 挂到 `keydown.esc` 上（Element 的 input 会冒泡）。 */

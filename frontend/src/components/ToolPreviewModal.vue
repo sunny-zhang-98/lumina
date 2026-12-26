@@ -22,7 +22,7 @@ const props = defineProps<{
 }>()
 
 /** 工具表（预览模板 `tpl.preview` 在它里面）—— 归 store。 */
-const core = useChatSession()
+const session = useChatSession()
 
 const emit = defineEmits<{
   close: []
@@ -37,7 +37,7 @@ const reason = ref('')
 const html = computed(() => {
   const data = props.block.previewData
   if (data === undefined) return ''
-  const tpl = getToolPreviewTpl(core.allTools, props.block.name)
+  const tpl = getToolPreviewTpl(session.allTools, props.block.name)
   if (!tpl) return ''
   const ctx =
     data && typeof data === 'object' && !Array.isArray(data)

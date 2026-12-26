@@ -43,7 +43,7 @@ const props = defineProps<{
 }>()
 
 /** 会话状态：可选模型 + 「send_command 未填项」的兜底默认值。 */
-const core = useChatSession()
+const session = useChatSession()
 const emit = defineEmits<{ close: []; changed: [] }>()
 
 const draftApi = useSopDraft()
@@ -268,7 +268,7 @@ async function relayout(): Promise<void> {
 
 /** 所有可选模型（摊平 providers）。 */
 const allModels = computed(() =>
-  core.providers.flatMap(p =>
+  session.providers.flatMap(p =>
     p.models.map(m => ({ id: m.id, label: `${p.label} · ${m.label}` })),
   ),
 )
@@ -280,7 +280,7 @@ const allModels = computed(() =>
 // 放一个 ref，只在解析成功时才写回 `form.config.params`。
 
 const sortedTools = computed(() =>
-  [...core.allTools].sort((a, b) => a.name.localeCompare(b.name)),
+  [...session.allTools].sort((a, b) => a.name.localeCompare(b.name)),
 )
 const paramsText = ref('{}')
 const paramsError = ref('')
@@ -677,14 +677,14 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
               :checked="form.config.thinking === true"
               @change="form.config = { ...form.config, thinking: ($event.target as HTMLInputElement).checked }"
             />
-            <span>开启思考（默认跟随会话：{{ core.showThinking ? '开' : '关' }}）</span>
+            <span>开启思考（默认跟随会话：{{ session.showThinking ? '开' : '关' }}）</span>
           </label>
           <label>信任度档位
             <select
               :value="form.config.trust_level ?? ''"
               @change="form.config = { ...form.config, trust_level: ($event.target as HTMLSelectElement).value === '' ? undefined : Number(($event.target as HTMLSelectElement).value) }"
             >
-              <option value="">跟随会话（{{ core.trustLevel }} 档）</option>
+              <option value="">跟随会话（{{ session.trustLevel }} 档）</option>
               <option v-for="l in [1,2,3,4,5]" :key="l" :value="l">{{ l }} 档</option>
             </select>
           </label>
@@ -693,7 +693,7 @@ function onPoliciesUpdated(p: import('@/api/flow').SopSpec['policies']): void {
               :value="String(form.config.model_id ?? '')"
               @change="form.config = { ...form.config, model_id: ($event.target as HTMLSelectElement).value || undefined }"
             >
-              <option value="">跟随会话（{{ core.selectedModelId || '默认' }}）</option>
+              <option value="">跟随会话（{{ session.selectedModelId || '默认' }}）</option>
               <option v-for="m in allModels" :key="m.id" :value="m.id">{{ m.label }}</option>
             </select>
           </label>
