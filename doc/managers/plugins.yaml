@@ -20,6 +20,37 @@ rules:
     上游依赖：tools(registry)、repositories(plugin)。
     下游消费：api(plugins)、前端 PluginModal/PluginSandbox。
 
+interfaces:
+  http:
+    - path: "GET /api/plugins"
+      desc: "插件列表"
+      caller: "前端 PluginModal"
+    - path: "DELETE /api/plugins/{plugin_id}"
+      desc: "遗忘插件"
+      caller: "前端 PluginModal"
+    - path: "WS /api/plugin-ws"
+      desc: "插件长连接"
+      caller: "外部插件 SDK"
+  event: []
+  rust:
+    - symbol: "PluginManager::bindings"
+      desc: "实例绑定表"
+      caller: "api::sessions"
+    - symbol: "BindingTable::resolve"
+      desc: "选活动实例"
+      caller: "agent"
+
+dependencies:
+  - type: module
+    name: "tools::ToolRegistry"
+    usage: "注册/回收插件工具"
+  - type: module
+    name: "repositories::plugin"
+    usage: "插件持久化"
+  - type: external
+    name: "WebSocket 客户端"
+    usage: "插件长连接"
+
 files:
   core:
     - src/plugins/mod.rs

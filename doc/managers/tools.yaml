@@ -23,6 +23,49 @@ rules:
     下游消费：api(tools/lua_tools)、前端 ToolPicker/LuaToolsView。
     注意：fs.* 的工作目录只从 ToolContext 来，别绕过沙箱。
 
+interfaces:
+  http:
+    - path: "GET /api/tools"
+      desc: "工具列表"
+      caller: "前端工具选择"
+    - path: "POST /api/tools/run"
+      desc: "手敲跑工具"
+      caller: "前端工具预览"
+    - path: "GET /api/tools/suggest"
+      desc: "工具建议"
+      caller: "前端工具选择"
+    - path: "GET/POST /api/lua-tools"
+      desc: "Lua 工具列表/创建"
+      caller: "前端 LuaToolsView"
+    - path: "PUT/DELETE /api/lua-tools/{name}"
+      desc: "Lua 工具更新/删除"
+      caller: "前端 LuaToolsView"
+  event: []
+  rust:
+    - symbol: "ToolRegistry::get"
+      desc: "按名取工具"
+      caller: "agent / flow / plugins"
+    - symbol: "ToolRegistry::register"
+      desc: "注册工具"
+      caller: "插件 / 启动"
+    - symbol: "ToolRegistry::unregister"
+      desc: "摘除工具"
+      caller: "插件 / watch"
+    - symbol: "luatool::sync_spec"
+      desc: "同步 Lua 宏"
+      caller: "sop watch"
+
+dependencies:
+  - type: module
+    name: "sop::SopRegistry"
+    usage: "Lua 脚本与策略定义"
+  - type: external
+    name: "Lua 运行时"
+    usage: "执行 Lua 工具宏"
+  - type: file
+    name: "<data_dir>/sops/<name>/sop.yaml"
+    usage: "Lua scripts 来源"
+
 files:
   core:
     - src/tools/mod.rs

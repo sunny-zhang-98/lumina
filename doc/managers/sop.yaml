@@ -4,7 +4,7 @@ owner: human
 
 description: |
   作业规程（SOP）功能域。
-  负责：SOP / 情景模式的加载、校验、热加载、流程引擎、权限裁决，
+  负责：SOP / 情景模式的加载、校验、热加载、权限裁决，
   以及包（工具包 / 策略包）机制。
   核心不变量：
   - 定义是文件（<data_dir>/sops/<name>/），状态是 DB。
@@ -13,65 +13,112 @@ description: |
 
 rules:
   boundary: |
-    只管 SOP 的定义、加载、校验、执行与权限裁决。
-    不碰：消息上下文窗口、经验系统、插件协议、Lua 工具宏本体。
+    只管 SOP 的定义、加载、校验、权限裁决与包机制。
+    不碰：流程运行时推进（见 flow 管理者）、消息上下文窗口、经验系统、插件协议。
   design: |
-    场景内图 = user_talk / send_command / tool_call 三种节点。
+    v2 场景内图 = user_talk / send_command / tool_call 三种节点。
     连接目标 = { scene, node }，scene 省 = 本场景，node 省 = entry。
     包分 tools/ 与 policies/ 两类目录，同类继承，场景 uses 引用。
   coupling: |
     上游依赖：models(flow)、repositories(flow/message)、agent(round_policy)、tools(registry)。
-    下游消费：api(sops/flows/scenes/packs)、前端 components/flow。
+    下游消费：api(sops/scenes/packs)、flow 引擎。
     注意：repositories 是唯一 SQL 出口；flow 引擎读 SOP 得到节点，不直接读 yaml。
+
+interfaces:
+  http:
+    - path: "GET /api/sops"
+      desc: "SOP 列表"
+      caller: "前端 SOP 管理页"
+    - path: "GET /api/sops/{name}"
+      desc: "读整份 SOP"
+      caller: "前端 SOP 管理页"
+    - path: "PUT /api/sops/{name}"
+      desc: "写整份 SOP"
+      caller: "前端 SOP 管理页"
+    - path: "DELETE /api/sops/{name}"
+      desc: "删除 SOP"
+      caller: "前端 SOP 管理页"
+    - path: "POST /api/sops/reload"
+      desc: "手动重载"
+      caller: "前端 SOP 管理页"
+    - path: "PATCH /api/sops/{name}/meta"
+      desc: "改元信息"
+      caller: "前端 SOP 管理页"
+    - path: "PATCH /api/sops/{name}/modes/{mode_id}"
+      desc: "改模式"
+      caller: "前端 SOP 管理页"
+    - path: "PATCH /api/sops/{name}/policies"
+      desc: "改策略"
+      caller: "前端 SOP 管理页"
+    - path: "POST /api/sops/{name}/apply-after"
+      desc: "节点后插入"
+      caller: "前端画布"
+    - path: "PATCH /api/sops/{name}/nodes/{node_id}"
+      desc: "节点改名/位置"
+      caller: "前端画布"
+  event:
+    - channel: "sop_changed_tx"
+      desc: "SOP 文件变更广播"
+      payload: "name, change"
+  rust:
+    - symbol: "SopRegistry::get"
+      desc: "按名取 SOP"
+      caller: "agent / flow"
+    - symbol: "SopRegistry::node"
+      desc: "按节点 id 取节点"
+      caller: "flow"
+    - symbol: "SopRegistry::save"
+      desc: "写盘并重建索引"
+      caller: "api::sops"
+    - symbol: "SopRegistry::update"
+      desc: "部分更新 SOP"
+      caller: "api::sops / flow"
+    - symbol: "SopRegistry::reload"
+      desc: "全量重载"
+      caller: "api::sops / watch"
+
+dependencies:
+  - type: module
+    name: "tools::ToolRegistry"
+    usage: "热加载同步 lua.* 工具"
+  - type: file
+    name: "<data_dir>/sops/<name>/sop.yaml"
+    usage: "v1 定义来源"
+  - type: file
+    name: "<data_dir>/sops/<name>/scenes/*.yaml"
+    usage: "v2 scene 定义来源"
+  - type: file
+    name: "<data_dir>/packs/**"
+    usage: "v2 包定义来源"
 
 files:
   core:
     - src/sop/mod.rs
     - src/sop/spec.rs
-    - src/sop/spec_v3.rs
+    - src/sop/spec_v2.rs
     - src/sop/load.rs
+    - src/sop/load_v2.rs
     - src/sop/validate.rs
+    - src/sop/validate_v2.rs
     - src/sop/store.rs
     - src/sop/watch.rs
     - src/sop/builtin.rs
-    - src/flow/mod.rs
-    - src/flow/executor/mod.rs
-    - src/flow/executor/prune.rs
-    - src/flow/executor/scene.rs
-    - src/flow/executor/send_command.rs
-    - src/flow/executor/switch_mode.rs
-    - src/flow/executor/tool_call.rs
-    - src/flow/executor/user_talk.rs
     - src/pack/mod.rs
     - src/pack/spec.rs
     - src/pack/load.rs
     - src/pack/validate.rs
     - src/agent/round_policy.rs
   storage:
-    - src/models/flow.rs
-    - src/repositories/flow/mod.rs
-    - src/repositories/flow/entity.rs
     - src/repositories/message/mod.rs
     - src/repositories/message/entity.rs
     - src/migration/m20261129_000001_initial.rs
     - src/migration/m20261201_000001_message_step_id.rs
     - src/migration/m20261205_000001_drop_legacy_policy_tables.rs
+    - src/migration/m20261206_000001_session_workspace_root.rs
     - src/migration/m20261210_000001_message_role_drop_check.rs
     - src/migration/m20261211_000001_message_action_drop_check.rs
   api:
     - src/api/sops.rs
-    - src/api/flows.rs
     - src/api/scenes.rs
     - src/api/packs.rs
-  frontend:
-    - frontend/src/components/flow/FlowCommandNode.vue
-    - frontend/src/components/flow/FlowDialog.vue
-    - frontend/src/components/flow/FlowEditor.vue
-    - frontend/src/components/flow/FlowPruneNode.vue
-    - frontend/src/components/flow/FlowSceneNode.vue
-    - frontend/src/components/flow/FlowSwitchModeNode.vue
-    - frontend/src/components/flow/FlowToolNode.vue
-    - frontend/src/components/flow/FlowUserNode.vue
-    - frontend/src/components/flow/ToolSchemaHint.vue
-    - frontend/src/components/flow/flowNode.css
-    - frontend/src/api/flow.ts
+  frontend: []

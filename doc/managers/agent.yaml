@@ -23,6 +23,91 @@ rules:
     下游消费：api(chat/sessions/branches/instructions/actions/asr)、前端 ChatView 等。
     注意：权限裁决在 sop 域（round_policy），agent 只负责把裁决结果用起来。
 
+interfaces:
+  http:
+    - path: "POST /api/chat/message"
+      desc: "发消息"
+      caller: "前端 ChatView"
+    - path: "GET /api/chat/stream"
+      desc: "流式输出"
+      caller: "前端 ChatView"
+    - path: "POST /api/chat/approve"
+      desc: "审批工具"
+      caller: "前端 ChatView"
+    - path: "POST /api/chat/abort"
+      desc: "中止本轮"
+      caller: "前端 ChatView"
+    - path: "POST /api/sessions"
+      desc: "建会话并绑 SOP"
+      caller: "前端会话面板"
+    - path: "GET /api/sessions/{id}"
+      desc: "读会话与消息"
+      caller: "前端 ChatView"
+    - path: "PATCH /api/sessions/{id}/live"
+      desc: "实时开关"
+      caller: "前端控制栏"
+    - path: "PUT /api/sessions/{id}/workspace-root"
+      desc: "设工作目录"
+      caller: "前端工作目录选择"
+    - path: "PUT /api/sessions/{id}/trust-level"
+      desc: "设信任度"
+      caller: "前端控制栏"
+    - path: "GET /api/sessions/{id}/turns"
+      desc: "轮概览"
+      caller: "前端消息导航"
+    - path: "GET/POST /api/sessions/{id}/branches"
+      desc: "分叉列表/创建"
+      caller: "前端分叉面板"
+    - path: "PUT /api/sessions/{id}/active-branch"
+      desc: "切活动分叉"
+      caller: "前端分叉面板"
+    - path: "GET/POST /api/instructions"
+      desc: "指令列表/创建"
+      caller: "前端指令面板"
+    - path: "GET /api/sessions/{id}/context-tokens"
+      desc: "上下文 token"
+      caller: "前端控制栏"
+    - path: "PUT /api/messages/actions"
+      desc: "批量消息动作"
+      caller: "前端消息导航"
+  event:
+    - channel: "user_message_tx"
+      desc: "新用户消息广播"
+      payload: "session_id, message"
+  rust:
+    - symbol: "RunManager::live"
+      desc: "读齐会话运行态"
+      caller: "chat / flow"
+    - symbol: "agent::render_messages"
+      desc: "组装上下文"
+      caller: "api::sessions"
+    - symbol: "agent::turn_overviews"
+      desc: "轮概览"
+      caller: "api::sessions"
+
+dependencies:
+  - type: module
+    name: "tools::ToolRegistry"
+    usage: "执行工具与渲染"
+  - type: module
+    name: "sop::SopRegistry"
+    usage: "取 SOP 配置/节点"
+  - type: module
+    name: "flow::FlowEngine"
+    usage: "读当前流程节点"
+  - type: db
+    name: "sessions"
+    usage: "会话状态"
+  - type: db
+    name: "messages"
+    usage: "消息存储"
+  - type: db
+    name: "branches"
+    usage: "分叉与消息路径"
+  - type: db
+    name: "instructions"
+    usage: "指令存储"
+
 files:
   core:
     - src/agent/mod.rs

@@ -1,0 +1,110 @@
+name: flow
+title: 流程运行功能
+owner: human
+
+description: |
+  流程运行功能域。
+  负责：从 SOP 定义推进到会话运行态、节点执行器、运行态广播与流程写接口。
+  核心不变量：
+  - 进度只在 DB（sessions.step_id / flow_frames），引擎无状态推进。
+  - user_talk 与 send_command(attach_input) 是仅有的安全停点。
+  - 多下游只自动取第一条，其余出口由人点卡片选择。
+  - 执行器只做本节点的事，不持有全局状态。
+
+rules:
+  boundary: |
+    只管流程推进、节点执行、运行态广播与流程写接口。
+    不碰：SOP 定义文件加载、消息窗口裁剪、经验系统、审批决策本身。
+  design: |
+    v1 六种节点：user_talk / send_command / switch_mode / scene / prune / tool_call。
+    v2 三种节点：user_talk / send_command / tool_call，连接 = { scene, node }。
+    无下游 = 停在原地，不自动回 entry。
+  coupling: |
+    上游依赖：sop(StepNode/SopRegistry)、models(flow)、repositories(flow/session/message)。
+    下游消费：api(flows)、frontend(components/flow + api/flow.ts)。
+    注意：flow 引擎通过 SopRegistry 读节点，不直接读 yaml；DB 是进度唯一真相。
+
+interfaces:
+  http:
+    - path: "POST /api/flows/next"
+      desc: "点出口卡片推进"
+      caller: "前端流程面板"
+    - path: "POST /api/flows/route"
+      desc: "导航并连边"
+      caller: "前端流程面板"
+    - path: "POST /api/flows/input"
+      desc: "提交节点输入"
+      caller: "前端流程面板"
+    - path: "GET /api/flows/state/{session_id}"
+      desc: "查运行态"
+      caller: "前端流程面板"
+  event:
+    - channel: "flow_state_tx"
+      desc: "运行态广播"
+      payload: "running, current_step, error"
+  rust:
+    - symbol: "FlowEngine::current_step"
+      desc: "算当前位置"
+      caller: "api::flows"
+    - symbol: "FlowEngine::next"
+      desc: "推进到目标节点"
+      caller: "api::flows"
+    - symbol: "FlowEngine::route_to"
+      desc: "连边后推进"
+      caller: "api::flows"
+    - symbol: "FlowEngine::submit_input"
+      desc: "提交停点输入"
+      caller: "api::flows"
+    - symbol: "ExecutorRegistry::get"
+      desc: "按类型取执行器"
+      caller: "FlowEngine"
+
+dependencies:
+  - type: module
+    name: "sop::SopRegistry"
+    usage: "按节点 id 取节点定义"
+  - type: module
+    name: "models::flow::StepType"
+    usage: "节点类型解析"
+  - type: module
+    name: "repositories::session"
+    usage: "读会话 sop_name / step_id"
+  - type: db
+    name: "sessions.step_id"
+    usage: "当前位置唯一真相"
+  - type: db
+    name: "flow_frames"
+    usage: "轨迹与当前错误"
+  - type: file
+    name: "<data_dir>/sops/<name>/sop.yaml"
+    usage: "节点定义来源（只读）"
+
+files:
+  core:
+    - src/flow/mod.rs
+    - src/flow/executor/mod.rs
+    - src/flow/executor/prune.rs
+    - src/flow/executor/scene.rs
+    - src/flow/executor/send_command.rs
+    - src/flow/executor/switch_mode.rs
+    - src/flow/executor/tool_call.rs
+    - src/flow/executor/user_talk.rs
+    - src/flow/v2/mod.rs
+  storage:
+    - src/models/flow.rs
+    - src/repositories/flow/mod.rs
+    - src/repositories/flow/entity.rs
+  api:
+    - src/api/flows.rs
+  frontend:
+    - frontend/src/api/flow.ts
+    - frontend/src/components/flow/FlowCommandNode.vue
+    - frontend/src/components/flow/FlowDialog.vue
+    - frontend/src/components/flow/FlowEditor.vue
+    - frontend/src/components/flow/FlowPruneNode.vue
+    - frontend/src/components/flow/FlowSceneNode.vue
+    - frontend/src/components/flow/FlowSwitchModeNode.vue
+    - frontend/src/components/flow/FlowToolNode.vue
+    - frontend/src/components/flow/FlowUserNode.vue
+    - frontend/src/components/flow/ToolSchemaHint.vue
+    - frontend/src/components/flow/flowNode.css

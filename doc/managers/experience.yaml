@@ -20,6 +20,55 @@ rules:
     上游依赖：models(experience)、repositories(experience)。
     下游消费：experience_api / experience_graph_api、前端 views/experience、components/goals。
 
+interfaces:
+  http:
+    - path: "GET /api/exp/stats"
+      desc: "经验统计"
+      caller: "前端 HomeView"
+    - path: "GET /api/exp/recent"
+      desc: "最近经验"
+      caller: "前端 HomeView"
+    - path: "GET /api/exp/tags"
+      desc: "标签列表"
+      caller: "前端 TagManager"
+    - path: "GET /api/exp/search"
+      desc: "经验搜索"
+      caller: "前端 ConclusionsList"
+    - path: "GET/POST /api/exp/conclusions"
+      desc: "结论列表/新增"
+      caller: "前端 ConclusionsList"
+    - path: "GET/POST /api/exp/ideas"
+      desc: "灵感列表/新增"
+      caller: "前端 IdeasView"
+    - path: "GET/POST /api/exp/goals"
+      desc: "目标列表/新增"
+      caller: "前端 GoalsGraph"
+    - path: "GET /api/exp/goals/graph"
+      desc: "目标 DAG"
+      caller: "前端 GoalsGraph"
+    - path: "GET/POST /api/exp/capitals"
+      desc: "资本列表/新增"
+      caller: "前端 CapitalsView"
+  event: []
+  rust:
+    - symbol: "repositories::experience::dag"
+      desc: "目标 DAG 算法"
+      caller: "experience_graph_api"
+
+dependencies:
+  - type: module
+    name: "models::experience"
+    usage: "经验类型"
+  - type: db
+    name: "experience"
+    usage: "经验数据"
+  - type: db
+    name: "goals"
+    usage: "目标 DAG"
+  - type: db
+    name: "conclusions"
+    usage: "结论数据"
+
 files:
   core:
     - src/repositories/experience/dag.rs

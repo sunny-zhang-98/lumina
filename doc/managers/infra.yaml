@@ -18,6 +18,70 @@ rules:
   coupling: |
     被所有域依赖；自身不依赖任何业务域。
 
+interfaces:
+  http:
+    - path: "GET /api/health"
+      desc: "健康检查"
+      caller: "部署探针"
+    - path: "GET /api/providers"
+      desc: "模型提供商列表"
+      caller: "前端 ModelSelector"
+    - path: "GET /api/trust-levels"
+      desc: "信任度档位"
+      caller: "前端控制栏"
+    - path: "POST /api/assets"
+      desc: "上传素材"
+      caller: "前端 ChatView"
+    - path: "GET /api/assets/{id}"
+      desc: "取素材"
+      caller: "前端 ChatView"
+    - path: "GET /api/fs/list"
+      desc: "只读目录浏览"
+      caller: "前端 WorkspacePicker"
+    - path: "GET /api/fs/recent"
+      desc: "最近目录"
+      caller: "前端 WorkspacePicker"
+    - path: "WS /api/ws"
+      desc: "前端事件长连接"
+      caller: "前端 socket"
+  event: []
+  rust:
+    - symbol: "AppState"
+      desc: "全局共享状态"
+      caller: "所有 handler"
+    - symbol: "db::connect"
+      desc: "连接 SQLite"
+      caller: "main"
+    - symbol: "db::run_migrations"
+      desc: "跑迁移"
+      caller: "main"
+
+dependencies:
+  - type: module
+    name: "sop"
+    usage: "启动加载 SOP"
+  - type: module
+    name: "agent"
+    usage: "会话运行态"
+  - type: module
+    name: "tools"
+    usage: "工具注册"
+  - type: module
+    name: "plugins"
+    usage: "插件管理器"
+  - type: module
+    name: "flow"
+    usage: "流程引擎"
+  - type: module
+    name: "config"
+    usage: "运行/模型配置"
+  - type: external
+    name: "SQLite"
+    usage: "持久化"
+  - type: external
+    name: "axum/tokio"
+    usage: "HTTP/异步运行时"
+
 files:
   core:
     - src/main.rs
