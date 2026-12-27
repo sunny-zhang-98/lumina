@@ -170,7 +170,7 @@ fn reload_one(registry: &SopRegistry, root: &Path, name: &str) -> Option<SopChan
 
     match load::load_one_in(&dir, name, &yaml) {
         Ok(sop) => {
-            let fp = super::store::fingerprint(&sop.spec);
+            let fp = super::store::fingerprint_sop(&sop.spec);
             // 内存里已经是这份内容 → 自己写盘的回升，不必再推一遍。
             // 按指纹判断而不是按路径/时间戳：外部改成等价内容时也确实无事可做。
             if registry.fingerprint_of(name).as_deref() == Some(fp.as_str()) {
@@ -203,12 +203,22 @@ mod tests {
     use std::path::PathBuf;
 
     const SOP: &str = r#"
-apiVersion: 1
+apiVersion: 2
 name: demo
 prompt:
   layout: 原来的提示词
+entry_scene: start
+"#;
+
+    const SCENE: &str = r#"
+apiVersion: 2
+name: start
+uses:
+  tools: []
+  policies: []
+tools: {}
 entry: 00000000-0000-0000-0000-000000000001
-nodes:
+steps:
   - id: 00000000-0000-0000-0000-000000000001
     type: user_talk
     title: 开始
@@ -220,8 +230,9 @@ nodes:
         let root = std::env::temp_dir().join(format!("lumina-sop-watch-{tag}"));
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("demo");
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
         std::fs::write(dir.join("sop.yaml"), SOP).unwrap();
+        std::fs::write(dir.join("scenes").join("start.yaml"), SCENE).unwrap();
         let (reg, _) = SopRegistry::load_from(&root);
         (root, Arc::new(reg))
     }

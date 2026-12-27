@@ -17,6 +17,8 @@ use uuid::Uuid;
 pub struct TurnRequest {
     /// 本轮用的 SOP 名。`None` = 用会话绑定的那份。
     pub sop_name: Option<String>,
+    /// v2 情景模式名。只对 v2 SOP 有效：按 scene 合并能力。
+    pub scene_name: Option<String>,
     /// 思考开关。`None` = 用会话/默认；`Some` = 强制覆盖。
     pub thinking: Option<bool>,
     pub model_id: Option<String>,
@@ -118,9 +120,10 @@ pub async fn start_turn(
             .ok()
             .flatten(),
     };
-    let sop_config = sop_name
-        .as_deref()
-        .and_then(|n| crate::sop_config(state, n));
+    let sop_config = sop_name.as_deref().and_then(|n| {
+        let scene = req.scene_name.as_deref()?;
+        crate::sop_config(state, n, scene)
+    });
 
     let level = match req.trust_level {
         Some(l) => Some(l),

@@ -128,11 +128,11 @@ pub(crate) async fn run_tool(
     // 当前节点：有就带上（计数靠它），没有（纯对话会话）就 NULL。
     let step_id = state
         .flow_engine
-        .current_step(&state, session_id)
+        .current(&state, session_id)
         .await
         .ok()
         .flatten()
-        .map(|s| s.id);
+        .map(|(_, s)| s.id);
 
     crate::flow::executor::call_tool_once(&state, session_id, step_id, &body.tool, params)
         .await
@@ -197,19 +197,25 @@ pub(crate) async fn suggest_tools(
     if let Some(step_id) = step_id {
         // ── 来源 1：本节点自己就是 tool_call 时，把它的固定参数放进候选 ──
         //
-        // 「已存的 tool_call 节点」指的就是**当前节点**：它在 `sop.yaml` 里写死了
+        // 「已存的 tool_call 节点」指的就是**当前节点**：它在 scene 文件里写死了
         // `config.tool` / `config.params`。别的节点上用过什么，那是别人的事。
-        if let Some(node) = state.sops.node(step_id) {
-            if node.r#type == "tool_call" {
-                if let Some(tool) = node.config.get("tool").and_then(|v| v.as_str()) {
-                    let params = node
-                        .config
-                        .get("params")
-                        .cloned()
-                        .unwrap_or_else(|| serde_json::json!({}));
-                    if let Some(t) = state.registry.get(tool) {
-                        if hit(&kw, &tools::to_api_name(tool)) {
-                            push(&mut items, &mut seen, t, params, 0, false);
+        if let Some((sop_name, scene_name)) = state.sops.locate_step(step_id) {
+            if let Some(sop) = state.sops.get(&sop_name) {
+                if let Some(scene) = sop.scene(&scene_name) {
+                    if let Some(node) = scene.spec.steps.iter().find(|s| s.id == step_id) {
+                        if node.r#type == crate::sop::spec::StepType::ToolCall {
+                            if let Some(tool) = node.config.get("tool").and_then(|v| v.as_str()) {
+                                let params = node
+                                    .config
+                                    .get("params")
+                                    .cloned()
+                                    .unwrap_or_else(|| serde_json::json!({}));
+                                if let Some(t) = state.registry.get(tool) {
+                                    if hit(&kw, &tools::to_api_name(tool)) {
+                                        push(&mut items, &mut seen, t, params, 0, false);
+                                    }
+                                }
+                            }
                         }
                     }
                 }

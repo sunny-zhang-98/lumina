@@ -1,17 +1,13 @@
-//! 「这个工具写哪份 SOP」—— 策略工具 / 组合工具的共同前提。
+//! 「这个工具写哪份 SOP」—— 组合工具（luamgr.*）的共同前提。
 //!
-//! 角色被 SOP 取代之后，工具白名单、放行策略、Lua 组合脚本**全部住在
-//! `<data_dir>/sops/<name>/sop.yaml` 里**，不再有全局的 DB 表。所以这两族
-//! 工具都得先回答一个问题：**这次调用该写哪份 SOP？**
+//! v2 里 SOP 是 scene 化目录：`sop.yaml` 是岗位壳，Lua 组合脚本住在
+//! `SopSpec.scripts` 里。所以组合工具得先回答：**这次调用该写哪份 SOP？**
 //!
 //! 答案只能来自会话：`sessions.sop_name`。因此：
 //!
 //! - 纯对话会话（`sop_name` 为空）没有 SOP 可写，调用一律报错；
-//! - 写入一律走 [`crate::sop::SopRegistry::update`]，复用它的写锁 / 指纹比对 /
-//!   校验 / 内存索引同步，不自己开一条写盘的路。
-//!
-//! 定位键也跟着变了：yaml 里策略的身份是 **key（名字）**，不是 DB 的 uuid；
-//! 组合脚本的身份同样是 `scripts` 的 key。这里的 `resolve` 只负责前一半。
+//! - 写入一律走 [`crate::sop::SopRegistry::save_sop`]，复用它的写锁 / 校验 /
+//!   内存索引同步，不自己开一条写盘的路。
 
 use crate::sop::{SopRegistry, StoreError};
 use uuid::Uuid;
@@ -39,7 +35,7 @@ impl SopTarget {
             .map_err(|e| format!("查询会话绑定失败: {e}"))?
             .filter(|n| !n.trim().is_empty())
             .ok_or_else(|| {
-                "当前会话没有绑定 SOP（纯对话会话），策略 / 组合工具只能写进某份 SOP 的 \
+                "当前会话没有绑定 SOP（纯对话会话），组合工具只能写进某份 SOP 的 \
                  sop.yaml。请让用户在绑定了 SOP 的会话里调用。"
                     .to_string()
             })?;
@@ -55,48 +51,28 @@ impl SopTarget {
         })
     }
 
-    /// 读盘 → 改 → 校验 → 写回 + 同步内存索引。
+    /// 读内存 spec → 改 → 校验 → 写回 + 同步内存索引。
     ///
     /// `edit` 返回 `Err(错误列表)` 就整份不写盘。
     ///
-    /// **不传 `expect_hash`**：工具是模型在跑的，它手里不可能有「用户视角的最新指纹」，
-    /// 传一个猜的值只会随机撞 `Stale`。并发安全由 `SopRegistry::update` 里那把它
-    /// 自己的写锁保证（同一份 SOP 的写请求串行）。
+    /// **不传 `expect_hash`**：工具是模型在跑的，它手里不可能有「用户视角的最新指纹」。
+    /// 并发安全由 `SopRegistry::save_sop` 里那把写锁保证（同一份 SOP 的写请求串行）。
     pub fn edit<F>(&self, edit: F) -> Result<(), String>
     where
         F: FnOnce(&mut crate::sop::SopSpec) -> Result<(), Vec<String>>,
     {
+        let sop = self
+            .sops
+            .get(&self.sop_name)
+            .ok_or_else(|| format!("SOP `{}` 不在已加载列表里", self.sop_name))?;
+        let mut spec = sop.spec.clone();
+        edit(&mut spec)
+            .map_err(|errs| format!("改动未通过，未写入：{}", errs.join("；")))?;
         self.sops
-            .update(&self.sop_name, None, edit)
+            .save_sop(&spec, None)
             .map_err(|e| match e {
                 StoreError::Invalid(errs) => format!("改动没通过校验，未写入：{}", errs.join("；")),
                 other => format!("写入 SOP `{}` 失败：{other}", self.sop_name),
             })
-    }
-}
-
-/// 策略 key 校验：它是 `modes` 引用策略时写的名字，不能为空、不能含换行。
-pub fn check_policy_key(key: &str) -> Result<(), String> {
-    if key.trim().is_empty() {
-        return Err("策略 key 不能为空（它就是 `modes` 引用它时用的名字）".into());
-    }
-    if key.contains('\n') || key.contains('\r') {
-        return Err("策略 key 不能含换行".into());
-    }
-    Ok(())
-}
-
-/// kind 合法性。三族工具共用这一份。
-pub const KINDS: [&str; 3] = ["blacklist", "whitelist", "danger"];
-
-pub fn kind_ok(kind: &str) -> bool {
-    KINDS.contains(&kind)
-}
-
-/// `expect` 按 kind 校验：danger 认 safe/risky，其余认 pass/ask/deny。
-pub fn valid_expect(kind: &str, v: &str) -> bool {
-    match kind {
-        "danger" => v == "safe" || v == "risky",
-        _ => matches!(v, "pass" | "ask" | "deny"),
     }
 }

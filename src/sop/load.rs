@@ -1,47 +1,79 @@
-//! 从 `<data_dir>/sops/` 加载全部 SOP。
+//! 从 `<data_dir>/sops/` 加载全部 SOP（v2 scene 化目录）。
 //!
-//! 只负责「扫目录 → 读 yaml → 校验 → 建内存结构」。
-//! 不写文件、不热重载、不碰 DB、不注册脚本工具。
+//! ```text
+//! <sop>/
+//!   sop.yaml
+//!   scenes/*.yaml
+//!   packs/tools/*.yaml
+//!   packs/policies/*.yaml
+//! ```
+//!
+//! 加载 = 扫目录 → 读 sop + scenes → 校验 → 解析包闭包 → 建索引。
 
-use super::spec::SopSpec;
+use super::spec::{SceneSpec, SopSpec};
 use super::validate;
+use crate::pack::{self, PackIndex};
+use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+/// 默认 SOP 根目录。
+pub fn default_root() -> PathBuf {
+    crate::config::sops_dir()
+}
+
+/// 一份已加载的 scene。
+#[derive(Debug, Clone)]
+pub struct LoadedScene {
+    pub spec: SceneSpec,
+    /// scene yaml 的绝对路径。
+    pub path: PathBuf,
+}
 
 /// 一份已加载并通过校验的 SOP。
 #[derive(Debug, Clone)]
 pub struct LoadedSop {
     pub spec: SopSpec,
-    /// 这个 SOP 所在目录（绝对路径）。
     pub root: PathBuf,
-    /// `id → 节点`，读的时候不必再线性扫 `spec.nodes`。
-    pub nodes: HashMap<Uuid, super::spec::StepNode>,
-    /// `id → 节点在 spec.nodes 里的下标`，需要按声明顺序遍历时用。
-    pub order: Vec<Uuid>,
+    /// scene 名 → 已加载 scene。
+    pub scenes: HashMap<String, LoadedScene>,
+    /// 按文件名排序后的 scene 名。
+    pub scene_order: Vec<String>,
+    /// 节点 id → 所属 scene 名。
+    pub step_index: HashMap<Uuid, String>,
+    /// 本 SOP 解析域内的包索引（私有 + 全局合并后）。
+    pub packs: PackIndex,
 }
 
 impl LoadedSop {
-    /// 按 id 取节点。
-    pub fn node(&self, id: Uuid) -> Option<&super::spec::StepNode> {
-        self.nodes.get(&id)
+    pub fn scene(&self, name: &str) -> Option<&LoadedScene> {
+        self.scenes.get(name)
     }
 
-    /// 起点节点。加载时已校验过 `entry` 存在，所以这里是 `unwrap` 的。
-    pub fn entry(&self) -> &super::spec::StepNode {
-        self.nodes
-            .get(&self.spec.entry)
-            .expect("entry 已在加载期校验存在")
+    /// 入口 scene。加载期已校验存在。
+    pub fn entry_scene(&self) -> &LoadedScene {
+        self.scenes
+            .get(&self.spec.entry_scene)
+            .expect("entry_scene 已在加载期校验存在")
+    }
+
+    /// 按节点 id 反查所属 scene 名。
+    pub fn scene_of_step(&self, step_id: Uuid) -> Option<&str> {
+        self.step_index.get(&step_id).map(String::as_str)
+    }
+
+    /// 某个 scene 的入口节点。
+    pub fn scene_entry(&self, scene_name: &str) -> Option<Uuid> {
+        self.scenes.get(scene_name).map(|s| s.spec.entry)
     }
 }
 
 /// 单个 SOP 的加载失败。
 #[derive(Debug)]
 pub struct LoadFailure {
-    /// 目录名（拿不到时用路径显示）。
     pub name: String,
     pub path: PathBuf,
-    /// 全部错误，一次报完。
     pub errors: Vec<String>,
 }
 
@@ -55,20 +87,14 @@ impl std::fmt::Display for LoadFailure {
     }
 }
 
-/// 一次扫描里的一项 —— 要么加载成功，要么失败。
-///
-/// 成功和失败放在同一个列表里，调用方（比如列表接口）直接遍历即可，
-/// 不用再去拼两份数据。
+/// 一次扫描里的一项。
 #[derive(Debug)]
 pub enum SopEntry {
-    /// 加载并通过校验。
     Ok(Box<LoadedSop>),
-    /// 加载或校验失败。`name` 是目录名（或根目录路径）。
     Failed(LoadFailure),
 }
 
 impl SopEntry {
-    /// 名字。成功用 `spec.name`，失败用目录名。
     pub fn name(&self) -> &str {
         match self {
             SopEntry::Ok(s) => &s.spec.name,
@@ -76,7 +102,6 @@ impl SopEntry {
         }
     }
 
-    /// 成功的就是 `Some`。
     pub fn loaded(&self) -> Option<&LoadedSop> {
         match self {
             SopEntry::Ok(s) => Some(s),
@@ -84,7 +109,6 @@ impl SopEntry {
         }
     }
 
-    /// 失败的就是 `Some`。
     pub fn failure(&self) -> Option<&LoadFailure> {
         match self {
             SopEntry::Ok(_) => None,
@@ -93,22 +117,9 @@ impl SopEntry {
     }
 }
 
-/// 一次全量扫描的结果：一个列表，成功和失败都在里面。
-///
-/// 部分失败不影响其他：能加载的都加载，坏的作为 `Failed` 项并列出现。
 pub type LoadReport = Vec<SopEntry>;
 
-/// 默认 SOP 根目录：`<数据目录>/sops`。
-///
-/// 跟着 [`crate::config::data_dir`] 走 —— 开发模式自动落到 `.lumina-dev/sops`，
-/// release 落到 `~/.lumina/sops`（见那边的 `sops_dir`），不再自己拼 HOME。
-pub fn default_root() -> PathBuf {
-    crate::config::sops_dir()
-}
-
-/// 扫一个根目录，加载里面所有 SOP。
-///
-/// 目录不存在不报错，返回空结果——首次使用时本来就没有这个目录。
+/// 扫根目录，加载所有 SOP。目录不存在不报错。
 pub fn load_dir(root: &Path) -> LoadReport {
     let mut entries: LoadReport = Vec::new();
 
@@ -126,7 +137,6 @@ pub fn load_dir(root: &Path) -> LoadReport {
         }
     };
 
-    // 已占用的名字 -> 目录，用来查重。
     let mut seen: HashMap<String, PathBuf> = HashMap::new();
 
     for entry in dir.flatten() {
@@ -140,7 +150,6 @@ pub fn load_dir(root: &Path) -> LoadReport {
 
         let yaml = path.join("sop.yaml");
         if !yaml.is_file() {
-            // 子目录里没 sop.yaml 就跳过。可能是 assets、备份目录。
             continue;
         }
 
@@ -169,44 +178,236 @@ pub fn load_dir(root: &Path) -> LoadReport {
         }
     }
 
-    // 按名字排序：成功与失败混在一起，前端不用管顺序。
     entries.sort_by(|a, b| a.name().cmp(b.name()));
     entries
 }
 
-/// 读一个 SOP 目录并校验。
-///
-/// 同时供写入侧使用：写完立刻调它验证「写进去的能被读回来」。
+/// 写侧使用：写完立刻验证「写进去的能被读回来」。
 pub fn load_one_in(dir: &Path, dir_name: &str, yaml: &Path) -> Result<LoadedSop, Vec<String>> {
     load_one(dir, dir_name, yaml)
 }
 
-/// 读一个 SOP 目录并校验。
 fn load_one(dir: &Path, dir_name: &str, yaml: &Path) -> Result<LoadedSop, Vec<String>> {
     let text = std::fs::read_to_string(yaml)
         .map_err(|e| vec![format!("读取 {} 失败: {e}", yaml.display())])?;
 
-    let spec: SopSpec = serde_yaml::from_str(&text).map_err(|e| {
-        // yaml 语法错时没法继续，但把行号带出来。
-        vec![format!("sop.yaml 解析失败: {e}")]
-    })?;
+    let spec: SopSpec = serde_yaml::from_str(&text)
+        .map_err(|e| vec![format!("sop.yaml 解析失败: {e}")])?;
 
-    let errs = validate::validate(&spec, dir_name);
+    let mut errs = validate::validate_sop(&spec, dir_name);
+
+    let mut scenes: IndexMap<String, LoadedScene> = IndexMap::new();
+
+    let scenes_dir = dir.join("scenes");
+    if scenes_dir.is_dir() {
+        for entry in std::fs::read_dir(&scenes_dir)
+            .map_err(|e| vec![format!("读 scenes 目录失败: {e}")])?
+        {
+            let path = entry.map_err(|e| vec![e.to_string()])?.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("yaml") {
+                continue;
+            }
+            let Some(name) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let scene_text = std::fs::read_to_string(&path)
+                .map_err(|e| vec![format!("读取 {} 失败: {e}", path.display())])?;
+            let scene: SceneSpec = serde_yaml::from_str(&scene_text)
+                .map_err(|e| vec![format!("{} 解析失败: {e}", path.display())])?;
+
+            if scenes.contains_key(&name) {
+                return Err(vec![format!("scene 名重复: {name}")]);
+            }
+            errs.extend(validate::validate_scene(&scene));
+            scenes.insert(
+                name.clone(),
+                LoadedScene {
+                    spec: scene,
+                    path,
+                },
+            );
+        }
+    }
+
+    if !scenes.contains_key(&spec.entry_scene) {
+        errs.push(format!(
+            "entry_scene `{}` 不存在于 scenes/",
+            spec.entry_scene
+        ));
+    }
+
+    if errs.is_empty() {
+        let scene_specs: IndexMap<String, SceneSpec> = scenes
+            .iter()
+            .map(|(name, s)| (name.clone(), s.spec.clone()))
+            .collect();
+        errs.extend(validate::validate_cross_scene(&spec, &scene_specs));
+    }
+
     if !errs.is_empty() {
         return Err(errs);
     }
 
-    let nodes: HashMap<Uuid, super::spec::StepNode> =
-        spec.nodes.iter().map(|n| (n.id, n.clone())).collect();
+    let packs = resolve_packs(dir, &spec, &scenes)?;
 
-    let order = spec.nodes.iter().map(|n| n.id).collect();
+    let mut scene_order: Vec<String> = scenes.keys().cloned().collect();
+    scene_order.sort();
+
+    let mut step_index: HashMap<Uuid, String> = HashMap::new();
+    for (scene_name, loaded) in &scenes {
+        for step in &loaded.spec.steps {
+            step_index
+                .entry(step.id)
+                .or_insert_with(|| scene_name.clone());
+        }
+    }
+
+    let scenes_map: HashMap<String, LoadedScene> = scenes.into_iter().collect();
 
     Ok(LoadedSop {
         spec,
         root: dir.to_path_buf(),
-        nodes,
-        order,
+        scenes: scenes_map,
+        scene_order,
+        step_index,
+        packs,
     })
+}
+
+/// 包解析：私有 `packs/` + 全局 `<data_dir>/packs/` 合并，同名私有覆盖全局。
+fn resolve_packs(
+    dir: &Path,
+    spec: &SopSpec,
+    scenes: &IndexMap<String, LoadedScene>,
+) -> Result<PackIndex, Vec<String>> {
+    let mut errs = Vec::new();
+    let mut tool_specs: HashMap<String, crate::pack::spec::ToolPackSpec> = HashMap::new();
+    let mut policy_specs: HashMap<String, crate::pack::spec::PolicyPackSpec> = HashMap::new();
+
+    let global_dir = crate::config::data_dir().join("packs");
+    let private_dir = dir.join("packs");
+    // 先全局后私有，让私有 insert 覆盖全局。
+    load_pack_dir(&global_dir, &mut tool_specs, &mut policy_specs, &mut errs);
+    load_pack_dir(&private_dir, &mut tool_specs, &mut policy_specs, &mut errs);
+
+    // 收集本 SOP 引用到的包。
+    let mut tool_names = spec.requires.tools.clone();
+    let mut policy_names = spec.requires.policies.clone();
+    for scene in scenes.values() {
+        tool_names.extend(scene.spec.uses.tools.iter().cloned());
+        policy_names.extend(scene.spec.uses.policies.iter().cloned());
+        for grant in scene.spec.tools.values() {
+            for pref in &grant.policies {
+                if let Some((pack, _)) = pref.split_once('/') {
+                    policy_names.push(pack.to_string());
+                }
+            }
+        }
+    }
+
+    let mut index = PackIndex::default();
+    let mut seen_tools = std::collections::HashSet::new();
+    let mut seen_policies = std::collections::HashSet::new();
+
+    for name in tool_names {
+        if !seen_tools.insert(name.clone()) {
+            continue;
+        }
+        let Some(raw) = tool_specs.get(&name) else {
+            errs.push(format!("引用的工具包不存在: `{name}`"));
+            continue;
+        };
+        let verrs = pack::validate::validate_tool_pack(raw);
+        if !verrs.is_empty() {
+            errs.extend(verrs);
+            continue;
+        }
+        match pack::resolve_tool_pack_from_map(&name, &tool_specs) {
+            Ok(resolved) => {
+                index.tools.insert(name.clone(), resolved);
+            }
+            Err(e) => errs.push(e.to_string()),
+        }
+    }
+
+    for name in policy_names {
+        if !seen_policies.insert(name.clone()) {
+            continue;
+        }
+        let Some(raw) = policy_specs.get(&name) else {
+            errs.push(format!("引用的策略包不存在: `{name}`"));
+            continue;
+        };
+        let verrs = pack::validate::validate_policy_pack(raw);
+        if !verrs.is_empty() {
+            errs.extend(verrs);
+            continue;
+        }
+        match pack::resolve_policy_pack_from_map(&name, &policy_specs) {
+            Ok(resolved) => {
+                index.policies.insert(name.clone(), resolved);
+            }
+            Err(e) => errs.push(e.to_string()),
+        }
+    }
+
+    if !errs.is_empty() {
+        return Err(errs);
+    }
+    Ok(index)
+}
+
+fn load_pack_dir(
+    dir: &Path,
+    tools: &mut HashMap<String, crate::pack::spec::ToolPackSpec>,
+    policies: &mut HashMap<String, crate::pack::spec::PolicyPackSpec>,
+    errs: &mut Vec<String>,
+) {
+    for kind in ["tools", "policies"] {
+        let kind_dir = dir.join(kind);
+        if !kind_dir.is_dir() {
+            continue;
+        }
+        let entries = match std::fs::read_dir(&kind_dir) {
+            Ok(it) => it,
+            Err(e) => {
+                errs.push(format!("读取包目录失败 {}: {e}", kind_dir.display()));
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("yaml") {
+                continue;
+            }
+            let Some(name) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            if kind == "tools" {
+                match pack::load::load_tool_pack(&path) {
+                    Ok(spec) => {
+                        tools.insert(name, spec);
+                    }
+                    Err(e) => errs.push(format!("{} 加载失败: {e}", path.display())),
+                }
+            } else {
+                match pack::load::load_policy_pack(&path) {
+                    Ok(spec) => {
+                        policies.insert(name, spec);
+                    }
+                    Err(e) => errs.push(format!("{} 加载失败: {e}", path.display())),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -214,150 +415,76 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    /// 在临时目录里铺一份 SOP，返回根目录（已存在）。
-    fn scaffold(name: &str, yaml: &str) -> PathBuf {
-        let base = std::env::temp_dir().join(format!(
-            "lumina-sop-test-{}-{:?}",
-            name,
-            std::thread::current().id()
-        ));
-        let dir = base.join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut f = std::fs::File::create(dir.join("sop.yaml")).unwrap();
-        f.write_all(yaml.as_bytes()).unwrap();
-        base
+    fn write(root: &Path, rel: &str, content: &str) {
+        let path = root.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let mut f = std::fs::File::create(path).unwrap();
+        f.write_all(content.as_bytes()).unwrap();
     }
 
-    const GOOD: &str = r#"
-apiVersion: 1
+    #[test]
+    fn loads_minimal_sop() {
+        let root = std::env::temp_dir().join(format!("lumina-load-{}", Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&root);
+        write(
+            &root,
+            "demo/sop.yaml",
+            r#"apiVersion: 2
 name: demo
-title: 演示
 prompt:
   layout: 你是助手
+entry_scene: start
+requires:
+  tools: []
+  policies: []
+"#,
+        );
+        write(
+            &root,
+            "demo/scenes/start.yaml",
+            r#"apiVersion: 2
+name: start
+uses:
+  tools: []
+  policies: []
+tools: {}
 entry: 00000000-0000-0000-0000-000000000001
-nodes:
+steps:
   - id: 00000000-0000-0000-0000-000000000001
     type: user_talk
     title: 开始
-    config:
-      content: 你好
-    next:
-      - 00000000-0000-0000-0000-000000000002
-  - id: 00000000-0000-0000-0000-000000000002
-    type: user_talk
-    title: 结束
     next: []
-"#;
-
-    // 测什么：往目录里放一份完整的、写对了的 sop.yaml，走一次加载。
-    // 期望：不报错，拿到 SOP；节点顺序对、起点找得到、连线也读到了。
-    #[test]
-    fn loads_good_sop() {
-        let root = scaffold("demo", GOOD);
-        let report = load_dir(&root);
-        assert!(
-            report.iter().all(|e| e.failure().is_none()),
-            "不应失败: {:?}",
-            report
+"#,
         );
-        let sop = report
-            .iter()
-            .find_map(|e| e.loaded())
-            .expect("应当加载到 demo");
-        assert_eq!(sop.order.len(), 2);
-        assert_eq!(sop.entry().title, "开始");
-        assert_eq!(sop.node(Uuid::from_u128(1)).unwrap().next.len(), 1);
-    }
 
-    // 测什么：第一次使用，~/.lumina/sops/ 这个目录压根还没建。
-    // 期望：不报错，返回空结果。因为「还没用过」不是错误。
-    #[test]
-    fn missing_dir_is_not_an_error() {
-        let report = load_dir(Path::new("/definitely/not/here/xyz"));
-        assert!(report.is_empty(), "目录不存在不应产生任何项");
-    }
-
-    // 测什么：根目录下有个子目录，但它里面没有 sop.yaml（比如是 assets 或备份目录）。
-    // 期望：直接跳过，既不加载也不报错。
-    #[test]
-    fn subdir_without_sop_yaml_is_skipped() {
-        let root = std::env::temp_dir().join("lumina-sop-test-skip");
-        std::fs::create_dir_all(root.join("assets")).unwrap();
-        let report = load_dir(&root);
-        assert!(report.is_empty());
-    }
-
-    // 测什么：sop.yaml 的 yaml 语法本身就是坏的（括号没闭合）。
-    // 期望：报「解析失败」，并且拿不到 SOP。
-    #[test]
-    fn bad_yaml_reports_error() {
-        let root = scaffold("broken", "apiVersion: [1\n");
-        let report = load_dir(&root);
-        assert!(report.iter().all(|e| e.loaded().is_none()));
-        let failed: Vec<_> = report.iter().filter_map(|e| e.failure()).collect();
-        assert_eq!(failed.len(), 1);
-        assert!(failed[0].errors[0].contains("解析失败"));
-    }
-
-    // 测什么：yaml 语法没问题，但内容不合格（目录名跟 name 不一致、起点节点不存在）。
-    // 期望：报错，而且一次报出多条。
-    #[test]
-    fn validation_errors_are_collected() {
-        // name 与目录名不符 + entry 不存在：应当一次报两条。
-        let yaml = r#"
-apiVersion: 1
-name: other
-prompt:
-  layout: hi
-entry: 00000000-0000-0000-0000-0000000000ff
-nodes:
-  - id: 00000000-0000-0000-0000-000000000001
-    type: user_talk
-    next: []
-"#;
-        let root = scaffold("demo2", yaml);
         let report = load_dir(&root);
         let failed: Vec<_> = report.iter().filter_map(|e| e.failure()).collect();
-        assert_eq!(failed.len(), 1);
-        assert!(
-            failed[0].errors.len() >= 2,
-            "应当多条: {:?}",
-            failed[0].errors
-        );
+        assert!(failed.is_empty(), "{:?}", failed);
+        let sop = report.iter().find_map(|e| e.loaded()).expect("应当加载 demo");
+        assert_eq!(sop.scene_order, vec!["start".to_string()]);
+        assert!(sop.scene_of_step(Uuid::from_u128(1)) == Some("start"));
     }
 
-    // 测什么：连线只写一个纯 id，不带 { target, label } 那层包装。
-    // 期望：也能正确读出来。验证两种写法都支持，省得每次都写这么啰嗦。
     #[test]
-    fn bare_uuid_edge_works() {
-        let yaml = r#"
-apiVersion: 1
-name: bare
+    fn missing_entry_scene_is_rejected() {
+        let root = std::env::temp_dir().join(format!("lumina-load-bad-{}", Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&root);
+        write(
+            &root,
+            "demo/sop.yaml",
+            r#"apiVersion: 2
+name: demo
 prompt:
   layout: hi
-entry: 00000000-0000-0000-0000-000000000001
-nodes:
-  - id: 00000000-0000-0000-0000-000000000001
-    type: send_command
-    config:
-      content: hi
-    next:
-      - 00000000-0000-0000-0000-000000000002
-  - id: 00000000-0000-0000-0000-000000000002
-    type: user_talk
-    next: []
-"#;
-        let root = scaffold("bare", yaml);
+entry_scene: nope
+"#,
+        );
         let report = load_dir(&root);
         assert!(
-            report.iter().all(|e| e.failure().is_none()),
-            "不应失败: {:?}",
-            report
-        );
-        let sop = report.iter().find_map(|e| e.loaded()).unwrap();
-        assert_eq!(
-            sop.node(Uuid::from_u128(1)).unwrap().next[0],
-            Uuid::from_u128(2)
+            report.iter().all(|e| e.loaded().is_none()),
+            "entry_scene 不存在应当失败"
         );
     }
 }

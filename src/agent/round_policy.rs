@@ -1,19 +1,18 @@
-//! 一轮对话的配置视图：角色配置、工作模式、裁决表。
+//! 一轮对话的配置视图：角色配置、裁决表。
 //!
-//! [`RoundPolicy::load`] **每轮都要调一次**，不能挪出循环。工作模式会在会话
-//! 中途被切换，「切完立即生效」是这个设计的全部意义。
+//! [`RoundPolicy::load`] **每轮都要调一次**，不能挪出循环。v2 的能力来自
+//! 当前 scene，在 `start_turn` 里已由 `crate::sop_config` 按 scene 合并好。
 
-use crate::models::agent_types::{ModeConfig, SopConfig};
+use crate::models::agent_types::SopConfig;
 use crate::tools::ToolRegistry;
 use serde_json::Value;
-use uuid::Uuid;
 
 use super::env::RunEnv;
 
 /// 一轮对话的配置视图。
 ///
 /// `role` 只用于**下发**（tools 数组、system prompt）；`effective` 只用于
-/// **裁决**（白名单 + 策略链），角色叠加工作模式，同名以模式为准。
+/// **裁决**（白名单 + 策略链）。
 pub struct RoundPolicy<'a> {
     pub role: &'a Option<SopConfig>,
     pub effective: Option<SopConfig>,
@@ -22,14 +21,12 @@ pub struct RoundPolicy<'a> {
 impl<'a> RoundPolicy<'a> {
     /// **每轮调一次，不要缓存。** `effective` 每轮重建、绝不写回 `role`。
     ///
-    /// 模式从 `env.live` 现读 —— 会话状态在起 run 前已由 `SessionLive::load_state`
-    /// 读齐；中途切模式会 `set_mode` 更新它，所以下一轮读到新值（切完立即生效）。
+    /// v2 没有工作模式：能力已经按 scene 合并进 `sop_config`，这里直接拿它做
+    /// 裁决视图，不做二次叠加。
     pub fn load(env: &'a RunEnv) -> Self {
-        let mode = env.live.mode();
-        let effective = merged(&env.spec.sop_config, mode.as_ref());
         Self {
             role: &env.spec.sop_config,
-            effective,
+            effective: env.spec.sop_config.clone(),
         }
     }
 }
@@ -47,91 +44,4 @@ pub fn tool_list(registry: &ToolRegistry, sop_config: &Option<SopConfig>) -> Vec
         out.extend(registry.to_anthropic_tools_filtered(&meta));
     }
     out
-}
-
-/// 返回副本而非就地改：写回会让上一轮模式的工具残留。
-///
-/// 只给裁决用；下发永远用原始角色配置 —— 模式里的工具靠 `tool.list` 被发现、
-/// 按名字调用。
-fn merged(sop_config: &Option<SopConfig>, mode: Option<&ModeConfig>) -> Option<SopConfig> {
-    let mut config = sop_config.clone();
-    if let (Some(c), Some(m)) = (config.as_mut(), mode) {
-        c.merge_mode(m);
-    }
-    config
-}
-
-/// 从 SOP 定义组装工作模式的运行时形态。**不查库** —— `sop_name` / `mode_id`
-/// 由调用方从 `SessionLive` 传入（`load_state` 时已解析）。
-///
-/// 读不到就返回 `None`，那时策略一律拒绝，是安全的一侧。
-pub(crate) fn load_mode(
-    sops: &crate::sop::SopRegistry,
-    sop_name: Option<&str>,
-    session_mode_id: Option<Uuid>,
-    sop_config: &Option<SopConfig>,
-) -> Option<ModeConfig> {
-    // 会话级覆盖优先，没有就用角色的默认模式。
-    let mode_id = session_mode_id.or_else(|| sop_config.as_ref().and_then(|c| c.mode_id))?;
-
-    // 模式定义来自会话绑定的那份 SOP，不查 `work_modes` 表。
-    let sop = sops.get(sop_name?)?;
-    let mode = sop.spec.modes.get(&mode_id)?;
-
-    // 策略链：模式里只写策略名，脚本到顶层 `policies` 库里查。
-    let mut tool_policies: std::collections::HashMap<String, crate::agent::policy::Chains> =
-        Default::default();
-    for (tool, names) in &mode.policies {
-        let mut chains = crate::agent::policy::Chains::default();
-        for name in names {
-            let Some(def) = sop.spec.policies.get(name) else {
-                // 名字拼错在校验期已拦；运行期兜底跳过，不让整轮跑挂。
-                continue;
-            };
-            let p = crate::agent::policy::Policy {
-                name: if def.name.is_empty() {
-                    name.clone()
-                } else {
-                    def.name.clone()
-                },
-                tool: def.tool.clone(),
-                kind: def.kind.clone(),
-                script: def.script.clone(),
-            };
-            match def.kind.as_str() {
-                "blacklist" => chains.blacklist.push(p),
-                "whitelist" => chains.whitelist.push(p),
-                _ => {}
-            }
-        }
-        tool_policies.insert(tool.clone(), chains);
-    }
-
-    // danger 只来自本 SOP 文件，不叠加数据库 —— 策略只有 `sop.yaml` 一个真源。
-    // 按策略自身的 `tool` 匹配，不需要在模式里绑定。
-    let mut global_danger: Vec<crate::agent::policy::Policy> = Vec::new();
-
-    for (key, def) in &sop.spec.policies {
-        if def.kind != "danger" {
-            continue;
-        }
-        global_danger.push(crate::agent::policy::Policy {
-            name: if def.name.is_empty() {
-                key.clone()
-            } else {
-                def.name.clone()
-            },
-            tool: def.tool.clone(),
-            kind: def.kind.clone(),
-            script: def.script.clone(),
-        });
-    }
-
-    Some(ModeConfig {
-        name: mode.name.clone(),
-        // spec 里是保序的 `IndexMap`，运行时只做查表，转成 `HashMap` 即可。
-        tool_auto_run: mode.auto_run.iter().map(|(k, v)| (k.clone(), *v)).collect(),
-        tool_policies,
-        global_danger,
-    })
 }

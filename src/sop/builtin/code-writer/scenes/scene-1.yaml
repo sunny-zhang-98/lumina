@@ -1,0 +1,168 @@
+apiVersion: 2
+name: scene-1
+uses:
+  tools: []
+  policies:
+  - code-writer-policies
+tools:
+  fs.edit_file:
+    auto_run: false
+    policies:
+    - code-writer-policies/fs_edit_file_deny_doc_demand
+  fs.read_file:
+    auto_run: true
+    policies: []
+  fs.grep:
+    auto_run: true
+    policies: []
+  fs.write_file:
+    auto_run: false
+    policies: []
+  fs.create_file:
+    auto_run: false
+    policies: []
+  fs.delete_file:
+    auto_run: false
+    policies: []
+  fs.list_dir:
+    auto_run: true
+    policies: []
+  fs.glob:
+    auto_run: true
+    policies: []
+  fs.move_lines:
+    auto_run: false
+    policies: []
+  lua.frontend_check:
+    auto_run: true
+    policies: []
+  lua.cargo_check:
+    auto_run: true
+    policies: []
+  fs.run_command:
+    auto_run: false
+    policies: []
+  vscode.apply_edit:
+    auto_run: false
+    policies: []
+  fs.read_many:
+    auto_run: true
+    policies: []
+  fs.read_file_focus:
+    auto_run: true
+    policies: []
+  fs.read_file_glance:
+    auto_run: true
+    policies: []
+  fs.split_file:
+    auto_run: false
+    policies: []
+entry: d33454a7-81f0-4d2a-b881-cc44dfbab4ee
+steps:
+- id: d33454a7-81f0-4d2a-b881-cc44dfbab4ee
+  type: user_talk
+  title: 用户对话
+  config: {}
+  next:
+  - node: ae264ef6-fcd5-44a0-b9d2-43dc8cf2015d
+  - node: 490d22c2-47ce-4297-9778-b5e77ca196a0
+- id: ae264ef6-fcd5-44a0-b9d2-43dc8cf2015d
+  type: send_command
+  title: 口语化逐个点说清
+  config:
+    content: '口语化交流，每次说两句一个点，说清一个再说下一个，把刚刚的内容让用户一点点理解
+
+      '
+  next: []
+- id: 490d22c2-47ce-4297-9778-b5e77ca196a0
+  type: send_command
+  title: 摘要
+  config:
+    max_loops: 1
+    content: '请按照下面的标准做一次摘要
+
+
+      # 会话摘要
+
+
+      ## 0. 元信息
+
+      日期 / 分支 / 涉及模块 / 本次提交 hash / 上轮摘要链接
+
+
+      ## 1. 目标与承接
+
+      - 本轮目标（一句话）
+
+      - 上一轮遗留项：哪些关闭了、哪些结转
+
+      - 本轮新出现的诉求（用户中途改主意的地方）
+
+
+      ## 2. 决策记录
+
+      - 已定方案 + 理由
+
+      - 被否决的方案 + 否决原因（谁否决的：用户 / 技术限制）
+
+      - 悬而未决、等用户拍板的开放问题
+
+
+      ## 3. 代码改动
+
+      | 文件 | 性质(增/改/删) | 一句话说明 |
+
+      |---|---|---|
+
+      - 接口 / 类型 / 数据结构变化：旧 → 新
+
+      - 行为变化（用户可感知）：改前 → 改后
+
+
+      ## 4. 机制与不变量
+
+      - 算法 / 流程：改前 → 改后
+
+      - 关键参数与口径（阈值、上限、取哪份数据）
+
+      - 必须守住的不变量（比如「算分口径必须与 engine 一致」）
+
+
+      ## 5. 踩坑
+
+      现象 → 根因 → 修法 → 怎么避免再犯
+
+
+      ## 6. 验证情况
+
+      - 跑过的检查（类型检查 / 测试 / 构建）结果
+
+      - 手工验证了哪些路径
+
+      - 明确没验证的部分
+
+
+      ## 7. 已知限制与欠债
+
+      未实现、临时绕过、丑的地方、待清理的残留文件
+
+
+      ## 8. 下一步
+
+      - 待办（按优先级）
+
+      - 待定事项（需用户决定）
+
+      - 风险点
+
+
+      ## 9. 交接提示
+
+      - 新人接手要先读哪些文件
+
+      - 容易误解的点（文档与实际不符处）
+
+      - 相关文档索引
+
+      '
+  next: []

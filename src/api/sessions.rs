@@ -383,25 +383,23 @@ pub(crate) async fn create_session(
 
     // 绑 SOP 时先确认它真的存在且能加载，再取起点。
     // 名字不存在就该当场报错，别建出一个指向空气的会话。
-    let (sop_name, step_id, default_mode, default_model) = match body.sop_name.as_deref() {
-        None => (None, None, None, None),
+    // v2 的入口 = entry_scene 的 entry 节点；没有默认模式。
+    let (sop_name, step_id, default_model) = match body.sop_name.as_deref() {
+        None => (None, None, None),
         Some(name) => {
             let sop = state
                 .sops
                 .get(name)
                 .ok_or_else(|| format!("SOP 不存在或加载失败: {name}"))?;
-            (
-                Some(name),
-                Some(sop.spec.entry),
-                sop.spec.default_mode,
-                sop.spec.default_model.clone(),
-            )
+            let entry = sop.entry_scene().spec.entry;
+            (Some(name.to_string()), Some(entry), sop.spec.default_model.clone())
         }
     };
 
-    let session = SessionRepository::create_with_sop(&state.sea_db, title, sop_name, step_id)
-        .await
-        .map_err(|e| format!("db: {e}"))?;
+    let session =
+        SessionRepository::create_with_sop(&state.sea_db, title, sop_name.as_deref(), step_id)
+            .await
+            .map_err(|e| format!("db: {e}"))?;
 
     // **必须在第一次 `runs.live()` 之前落库**：`live()` 把库里的值一次性搬进
     // 内存副本，之后再写库本轮仍读不到。顺序错了不报错，只是工具一律 NO_WORKSPACE。
@@ -423,14 +421,7 @@ pub(crate) async fn create_session(
         .await
         .sop_name
         .write()
-        .unwrap() = sop_name.map(str::to_string);
-
-    // 默认工作模式：只写库。`load_mode` 每轮现读库，不读内存。
-    if let Some(mid) = default_mode {
-        SessionRepository::set_mode(&state.sea_db, session.id, Some(mid))
-            .await
-            .map_err(|e| format!("db: {e}"))?;
-    }
+        .unwrap() = sop_name.clone();
 
     // 默认模型：SOP 没指定就用全局默认。同样必须显式初始化，
     // 否则首轮对话读到的 `model_id` 是空值。

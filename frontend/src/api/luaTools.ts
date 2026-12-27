@@ -20,8 +20,6 @@ export interface LuaTool {
   script: string
   /** 渲染模板组（jinja2）：args / args_label / result / preview / result_label */
   tpl: ToolTpl | null
-  /** 在不在该 SOP 的 `tools` 白名单里。不在 = 模型看不见它。 */
-  granted: boolean
 }
 
 /** 新建 / 修改时提交的载荷 */

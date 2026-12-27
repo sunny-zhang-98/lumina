@@ -11,7 +11,6 @@ pub mod exp;
 pub mod lua;
 pub mod luatool;
 pub mod meta;
-pub mod policy;
 pub mod shell;
 pub mod sopctx;
 
@@ -653,7 +652,6 @@ pub fn create_registry(
     exp::register_all(&registry, sea_db);
     default::register_all(&registry, sea_db);
     meta::register_all(&registry, sea_db);
-    policy::register_all(&registry, sea_db, sops);
     // 组合工具管理工具 + SOP 里已有的 scripts
     luatool::register_all(&registry, sops, sea_db);
     luatool::register_all_scripts(&registry, sops);

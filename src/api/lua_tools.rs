@@ -5,6 +5,7 @@
 //! （工具那边是从会话绑定推出来的，页面这边由用户显式选）。
 //!
 //! 写完同步 registry：不注册，模型就看不见这个工具。
+//! v2 不再有 SOP 级 `tools` 白名单：工具授权在 scene 层，所以这里只管脚本本身。
 
 use crate::sop::StoreError;
 use crate::tools::luatool::tool::ScriptDef;
@@ -24,7 +25,7 @@ fn err(e: impl std::fmt::Display) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
 }
 
-/// 把 `SopRegistry` 的错误转成合适的状态码。
+/// 把 `StoreError` 转成合适的状态码。
 fn store_err(e: StoreError) -> (StatusCode, String) {
     match e {
         StoreError::NotFound(_) => (StatusCode::NOT_FOUND, e.to_string()),
@@ -69,8 +70,6 @@ fn scripts_of(state: &Arc<AppState>, sop_name: &str) -> Vec<Value> {
                 "parameters": def.parameters,
                 "script": def.script,
                 "tpl": def.tpl,
-                // 在不在 `tools` 里，直接决定模型看不看得见它。
-                "granted": sop.spec.tools.contains_key(&full_name),
             })
         })
         .collect()
@@ -81,6 +80,26 @@ fn sync(state: &Arc<AppState>, sop_name: &str) {
     if let Some(sop) = state.sops.get(sop_name) {
         crate::tools::luatool::sync_spec(&state.registry, &state.sops, &sop.spec);
     }
+}
+
+/// 读内存里的 spec，改 `scripts` 后落盘并同步。
+fn edit_scripts(
+    state: &Arc<AppState>,
+    sop_name: &str,
+    f: impl FnOnce(&mut crate::sop::SopSpec) -> Result<(), Vec<String>>,
+) -> Result<(), (StatusCode, String)> {
+    let sop = state
+        .sops
+        .get(sop_name)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("SOP `{sop_name}` 不存在")))?;
+    let mut spec = sop.spec.clone();
+    f(&mut spec).map_err(|errs| bad(errs.join("；")))?;
+    state
+        .sops
+        .save_sop(&spec, None)
+        .map_err(store_err)?;
+    sync(state, sop_name);
+    Ok(())
 }
 
 /// GET /api/lua-tools[?sop=name]
@@ -132,16 +151,6 @@ pub(crate) async fn create(State(state): State<Arc<AppState>>, Json(b): Json<Bod
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| bad("必须指定 sop（要写进哪份 SOP）"))?;
 
-    let Some(sop) = state.sops.get(&sop_name) else {
-        return Err((StatusCode::NOT_FOUND, format!("SOP `{sop_name}` 不存在")));
-    };
-    if sop.spec.scripts.contains_key(&name) {
-        return Err((
-            StatusCode::CONFLICT,
-            format!("工具 `{full}` 在该 SOP 里已存在"),
-        ));
-    }
-
     let def = ScriptDef {
         chinese_name: if b.chinese_name.is_empty() {
             name.clone()
@@ -156,15 +165,14 @@ pub(crate) async fn create(State(state): State<Arc<AppState>>, Json(b): Json<Bod
     };
     let raw = serde_json::to_value(&def).map_err(err)?;
 
-    let (n, r) = (name.clone(), raw);
-    state
-        .sops
-        .update(&sop_name, None, move |spec| {
-            spec.scripts.insert(n, r);
-            Ok(())
-        })
-        .map_err(store_err)?;
-    sync(&state, &sop_name);
+    let n = name.clone();
+    edit_scripts(&state, &sop_name, move |spec| {
+        if spec.scripts.contains_key(&n) {
+            return Err(vec![format!("工具 `lua.{n}` 在该 SOP 里已存在")]);
+        }
+        spec.scripts.insert(n, raw);
+        Ok(())
+    })?;
 
     Ok(Json(
         json!({ "sop": sop_name, "name": name, "full_name": full }),
@@ -185,9 +193,6 @@ pub(crate) async fn update(
         .or(q.sop.clone())
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| bad("必须指定 sop（要改哪份 SOP）"))?;
-    if state.sops.get(&sop_name).is_none() {
-        return Err((StatusCode::NOT_FOUND, format!("SOP `{sop_name}` 不存在")));
-    }
 
     let new_name = b.name.trim().to_string();
     let full = crate::tools::luatool::full_name(&new_name).map_err(bad)?;
@@ -206,27 +211,16 @@ pub(crate) async fn update(
     let raw = serde_json::to_value(&def).map_err(err)?;
 
     let (old, new, r) = (name.clone(), new_name.clone(), raw);
-    state
-        .sops
-        .update(&sop_name, None, move |spec| {
-            if old != new && spec.scripts.contains_key(&new) {
-                return Err(vec![format!("`lua.{new}` 已存在")]);
-            }
-            if spec.scripts.shift_remove(&old).is_none() {
-                return Err(vec![format!("`lua.{old}` 不存在")]);
-            }
-            // 改名要连带改 tools 白名单，否则等于把工具从模型视野里删掉。
-            if old != new {
-                let old_full = format!("lua.{old}");
-                let new_full = format!("lua.{new}");
-                if let Some(perm) = spec.tools.shift_remove(&old_full) {
-                    spec.tools.insert(new_full, perm);
-                }
-            }
-            spec.scripts.insert(new, r);
-            Ok(())
-        })
-        .map_err(store_err)?;
+    edit_scripts(&state, &sop_name, move |spec| {
+        if old != new && spec.scripts.contains_key(&new) {
+            return Err(vec![format!("`lua.{new}` 已存在")]);
+        }
+        if spec.scripts.shift_remove(&old).is_none() {
+            return Err(vec![format!("`lua.{old}` 不存在")]);
+        }
+        spec.scripts.insert(new, r);
+        Ok(())
+    })?;
 
     // 改名的语义是「删旧注册新」。
     if name != new_name {
@@ -254,16 +248,12 @@ pub(crate) async fn delete(
         .ok_or_else(|| bad("必须指定 sop（要删哪份 SOP 里的）"))?;
 
     let n = name.clone();
-    state
-        .sops
-        .update(&sop_name, None, move |spec| {
-            if spec.scripts.shift_remove(&n).is_none() {
-                return Err(vec![format!("`lua.{n}` 不存在")]);
-            }
-            spec.tools.shift_remove(&format!("lua.{n}"));
-            Ok(())
-        })
-        .map_err(store_err)?;
+    edit_scripts(&state, &sop_name, move |spec| {
+        if spec.scripts.shift_remove(&n).is_none() {
+            return Err(vec![format!("`lua.{n}` 不存在")]);
+        }
+        Ok(())
+    })?;
 
     if let Ok(full) = crate::tools::luatool::full_name(&name) {
         state.registry.unregister(&full);

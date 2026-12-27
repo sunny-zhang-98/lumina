@@ -1,0 +1,129 @@
+//! 情景模式（scene）CRUD。
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+use crate::sop::spec::SceneSpec;
+use crate::sop::StoreError;
+use crate::AppState;
+
+pub type ApiErr = (StatusCode, String);
+
+fn bad(msg: impl Into<String>) -> ApiErr {
+    (StatusCode::BAD_REQUEST, msg.into())
+}
+
+fn not_found(msg: impl Into<String>) -> ApiErr {
+    (StatusCode::NOT_FOUND, msg.into())
+}
+
+fn map_err(e: StoreError) -> ApiErr {
+    match e {
+        StoreError::Stale => (
+            StatusCode::CONFLICT,
+            "磁盘内容已被外部修改，请刷新后再改".to_string(),
+        ),
+        StoreError::NotFound(n) => not_found(n),
+        StoreError::Invalid(errs) => bad(errs.join("\n")),
+        e => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SceneMeta {
+    pub name: String,
+    pub title: Option<String>,
+    pub node_count: usize,
+    pub is_entry: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SceneSopMeta {
+    pub name: String,
+    pub title: Option<String>,
+    pub scene_count: usize,
+}
+
+/// GET /api/scenes —— SOP 列表（供场景管理页选择）。
+pub async fn list_sops(State(state): State<Arc<AppState>>) -> Result<Json<Vec<SceneSopMeta>>, ApiErr> {
+    let mut out = Vec::new();
+    for name in state.sops.names() {
+        if let Some(s) = state.sops.get(&name) {
+            out.push(SceneSopMeta {
+                name,
+                title: s.spec.title.clone(),
+                scene_count: s.scene_order.len(),
+            });
+        }
+    }
+    Ok(Json(out))
+}
+
+pub async fn list_scenes(
+    State(state): State<Arc<AppState>>,
+    Path(sop): Path<String>,
+) -> Result<Json<Vec<SceneMeta>>, ApiErr> {
+    let Some(s) = state.sops.get(&sop) else {
+        return Err(not_found(format!("SOP 不存在: {sop}")));
+    };
+    let mut out = Vec::new();
+    for name in &s.scene_order {
+        if let Some(scene) = s.scene(name) {
+            out.push(SceneMeta {
+                name: name.clone(),
+                title: scene.spec.title.clone(),
+                node_count: scene.spec.steps.len(),
+                is_entry: s.spec.entry_scene == *name,
+            });
+        }
+    }
+    Ok(Json(out))
+}
+
+pub async fn get_scene(
+    State(state): State<Arc<AppState>>,
+    Path((sop, scene)): Path<(String, String)>,
+) -> Result<Json<SceneSpec>, ApiErr> {
+    let Some(s) = state.sops.get(&sop) else {
+        return Err(not_found(format!("SOP 不存在: {sop}")));
+    };
+    let Some(loaded) = s.scene(&scene) else {
+        return Err(not_found(format!("scene 不存在: {scene}")));
+    };
+    Ok(Json(loaded.spec.clone()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ScenePutBody {
+    pub spec: SceneSpec,
+    pub expect_hash: Option<String>,
+}
+
+pub async fn put_scene(
+    State(state): State<Arc<AppState>>,
+    Path((sop, scene)): Path<(String, String)>,
+    Json(body): Json<ScenePutBody>,
+) -> Result<Json<()>, ApiErr> {
+    if body.spec.name != scene {
+        return Err(bad(format!(
+            "路径里的 scene（{scene}）与 spec.name（{}）不一致",
+            body.spec.name
+        )));
+    }
+    state
+        .sops
+        .save_scene(&sop, &body.spec, body.expect_hash.as_deref())
+        .map_err(map_err)?;
+    Ok(Json(()))
+}
+
+pub async fn delete_scene(
+    State(state): State<Arc<AppState>>,
+    Path((sop, scene)): Path<(String, String)>,
+) -> Result<Json<()>, ApiErr> {
+    state.sops.remove_scene(&sop, &scene).map_err(map_err)?;
+    Ok(Json(()))
+}

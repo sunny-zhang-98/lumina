@@ -10,6 +10,8 @@ import CapitalsView from '../views/experience/CapitalsView.vue'
 import InstructionsView from '../views/InstructionsView.vue'
 import LuaToolsView from '../views/LuaToolsView.vue'
 import ProvidersView from '../views/ProvidersView.vue'
+import ScenesView from '../views/ScenesView.vue'
+import PacksView from '../views/PacksView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -28,6 +30,16 @@ const router = createRouter({
       path: '/lua-tools',
       name: 'lua-tools',
       component: LuaToolsView,
+    },
+    {
+      path: '/scenes',
+      name: 'scenes',
+      component: ScenesView,
+    },
+    {
+      path: '/packs',
+      name: 'packs',
+      component: PacksView,
     },
     {
       path: '/settings/providers',

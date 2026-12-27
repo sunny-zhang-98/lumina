@@ -175,19 +175,9 @@ impl Tool for List {
         let mut out = format!("SOP `{}` 的组合工具：\n", t.sop_name);
         for (key, raw) in &sop.spec.scripts {
             let def = ScriptDef::parse(raw).unwrap_or_default();
-            // 有没有进 tools 白名单，直接决定模型看不看得见它。
-            let granted = sop.spec.tools.contains_key(&format!("lua.{key}"));
             out.push_str(&format!(
-                "- key={} 中文名={} {}\n  描述：{}\n```lua\n{}\n```\n",
-                key,
-                def.chinese_name,
-                if granted {
-                    "已加入 tools"
-                } else {
-                    "⚠️ 不在 tools 里，模型看不见"
-                },
-                def.description,
-                def.script
+                "- key={} 中文名={}\n  描述：{}\n```lua\n{}\n```\n",
+                key, def.chinese_name, def.description, def.script
             ));
         }
         Ok(ToolOutcome::text(out))
@@ -304,12 +294,8 @@ impl Tool for Update {
                 if spec.scripts.contains_key(&final_key) {
                     return Err(vec![format!("`lua.{final_key}` 已存在")]);
                 }
-                // 改名要连带改 `tools` 白名单，否则改名即等于「从模型视野里消失」。
-                let old_full = format!("lua.{k0}");
-                let new_full = format!("lua.{final_key}");
-                if let Some(perm) = spec.tools.shift_remove(&old_full) {
-                    spec.tools.insert(new_full, perm);
-                }
+                // v2 没有 SOP 级 tools 白名单，授权在 scene 层按工具名引用，
+                // 改名后 scene 里的旧名字会由校验报出，这里不自动改。
             }
             let raw = serde_json::to_value(&def).map_err(|e| vec![format!("序列化失败: {e}")])?;
             spec.scripts.insert(final_key, raw);
@@ -370,8 +356,7 @@ impl Tool for Delete {
             if spec.scripts.shift_remove(&k0).is_none() {
                 return Err(vec![format!("组合工具 `lua.{k0}` 不存在")]);
             }
-            // 白名单里留着死名字会让 `to_anthropic_tools_filtered` 白查一次。
-            spec.tools.shift_remove(&format!("lua.{k0}"));
+            // v2 没有 SOP 级 tools 白名单，scene 里的授权引用由校验负责。
             Ok(())
         })?;
 

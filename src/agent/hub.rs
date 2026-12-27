@@ -265,28 +265,18 @@ impl SessionLive {
             .ok()
             .flatten();
         let sop_name = row.as_ref().and_then(|s| s.sop_name.clone());
-        let mode_id = row.as_ref().and_then(|s| s.mode_id);
         let workspace_root = row.as_ref().and_then(|s| s.workspace_root.clone());
 
-        // 角色配置要传：`load_mode` 会拿它的 `default_mode` 兜底
-        // （会话没指定模式时用角色默认）。
-        let cfg = sop_name
-            .as_deref()
-            .and_then(|n| crate::sop_config(state, n));
-        let mode =
-            crate::agent::round_policy::load_mode(&state.sops, sop_name.as_deref(), mode_id, &cfg);
         eprintln!(
-            "-------------------------------- load state {}, {}, {}",
+            "-------------------------------- load state {}, {}",
             sop_name.as_deref().unwrap_or("None"),
-            mode_id
-                .map(|id| id.to_string())
-                .unwrap_or("None".to_string()),
             workspace_root.as_deref().unwrap_or("None")
         );
 
         *self.sop_name.write().unwrap() = sop_name.clone();
         *self.workspace_root.write().unwrap() = workspace_root;
-        *self.mode.write().unwrap() = mode;
+        // v2 没有工作模式：能力由 start_turn 按当前 scene 现算，不在这里缓存。
+        *self.mode.write().unwrap() = None;
     }
 
     pub fn thinking(&self) -> bool {
