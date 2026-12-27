@@ -60,6 +60,80 @@ export interface SceneMetaV2 {
   is_entry: boolean
 }
 
+// ── SOP 壳（v2） ──
+
+export interface RequiresV2 {
+  tools: string[]
+  policies: string[]
+}
+
+export interface SopSpecV2 {
+  apiVersion: number
+  name: string
+  title?: string | null
+  description?: string | null
+  version?: string | null
+  prompt: { layout: string }
+  default_model?: string | null
+  meta_tools: boolean
+  enable_invoke: boolean
+  enable_request: boolean
+  entry_scene: string
+  requires: RequiresV2
+  scripts?: Record<string, unknown>
+}
+
+export interface SopDetailV2 {
+  name: string
+  ok: boolean
+  path: string
+  title: string | null
+  description: string | null
+  version: string | null
+  prompt: string | null
+  entry_scene: string | null
+  requires: RequiresV2
+  scenes: SceneMetaV2[]
+  spec: SopSpecV2 | null
+  fingerprint: string | null
+  errors: string[]
+}
+
+export function getSopDetailV2(name: string): Promise<SopDetailV2> {
+  return req(`/api/sops/${encodeURIComponent(name)}`)
+}
+
+export function putSopV2(name: string, spec: SopSpecV2, expectHash: string | null): Promise<void> {
+  return req(`/api/sops/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ spec, expect_hash: expectHash }),
+  })
+}
+
+export interface SopMetaPatchV2 {
+  title: string
+  prompt: string
+  description: string
+  entry_scene: string
+  requires: RequiresV2
+  meta_tools: boolean
+  enable_invoke: boolean
+  enable_request: boolean
+  default_model: string
+  expect_hash?: string | null
+}
+
+export function patchSopMetaV2(
+  name: string,
+  patch: SopMetaPatchV2,
+  expectHash: string | null,
+): Promise<{ saved: boolean; name: string }> {
+  return req(`/api/sops/${encodeURIComponent(name)}/meta`, {
+    method: 'PATCH',
+    body: JSON.stringify({ ...patch, expect_hash: expectHash }),
+  })
+}
+
 // ── 包 ──
 
 export type PackScope = 'global' | 'private'

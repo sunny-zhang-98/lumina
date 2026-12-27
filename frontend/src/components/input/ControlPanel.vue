@@ -122,26 +122,12 @@ function onPickSlash(s: SlashItem): void {
   quickForm.init({ slash: { item: s } })
 }
 
-/**
- * `switch_mode` 提交：候选选中或手打模式名后，Enter 直接建节点并走上去。
- */
-function onCommitMode(modeId: string, label: string): void {
-  const item: SlashItem = { kind: 'switch_mode', label: 'switch_mode', zh: '切换工作模式' }
-  inputMode.pickSlash(item)
-  inputMode.pickMode(modeId, label)
-  quickForm.init({ slash: { item, modeId, modeLabel: label } })
-  void quickForm.submit(
-    { slash: { item, modeId, modeLabel: label } },
-    true,
-  )
-}
-
-function onPickRoute(stepId: string, label: string): void {
-  // 同上：二级补全选出一个 `user_talk` 节点，进确认态等 Enter 跳。
-  const s: SlashItem = { kind: 'route', label: '场景跳转', zh: '跳到某个场景节点' }
+/** `>` 选中一个 scene：进确认态，Enter 才跳。 */
+function onPickScene(sceneName: string, label: string): void {
+  const s: SlashItem = { kind: 'enter_scene', label: '场景跳转', zh: '跳到某个情景模式' }
   inputMode.pickSlash(s)
-  inputMode.pickRoute(stepId, label)
-  quickForm.init({ slash: { item: s, targetStepId: stepId, targetLabel: label } })
+  inputMode.pickScene(sceneName, label)
+  quickForm.init({ slash: { item: s, sceneName, sceneLabel: label } })
 }
 
 /** `/send_command` 选中一条已存指令：进确认态，Enter 才发。 */
@@ -156,20 +142,6 @@ function onPickSend(content: string): void {
 function onSetInput(text: string): void {
   inputText.value = text
   void nextTick(() => inputBox.value?.focus())
-}
-
-/** 填空题按 Enter：`/scene <标题>` / `/prune <标题>`。 */
-function onCommitText(kind: 'scene' | 'prune', text: string): void {
-  const item: SlashItem = {
-    kind,
-    label: kind,
-    zh: kind === 'scene' ? '场景分隔' : '清理（本场景未标记的消息）',
-    nodeType: kind,
-  }
-  inputMode.pickSlash(item)
-  quickForm.init({ slash: { item } })
-  quickForm.setField('__title', text)
-  void quickForm.submit({ slash: { item } }, true)
 }
 
 // ── 发送 / 执行 ──────────────────────────────────────────────────────────────
@@ -432,10 +404,8 @@ const instructionData = computed(() => inputMode.instruction())
         :label="slashItem.item.label"
         :zh="slashItem.item.zh"
         :kind="slashItem.item.kind"
-        :mode-id="slashItem.modeId"
-        :mode-label="slashItem.modeLabel"
-        :target-step-id="slashItem.targetStepId"
-        :target-label="slashItem.targetLabel"
+        :scene-name="slashItem.sceneName"
+        :scene-label="slashItem.sceneLabel"
         :title="String(quickForm.values.value.__title ?? '')"
         :busy="quickForm.busy.value"
         @update:title="v => quickForm.setField('__title', v)"
@@ -495,10 +465,8 @@ const instructionData = computed(() => inputMode.instruction())
         @pick-instruction="onPickInstruction"
         @pick-tool="onPickTool"
         @pick-slash="onPickSlash"
-        @pick-route="onPickRoute"
+        @pick-scene="onPickScene"
         @pick-send="onPickSend"
-        @commit-text="onCommitText"
-        @commit-mode="onCommitMode"
         @set-input="onSetInput"
       />
     </template>

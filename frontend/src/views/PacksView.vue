@@ -13,6 +13,7 @@ import {
   type PackMetaV2,
   type PackScope,
 } from '@/api/v2'
+import PolicyPackDialog from '@/components/policy/PolicyPackDialog.vue'
 
 const sops = ref<{ name: string; title: string | null }[]>([])
 const scope = ref<PackScope>('global')
@@ -23,6 +24,7 @@ const packName = ref('')
 const editorText = ref('')
 const error = ref('')
 const saved = ref(false)
+const showPolicyDialog = ref(false)
 
 function emptyPack(name: string): Record<string, unknown> {
   if (kind.value === 'tools') {
@@ -138,6 +140,7 @@ onMounted(async () => {
 
       <button @click="createPack">新建</button>
       <button @click="savePack">保存</button>
+      <button v-if="kind === 'policies'" @click="showPolicyDialog = true">策略编辑器</button>
       <button class="danger" @click="removePack">删除</button>
     </div>
 
@@ -145,6 +148,14 @@ onMounted(async () => {
     <p v-if="saved" class="ok">已保存。</p>
 
     <textarea v-model="editorText" class="editor" spellcheck="false" />
+
+    <PolicyPackDialog
+      v-if="kind === 'policies'"
+      v-model="showPolicyDialog"
+      :scope="scope"
+      :sop-name="scope === 'private' ? sopName : undefined"
+      :pack-name="packName"
+    />
   </div>
 </template>
 

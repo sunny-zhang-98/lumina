@@ -19,9 +19,21 @@ rules:
     三种节点：user_talk / send_command / tool_call。
     连接 = { scene, node }，scene 省 = 本场景，node 省 = 目标场景 entry。
     无下游 = 停在原地，不自动回 entry。
+
+    前端无画布。SOP 不是预先画出来的，是工作中记录、之后重放的：
+    - 重放：流程栏（FlowBar）显示链（走过→当前→待选）+ 出口卡片，点卡片推进。
+    - 记录 = 快捷插节点（见 doc/design/快捷执行与快捷插节点.md）：
+      · `:` 工具表单：Enter 只执行不写文件；Ctrl+Enter 执行 + 在当前节点后
+        追加 tool_call 节点（apply-after）+ 走上去。
+      · `/` 固定项：存对应节点 + 走上去（v2 只剩可留存的三类动作）。
+      · `>` 导航：连边到已有节点（写 next）+ 走上去。
+      · 插节点语义：after.next 追加新出口，不替换原链；无下游停在原地不回起点。
+    - 微调：节点清单列表（非画布）改标题 / 改出口 / 删除。
+    - 场景导航：流程栏显示当前场景，可切换；跨场景出口卡片标「场景名 › 节点名」。
+    策略包编辑在独立弹窗，不走流程编辑器。
   coupling: |
     上游依赖：sop(SopRegistry/StepNode/StepType)、repositories(flow/session/message)。
-    下游消费：api(flows)、frontend(components/flow + api/flow.ts)。
+    下游消费：api(flows)、frontend(FlowBar + slash 记录组件)。
     注意：flow 引擎通过 SopRegistry 读节点，不直接读 yaml；DB 是进度唯一真相。
 
 interfaces:
@@ -97,13 +109,10 @@ files:
     - src/api/flows.rs
   frontend:
     - frontend/src/api/flow.ts
-    - frontend/src/components/flow/FlowCommandNode.vue
-    - frontend/src/components/flow/FlowDialog.vue
-    - frontend/src/components/flow/FlowEditor.vue
-    - frontend/src/components/flow/FlowPruneNode.vue
-    - frontend/src/components/flow/FlowSceneNode.vue
-    - frontend/src/components/flow/FlowSwitchModeNode.vue
-    - frontend/src/components/flow/FlowToolNode.vue
-    - frontend/src/components/flow/FlowUserNode.vue
-    - frontend/src/components/flow/ToolSchemaHint.vue
-    - frontend/src/components/flow/flowNode.css
+    - frontend/src/components/input/FlowBar.vue
+    - frontend/src/components/input/SlashConfirm.vue
+    - frontend/src/composables/useFlowEditor.ts
+    - frontend/src/composables/useQuickForm.ts
+    - frontend/src/composables/slashProvider.ts
+    - frontend/src/composables/useInputMode.ts
+    - frontend/src/composables/useCompletionStack.ts

@@ -19,6 +19,9 @@ rules:
     v2 场景内图 = user_talk / send_command / tool_call 三种节点。
     连接目标 = { scene, node }，scene 省 = 本场景，node 省 = entry。
     包分 tools/ 与 policies/ 两类目录，同类继承，scene uses 引用。
+
+    前端无流程画布：策略包编辑走独立弹窗（列表 + 工具策略 CRUD + Lua 脚本 +
+    测试用例 + extends 继承），与场景解耦。
   coupling: |
     上游依赖：models(flow)、repositories(flow/message)、agent(round_policy)、tools(registry)。
     下游消费：api(sops/scenes/packs)、flow 引擎。
@@ -136,4 +139,7 @@ files:
     - src/api/sops.rs
     - src/api/scenes.rs
     - src/api/packs.rs
-  frontend: []
+  frontend:
+    - frontend/src/api/v2.ts
+    - frontend/src/views/ScenesView.vue
+    - frontend/src/views/PacksView.vue

@@ -113,13 +113,19 @@ watch(
       class="flow-choice"
       :class="`t-${c.type}`"
       @click="flow.pickChoice(c, sessionId)"
-    >{{ c.label || c.title }}</button>
+    >{{ c.label || c.title }}<span
+      v-if="c.target_scene && c.target_scene !== flow.flowState?.scene"
+      class="choice-scene"
+    > · {{ c.target_scene }}</span></button>
   </div>
 
   <!-- 第二行：编辑按钮 + 流程链（走过的 → 当前 → 即将执行，一条线穿起来）。
        待选的「点哪个」在上面那行；这里只给「我现在在哪、下一步有哪些」一个
        一眼看完的图。 -->
   <div v-if="sessionId" class="flow-chain-row">
+    <span v-if="flow.flowState?.scene" class="scene-chip">
+      {{ flow.flowState.scene }}
+    </span>
     <button
       type="button"
       class="flow-edit"
@@ -167,6 +173,20 @@ watch(
   margin-bottom: 8px;
   font-size: 12px;
   min-width: 0;
+}
+
+/* 当前 scene：钉在链最左的小标签 */
+.scene-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border: 1px solid #12897F;
+  border-radius: var(--ds-r-sm);
+  background: color-mix(in srgb, #12897F 10%, var(--ds-surface));
+  color: #12897F;
+  font-weight: 600;
 }
 
 .flow-chain {
@@ -295,6 +315,12 @@ watch(
   cursor: pointer;
   /* 每次「新一次待选」都重播（见 useFlowEditor 的 choiceEpoch） */
   animation: flow-choice-in 240ms ease-out both;
+}
+
+/* 跨场景出口：scene 名用暗一点的绿色缀在按钮尾部 */
+.choice-scene {
+  color: #12897F;
+  opacity: 0.85;
 }
 
 /*

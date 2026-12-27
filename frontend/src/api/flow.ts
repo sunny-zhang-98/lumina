@@ -268,6 +268,8 @@ export function deleteSop(name: string): Promise<{ deleted: boolean; name: strin
 // ── 运行态（这两条没变，仍然按 session 查） ──
 
 export interface FlowChoice {
+  /** 目标所在 scene（v2）。点卡片推进时后端按 step_id 定位，这个用于展示跨场景。 */
+  target_scene: string
   target_step_id: string
   label: string
   type: StepType
@@ -293,11 +295,15 @@ export interface FlowChainNode {
   title: string
   /** 节点类型（决定颜色，和 `.flow-choice.t-*` 一套） */
   type: StepType
+  /** v2：这个节点属于哪个 scene。跨场景链上用它来标分段。 */
+  scene?: string
   /** 待选 = 还没走、即将执行的。不点也能看出来它在哪 */
   pending?: boolean
 }
 
 export interface FlowRuntimeState {
+  /** v2：当前所在 scene 名。 */
+  scene?: string
   /** 当前所在节点。没有 = 会话没绑 SOP 或 SOP 没有起点。 */
   current_step?: {
     id: string
@@ -360,6 +366,14 @@ export function submitFlowInput(sessionId: string, text: string): Promise<{ ok: 
   return req<{ ok: boolean }>('/api/flows/input', {
     method: 'POST',
     body: JSON.stringify({ session_id: sessionId, text }),
+  })
+}
+
+/** v2：主动进入某个 scene（顶栏 / 节点清单里跳场景）。 */
+export function enterScene(sessionId: string, scene: string): Promise<{ ok: boolean }> {
+  return req<{ ok: boolean }>('/api/flows/enter', {
+    method: 'POST',
+    body: JSON.stringify({ session_id: sessionId, scene }),
   })
 }
 

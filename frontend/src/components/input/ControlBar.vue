@@ -66,33 +66,6 @@ const trustLabel = computed(
         @click="bar.toggleSound()"
       ><Icon :name="bar.soundEnabled ? 'sound' : 'mute'" :size="14" /></button>
 
-      <div v-if="bar.workModes.length > 0" class="mode-picker">
-        <span class="think-label" title="工作模式：元工具间接调用工具时的放行策略"><Icon name="mode" :size="12" /> 模式</span>
-        <span
-          class="mode-name"
-          :title="
-            bar.currentMode
-              ? (session.modeId ? '本会话覆盖的模式' : '跟随 SOP 默认模式')
-              : '跟随 SOP 默认'
-          "
-        >
-          {{ bar.currentMode?.name ?? '跟随 SOP 默认' }}
-        </span>
-        <span
-          v-if="!session.sopMetaTools"
-          class="mode-off"
-          title="这份 SOP 没开「元工具」，模型看不见 tool.invoke —— 换工作模式不会有任何效果。去 SOP 设置里打开元工具。"
-        ><Icon name="warnFilled" :size="11" /> 切换不生效</span>
-        <span v-if="bar.offlineModeTools.length > 0" class="mode-offline">工具离线</span>
-        <button
-          v-if="bar.currentModeId"
-          type="button"
-          class="mode-edit"
-          title="编辑当前模式"
-          @click="bar.editMode(bar.currentModeId)"
-        ><Icon name="edit" :size="12" /></button>
-      </div>
-
       <div v-if="session.trustLevels.length > 0" class="trust-level">
         <span
           class="trust-label"

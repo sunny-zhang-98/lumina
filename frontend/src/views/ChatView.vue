@@ -11,13 +11,11 @@ import {
 } from '@/api/chat'
 import { toUiMessages } from '@/utils/messageShape'
 import { useFlowEditor } from '@/composables/useFlowEditor'
-import { useWorkModes } from '@/composables/useWorkModes'
 import { useChatSession } from '@/stores/session'
 import { startAgentLink, stopAgentLink } from '@/composables/agentLink'
 import { usePlugins } from '@/composables/usePlugins'
 import { useToolApproval } from '@/composables/useToolApproval'
-import FlowDialog from '@/components/flow/FlowDialog.vue'
-import WorkModeEditorDialog from '@/components/WorkModeEditorDialog.vue'
+import SceneNodesDialog from '@/components/flow/SceneNodesDialog.vue'
 import { useCommands, cmd } from '@/composables/useCommands'
 import RoleSettingsDialog from '@/components/RoleSettingsDialog.vue'
 import SessionDialog from '@/components/SessionDialog.vue'
@@ -243,14 +241,7 @@ onMounted(async () => {
   await restoreFromUrl()
 })
 
-// ── 会话级开关：改完立刻 PATCH；没有问答模式也没有 role_id，模式表在 useWorkModes 里 ──
-
-// 之后再 watch。`useWorkModes` 内部的 watch 用的是 getter，此刻取值才有效。
-const modes = useWorkModes({
-  sessionSopName: () => session.sopName,
-  modeId: () => session.modeId,
-  allTools: () => session.allTools,
-})
+// ── 会话级开关：改完立刻 PATCH ──
 
 // 会话 id 变了就同步 URL —— 同上，必须在解构出 `session.id` 之后再 watch。
 watch(() => session.id, syncUrl)
@@ -369,13 +360,8 @@ provide(
   CONTROL_BAR_KEY,
   computed(() => ({
     soundEnabled: soundEnabled.value,
-    workModes: modes.workModes,
-    currentMode: modes.currentMode,
-    currentModeId: modes.currentModeId,
-    offlineModeTools: modes.offlineModeTools,
 
     toggleSound: () => { setSoundEnabled(!soundEnabled.value) },
-    editMode: (id: string) => modes.openModeEditor(id),
   })),
 )
 
@@ -454,7 +440,6 @@ provide(
           <MessageItem
             v-if="item.msg"
             :msg="item.msg"
-            :sop-modes="modes.sopSpec?.modes"
             @approve="tid => handleApprove(tid, item.msg!.id)"
             @deny="(tid, reason) => denyTool(item.msg!.id, tid, reason)"
             @preview="block => openPreview(item.msg!, block)"
@@ -504,7 +489,6 @@ provide(
       ref="roleEditorsRef"
       :sessionSopName="session.sopName"
       @saved="refreshSops"
-      @refreshTools="session.refreshTools"
     />
 
     <!-- ═══ Plugin Modal ═══ -->
@@ -529,22 +513,11 @@ provide(
       @deny="denyTool(previewBlock.messageId, previewBlock.block.id, $event)"
     />
 
-    <!-- 模式编辑：只改当前一个模式，传 sop-name 让它自己发 PATCH。 -->
-    <WorkModeEditorDialog
-      v-if="modes.editingModeId && session.sopName"
-      v-model="modes.showModeEditor"
-      :mode-id="modes.editingModeId"
-      :mode="modes.editingMode"
-      :sop-name="session.sopName"
-      :policies="modes.sopSpec?.policies ?? {}"
-      @saved="modes.loadWorkModes"
-    />
-
-    <!-- ═══ 流程编排弹窗（f） ═══ -->
-    <FlowDialog
+    <!-- ═══ 节点清单弹窗（f） ═══ -->
+    <SceneNodesDialog
       v-model="flow.showDialog"
       :sop-name="session.sopName"
-      :current-step-id="flow.flowState?.current_step?.id ?? null"
+      :current-scene="flow.flowState?.scene ?? null"
     />
   </div>
 </template>

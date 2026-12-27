@@ -17,7 +17,6 @@ import type {
   ToolSuggestion,
 } from '@/composables/quickSelectTypes'
 import { useCompletionStack } from '@/composables/useCompletionStack'
-import { getSop } from '@/api/flow'
 
 const props = defineProps<{
   /** 当前文本（受控） */
@@ -69,10 +68,8 @@ const emit = defineEmits<{
   pickInstruction: [x: Instruction]
   pickTool: [t: ToolSuggestion]
   pickSlash: [s: SlashItem]
-  pickRoute: [stepId: string, label: string]
+  pickScene: [sceneName: string, label: string]
   pickSend: [content: string]
-  commitText: [kind: 'scene' | 'prune', text: string]
-  commitMode: [modeId: string, label: string]
   setInput: [text: string]
 }>()
 
@@ -84,16 +81,8 @@ const { completion } = useCompletionStack({
   onPickInstruction: x => emit('pickInstruction', x),
   onPickTool: t => emit('pickTool', t),
   onPickSlash: s => emit('pickSlash', s),
-  onPickRoute: (stepId, label) => emit('pickRoute', stepId, label),
+  onPickScene: (sceneName, label) => emit('pickScene', sceneName, label),
   onPickSend: content => emit('pickSend', content),
-  onCommitText: (kind, text) => emit('commitText', kind, text),
-  onCommitMode: (modeId, label) => emit('commitMode', modeId, label),
-  onCommitModeByName: async name => {
-    const sop = props.sopName ? await getSop(props.sopName) : null
-    const modes = (sop?.spec?.modes ?? {}) as Record<string, { name?: string }>
-    const hit = Object.entries(modes).find(([id, m]) => (m.name ?? id) === name)
-    return hit ? hit[0] : null
-  },
   setInput: text => emit('setInput', text),
   onLine: text => emit('setInput', text),
 })
