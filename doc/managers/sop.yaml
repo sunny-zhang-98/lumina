@@ -18,7 +18,7 @@ rules:
   design: |
     v2 场景内图 = user_talk / send_command / tool_call 三种节点。
     连接目标 = { scene, node }，scene 省 = 本场景，node 省 = entry。
-    包分 tools/ 与 policies/ 两类目录，同类继承，场景 uses 引用。
+    包分 tools/ 与 policies/ 两类目录，同类继承，scene uses 引用。
   coupling: |
     上游依赖：models(flow)、repositories(flow/message)、agent(round_policy)、tools(registry)。
     下游消费：api(sops/scenes/packs)、flow 引擎。
@@ -30,32 +30,38 @@ interfaces:
       desc: "SOP 列表"
       caller: "前端 SOP 管理页"
     - path: "GET /api/sops/{name}"
-      desc: "读整份 SOP"
+      desc: "读整份 SOP（含 scenes）"
       caller: "前端 SOP 管理页"
     - path: "PUT /api/sops/{name}"
-      desc: "写整份 SOP"
+      desc: "保存 SOP 壳"
       caller: "前端 SOP 管理页"
-    - path: "DELETE /api/sops/{name}"
-      desc: "删除 SOP"
+    - path: "PATCH /api/sops/{name}/meta"
+      desc: "改 SOP 元信息"
       caller: "前端 SOP 管理页"
     - path: "POST /api/sops/reload"
       desc: "手动重载"
       caller: "前端 SOP 管理页"
-    - path: "PATCH /api/sops/{name}/meta"
-      desc: "改元信息"
+    - path: "DELETE /api/sops/{name}"
+      desc: "删除 SOP"
       caller: "前端 SOP 管理页"
-    - path: "PATCH /api/sops/{name}/modes/{mode_id}"
-      desc: "改模式"
-      caller: "前端 SOP 管理页"
-    - path: "PATCH /api/sops/{name}/policies"
-      desc: "改策略"
-      caller: "前端 SOP 管理页"
-    - path: "POST /api/sops/{name}/apply-after"
-      desc: "节点后插入"
-      caller: "前端画布"
-    - path: "PATCH /api/sops/{name}/nodes/{node_id}"
-      desc: "节点改名/位置"
-      caller: "前端画布"
+    - path: "GET /api/scenes"
+      desc: "SOP 列表（场景页选择）"
+      caller: "前端场景管理页"
+    - path: "GET /api/scenes/{sop}"
+      desc: "场景列表"
+      caller: "前端场景管理页"
+    - path: "GET /api/scenes/{sop}/{scene}"
+      desc: "读单个场景"
+      caller: "前端场景管理页"
+    - path: "PUT /api/scenes/{sop}/{scene}"
+      desc: "保存场景"
+      caller: "前端场景管理页"
+    - path: "DELETE /api/scenes/{sop}/{scene}"
+      desc: "删除场景"
+      caller: "前端场景管理页"
+    - path: "GET/PUT/DELETE /api/packs/..."
+      desc: "包列表/读取/保存/删除"
+      caller: "前端包管理页"
   event:
     - channel: "sop_changed_tx"
       desc: "SOP 文件变更广播"
@@ -64,18 +70,30 @@ interfaces:
     - symbol: "SopRegistry::get"
       desc: "按名取 SOP"
       caller: "agent / flow"
-    - symbol: "SopRegistry::node"
-      desc: "按节点 id 取节点"
+    - symbol: "SopRegistry::names"
+      desc: "已加载 SOP 名列表"
+      caller: "api / 前端"
+    - symbol: "SopRegistry::locate_step"
+      desc: "按节点 id 反查所属 scene"
       caller: "flow"
-    - symbol: "SopRegistry::save"
-      desc: "写盘并重建索引"
-      caller: "api::sops"
-    - symbol: "SopRegistry::update"
-      desc: "部分更新 SOP"
-      caller: "api::sops / flow"
     - symbol: "SopRegistry::reload"
       desc: "全量重载"
       caller: "api::sops / watch"
+    - symbol: "SopRegistry::save_sop"
+      desc: "写 SOP 壳"
+      caller: "api::sops"
+    - symbol: "SopRegistry::save_scene"
+      desc: "写单个场景"
+      caller: "api::scenes"
+    - symbol: "SopRegistry::save_tool_pack"
+      desc: "写工具包"
+      caller: "api::packs"
+    - symbol: "SopRegistry::save_policy_pack"
+      desc: "写策略包"
+      caller: "api::packs"
+    - symbol: "SopRegistry::remove"
+      desc: "删除 SOP"
+      caller: "api::sops"
 
 dependencies:
   - type: module
@@ -83,7 +101,7 @@ dependencies:
     usage: "热加载同步 lua.* 工具"
   - type: file
     name: "<data_dir>/sops/<name>/sop.yaml"
-    usage: "v1 定义来源"
+    usage: "v2 SOP 壳定义"
   - type: file
     name: "<data_dir>/sops/<name>/scenes/*.yaml"
     usage: "v2 scene 定义来源"
@@ -95,11 +113,8 @@ files:
   core:
     - src/sop/mod.rs
     - src/sop/spec.rs
-    - src/sop/spec_v2.rs
     - src/sop/load.rs
-    - src/sop/load_v2.rs
     - src/sop/validate.rs
-    - src/sop/validate_v2.rs
     - src/sop/store.rs
     - src/sop/watch.rs
     - src/sop/builtin.rs

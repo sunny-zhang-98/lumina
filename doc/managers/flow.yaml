@@ -7,7 +7,7 @@ description: |
   负责：从 SOP 定义推进到会话运行态、节点执行器、运行态广播与流程写接口。
   核心不变量：
   - 进度只在 DB（sessions.step_id / flow_frames），引擎无状态推进。
-  - user_talk 与 send_command(attach_input) 是仅有的安全停点。
+  - user_talk 是唯一的对话停点，send_command(attach_input) 是输入停点。
   - 多下游只自动取第一条，其余出口由人点卡片选择。
   - 执行器只做本节点的事，不持有全局状态。
 
@@ -16,11 +16,11 @@ rules:
     只管流程推进、节点执行、运行态广播与流程写接口。
     不碰：SOP 定义文件加载、消息窗口裁剪、经验系统、审批决策本身。
   design: |
-    v1 六种节点：user_talk / send_command / switch_mode / scene / prune / tool_call。
-    v2 三种节点：user_talk / send_command / tool_call，连接 = { scene, node }。
+    三种节点：user_talk / send_command / tool_call。
+    连接 = { scene, node }，scene 省 = 本场景，node 省 = 目标场景 entry。
     无下游 = 停在原地，不自动回 entry。
   coupling: |
-    上游依赖：sop(StepNode/SopRegistry)、models(flow)、repositories(flow/session/message)。
+    上游依赖：sop(SopRegistry/StepNode/StepType)、repositories(flow/session/message)。
     下游消费：api(flows)、frontend(components/flow + api/flow.ts)。
     注意：flow 引擎通过 SopRegistry 读节点，不直接读 yaml；DB 是进度唯一真相。
 
@@ -29,32 +29,35 @@ interfaces:
     - path: "POST /api/flows/next"
       desc: "点出口卡片推进"
       caller: "前端流程面板"
-    - path: "POST /api/flows/route"
-      desc: "导航并连边"
-      caller: "前端流程面板"
     - path: "POST /api/flows/input"
-      desc: "提交节点输入"
+      desc: "提交停点输入"
       caller: "前端流程面板"
+    - path: "POST /api/flows/enter"
+      desc: "人从导航进入某场景"
+      caller: "前端场景导航"
     - path: "GET /api/flows/state/{session_id}"
       desc: "查运行态"
       caller: "前端流程面板"
   event:
     - channel: "flow_state_tx"
       desc: "运行态广播"
-      payload: "running, current_step, error"
+      payload: "running, scene, current_step, choices, error"
   rust:
-    - symbol: "FlowEngine::current_step"
+    - symbol: "FlowEngine::current"
       desc: "算当前位置"
       caller: "api::flows"
-    - symbol: "FlowEngine::next"
-      desc: "推进到目标节点"
+    - symbol: "FlowEngine::enter_scene"
+      desc: "进入指定 scene"
       caller: "api::flows"
-    - symbol: "FlowEngine::route_to"
-      desc: "连边后推进"
+    - symbol: "FlowEngine::choose_next"
+      desc: "按用户选择的出口推进"
       caller: "api::flows"
     - symbol: "FlowEngine::submit_input"
       desc: "提交停点输入"
       caller: "api::flows"
+    - symbol: "FlowEngine::drive"
+      desc: "推到下一个停点"
+      caller: "内部"
     - symbol: "ExecutorRegistry::get"
       desc: "按类型取执行器"
       caller: "FlowEngine"
@@ -64,7 +67,7 @@ dependencies:
     name: "sop::SopRegistry"
     usage: "按节点 id 取节点定义"
   - type: module
-    name: "models::flow::StepType"
+    name: "sop::spec::StepType"
     usage: "节点类型解析"
   - type: module
     name: "repositories::session"
@@ -76,20 +79,16 @@ dependencies:
     name: "flow_frames"
     usage: "轨迹与当前错误"
   - type: file
-    name: "<data_dir>/sops/<name>/sop.yaml"
+    name: "<data_dir>/sops/<name>/scenes/*.yaml"
     usage: "节点定义来源（只读）"
 
 files:
   core:
     - src/flow/mod.rs
     - src/flow/executor/mod.rs
-    - src/flow/executor/prune.rs
-    - src/flow/executor/scene.rs
     - src/flow/executor/send_command.rs
-    - src/flow/executor/switch_mode.rs
     - src/flow/executor/tool_call.rs
     - src/flow/executor/user_talk.rs
-    - src/flow/v2/mod.rs
   storage:
     - src/models/flow.rs
     - src/repositories/flow/mod.rs

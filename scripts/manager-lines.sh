@@ -10,6 +10,9 @@ MGR="${1:?用法: bash $0 <manager> [core|storage|api|frontend|all] [-v]}"
 YML="doc/managers/${MGR}.yaml"
 [[ -f "$YML" ]] || { echo "找不到 $YML" >&2; exit 1; }
 
+# 结构校验走独立脚本，失败则不统计。
+python3 scripts/check-managers.py "$MGR"
+
 FILTER="${2:-all}"
 VERBOSE=0
 [[ "${3:-}" == "-v" ]] && VERBOSE=1

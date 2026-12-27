@@ -4,8 +4,8 @@ owner: human
 
 description: |
   内置工具系统与 Lua 工具宏。
-  负责：工具注册表、内置工具（文件/搜索/元工具/策略工具/实验/沙箱）、
-  Lua 宏的 CRUD 与执行、工具策略（policy）的定义与测试。
+  负责：工具注册表、内置工具（文件/搜索/元工具/实验/沙箱）、
+  Lua 宏的 CRUD 与执行。
   核心不变量：
   - 工具名 `.` ↔ API 名 `_` 单射可逆。
   - 工具名带分类前缀，非法名注册时直接拒。
@@ -13,8 +13,8 @@ description: |
 
 rules:
   boundary: |
-    只管工具本身的注册、实现、策略、Lua 宏。
-    不碰：工具在流程里怎么被调用（sop 域）、工具如何审批（sop 域 round_policy）。
+    只管工具本身的注册、实现与 Lua 宏。
+    不碰：工具策略定义与裁决（sop 域包系统）、工具在流程里怎么被调用（sop 域）。
   design: |
     内置工具按分类目录放 src/tools/<分类>/；registry 在 tools/mod.rs。
     Lua 宏脚本住在 SOP 文件的 scripts 表里，写接口必须指定 sop。
@@ -58,7 +58,7 @@ interfaces:
 dependencies:
   - type: module
     name: "sop::SopRegistry"
-    usage: "Lua 脚本与策略定义"
+    usage: "Lua scripts 定义来源"
   - type: external
     name: "Lua 运行时"
     usage: "执行 Lua 工具宏"
@@ -80,11 +80,6 @@ files:
     - src/tools/meta/invoke.rs
     - src/tools/meta/list.rs
     - src/tools/meta/request.rs
-    - src/tools/policy/mod.rs
-    - src/tools/policy/case.rs
-    - src/tools/policy/crud.rs
-    - src/tools/policy/test.rs
-    - src/tools/policy/tools_query.rs
     - src/tools/exp/mod.rs
     - src/tools/exp/engine.rs
     - src/tools/luatool/mod.rs
