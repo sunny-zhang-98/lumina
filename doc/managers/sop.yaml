@@ -1,0 +1,77 @@
+name: sop
+title: SOP 功能
+owner: human
+
+description: |
+  作业规程（SOP）功能域。
+  负责：SOP / 情景模式的加载、校验、热加载、流程引擎、权限裁决，
+  以及包（工具包 / 策略包）机制。
+  核心不变量：
+  - 定义是文件（<data_dir>/sops/<name>/），状态是 DB。
+  - 场景切换由人决定，AI 不自己切。
+  - 工具白名单与策略在进入场景时合并成能力快照。
+
+rules:
+  boundary: |
+    只管 SOP 的定义、加载、校验、执行与权限裁决。
+    不碰：消息上下文窗口、经验系统、插件协议、Lua 工具宏本体。
+  design: |
+    场景内图 = user_talk / send_command / tool_call 三种节点。
+    连接目标 = { scene, node }，scene 省 = 本场景，node 省 = entry。
+    包分 tools/ 与 policies/ 两类目录，同类继承，场景 uses 引用。
+  coupling: |
+    上游依赖：models(flow)、repositories(flow/message)、agent(round_policy)、tools(registry)。
+    下游消费：api(sops/flows/scenes/packs)、前端 components/flow。
+    注意：repositories 是唯一 SQL 出口；flow 引擎读 SOP 得到节点，不直接读 yaml。
+
+files:
+  core:
+    - src/sop/mod.rs
+    - src/sop/spec.rs
+    - src/sop/spec_v3.rs
+    - src/sop/load.rs
+    - src/sop/validate.rs
+    - src/sop/store.rs
+    - src/sop/watch.rs
+    - src/sop/builtin.rs
+    - src/flow/mod.rs
+    - src/flow/executor/mod.rs
+    - src/flow/executor/prune.rs
+    - src/flow/executor/scene.rs
+    - src/flow/executor/send_command.rs
+    - src/flow/executor/switch_mode.rs
+    - src/flow/executor/tool_call.rs
+    - src/flow/executor/user_talk.rs
+    - src/pack/mod.rs
+    - src/pack/spec.rs
+    - src/pack/load.rs
+    - src/pack/validate.rs
+    - src/agent/round_policy.rs
+  storage:
+    - src/models/flow.rs
+    - src/repositories/flow/mod.rs
+    - src/repositories/flow/entity.rs
+    - src/repositories/message/mod.rs
+    - src/repositories/message/entity.rs
+    - src/migration/m20261129_000001_initial.rs
+    - src/migration/m20261201_000001_message_step_id.rs
+    - src/migration/m20261205_000001_drop_legacy_policy_tables.rs
+    - src/migration/m20261210_000001_message_role_drop_check.rs
+    - src/migration/m20261211_000001_message_action_drop_check.rs
+  api:
+    - src/api/sops.rs
+    - src/api/flows.rs
+    - src/api/scenes.rs
+    - src/api/packs.rs
+  frontend:
+    - frontend/src/components/flow/FlowCommandNode.vue
+    - frontend/src/components/flow/FlowDialog.vue
+    - frontend/src/components/flow/FlowEditor.vue
+    - frontend/src/components/flow/FlowPruneNode.vue
+    - frontend/src/components/flow/FlowSceneNode.vue
+    - frontend/src/components/flow/FlowSwitchModeNode.vue
+    - frontend/src/components/flow/FlowToolNode.vue
+    - frontend/src/components/flow/FlowUserNode.vue
+    - frontend/src/components/flow/ToolSchemaHint.vue
+    - frontend/src/components/flow/flowNode.css
+    - frontend/src/api/flow.ts

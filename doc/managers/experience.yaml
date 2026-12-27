@@ -1,0 +1,59 @@
+name: experience
+title: 经验系统
+owner: human
+
+description: |
+  个人成长系统：资本 / 灵感 / 目标 / 结论。
+  目标是有向无环图，结论是在执行目标中沉淀的经验。
+  核心不变量：
+  - 不搞 AI 自进化；目标与结论由人维护。
+  - 目标是 DAG，不允许环。
+
+rules:
+  boundary: |
+    只管经验四件套的建模、图算法与接口。
+    不碰：SOP 流程、对话循环、工具系统。
+  design: |
+    目标 = 有向无环图（dag.rs 是核心图算法）。
+    结论挂在目标下；资本/灵感/结论各有仓储。
+  coupling: |
+    上游依赖：models(experience)、repositories(experience)。
+    下游消费：experience_api / experience_graph_api、前端 views/experience、components/goals。
+
+files:
+  core:
+    - src/repositories/experience/dag.rs
+  storage:
+    - src/models/experience.rs
+    - src/repositories/experience/mod.rs
+    - src/repositories/experience/capital.rs
+    - src/repositories/experience/idea.rs
+    - src/repositories/experience/tag.rs
+    - src/repositories/experience/goal/mod.rs
+    - src/repositories/experience/goal/entity.rs
+    - src/repositories/experience/goal/dep.rs
+    - src/repositories/experience/goal/ready.rs
+    - src/repositories/experience/conclusion/mod.rs
+    - src/repositories/experience/conclusion/entity.rs
+    - src/repositories/experience/conclusion/tag.rs
+  api:
+    - src/experience_api.rs
+    - src/experience_graph_api.rs
+  frontend:
+    - frontend/src/views/experience/ExperienceLayout.vue
+    - frontend/src/views/experience/HomeView.vue
+    - frontend/src/views/experience/CapitalsView.vue
+    - frontend/src/views/experience/GoalsGraphView.vue
+    - frontend/src/views/experience/ConclusionDetailView.vue
+    - frontend/src/views/experience/ConclusionsListView.vue
+    - frontend/src/views/experience/IdeasView.vue
+    - frontend/src/views/experience/LevelBlocks.vue
+    - frontend/src/views/experience/shared.ts
+    - frontend/src/components/goals/ConclusionModal.vue
+    - frontend/src/components/goals/GoalListView.vue
+    - frontend/src/components/goals/GoalModal.vue
+    - frontend/src/components/goals/GoalNode.vue
+    - frontend/src/components/goals/GoalReadyList.vue
+    - frontend/src/components/goals/TagManagerModal.vue
+    - frontend/src/api/experience.ts
+    - frontend/src/api/experience-graph.ts

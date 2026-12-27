@@ -1,0 +1,73 @@
+name: tools
+title: 工具系统
+owner: human
+
+description: |
+  内置工具系统与 Lua 工具宏。
+  负责：工具注册表、内置工具（文件/搜索/元工具/策略工具/实验/沙箱）、
+  Lua 宏的 CRUD 与执行、工具策略（policy）的定义与测试。
+  核心不变量：
+  - 工具名 `.` ↔ API 名 `_` 单射可逆。
+  - 工具名带分类前缀，非法名注册时直接拒。
+  - 工具由外部插件主动注册（反 MCP），或 Lua 现场组合。
+
+rules:
+  boundary: |
+    只管工具本身的注册、实现、策略、Lua 宏。
+    不碰：工具在流程里怎么被调用（sop 域）、工具如何审批（sop 域 round_policy）。
+  design: |
+    内置工具按分类目录放 src/tools/<分类>/；registry 在 tools/mod.rs。
+    Lua 宏脚本住在 SOP 文件的 scripts 表里，写接口必须指定 sop。
+  coupling: |
+    上游依赖：sop(sopctx)、agent(tool_exec)、plugins(外部工具注册)。
+    下游消费：api(tools/lua_tools)、前端 ToolPicker/LuaToolsView。
+    注意：fs.* 的工作目录只从 ToolContext 来，别绕过沙箱。
+
+files:
+  core:
+    - src/tools/mod.rs
+    - src/tools/lua.rs
+    - src/tools/sopctx.rs
+    - src/tools/default/mod.rs
+    - src/tools/default/history.rs
+    - src/tools/default/tavily.rs
+    - src/tools/meta/mod.rs
+    - src/tools/meta/detail.rs
+    - src/tools/meta/get_mode.rs
+    - src/tools/meta/invoke.rs
+    - src/tools/meta/list.rs
+    - src/tools/meta/request.rs
+    - src/tools/policy/mod.rs
+    - src/tools/policy/case.rs
+    - src/tools/policy/crud.rs
+    - src/tools/policy/test.rs
+    - src/tools/policy/tools_query.rs
+    - src/tools/exp/mod.rs
+    - src/tools/exp/engine.rs
+    - src/tools/luatool/mod.rs
+    - src/tools/luatool/crud.rs
+    - src/tools/luatool/tool.rs
+    - src/tools/shell/mod.rs
+    - src/tools/shell/diff.rs
+    - src/tools/shell/sandbox.rs
+    - src/tools/shell/tools/mod.rs
+    - src/tools/shell/tools/gaze.rs
+    - src/tools/shell/tools/image.rs
+    - src/tools/shell/tools/move_lines.rs
+    - src/tools/shell/tools/read.rs
+    - src/tools/shell/tools/run.rs
+    - src/tools/shell/tools/search.rs
+    - src/tools/shell/tools/split.rs
+    - src/tools/shell/tools/write.rs
+  storage: []
+  api:
+    - src/api/tools.rs
+    - src/api/lua_tools.rs
+  frontend:
+    - frontend/src/components/ToolPickerModal.vue
+    - frontend/src/components/ToolPreviewModal.vue
+    - frontend/src/components/WorkModeEditorDialog.vue
+    - frontend/src/views/LuaToolsView.vue
+    - frontend/src/api/luaTools.ts
+    - frontend/src/components/policy/LuaEditor.vue
+    - frontend/src/components/policy/SopPolicyDialog.vue

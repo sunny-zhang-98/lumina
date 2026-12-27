@@ -1,0 +1,81 @@
+name: agent
+title: 对话循环与会话
+owner: human
+
+description: |
+  AI 对话循环与会话生命周期。
+  负责：agent loop、turn、流式输出、hub 调度、消息/会话/分叉/指令的读写，
+  以及上下文窗口的组装与裁剪。
+  核心不变量：
+  - DB 是唯一状态源，刷新/重启后从库恢复。
+  - 有 WebSocket 就禁止轮询。
+  - 消息体走 POST body，不塞 URL。
+
+rules:
+  boundary: |
+    只管「一轮对话怎么跑、消息怎么存、会话怎么恢复」。
+    不碰：SOP 定义与流程推进、工具实现、插件协议、经验系统。
+  design: |
+    turn 是原子执行单位；流式走 stream；hub 负责并发会话调度。
+    上下文窗口按 (scene_action, turn_action) 决定 keep/summarize/exclude。
+  coupling: |
+    上游依赖：models(agent_types/context/session/trust)、repositories(session/message/branch)。
+    下游消费：api(chat/sessions/branches/instructions/actions/asr)、前端 ChatView 等。
+    注意：权限裁决在 sop 域（round_policy），agent 只负责把裁决结果用起来。
+
+files:
+  core:
+    - src/agent/mod.rs
+    - src/agent/loop.rs
+    - src/agent/turn.rs
+    - src/agent/stream.rs
+    - src/agent/hub.rs
+    - src/agent/context.rs
+    - src/agent/env.rs
+    - src/agent/message.rs
+    - src/agent/policy.rs
+    - src/agent/tool_exec.rs
+  storage:
+    - src/models/agent_types.rs
+    - src/models/context.rs
+    - src/models/session.rs
+    - src/models/trust.rs
+    - src/repositories/session/mod.rs
+    - src/repositories/session/entity.rs
+    - src/repositories/message/mod.rs
+    - src/repositories/message/entity.rs
+    - src/repositories/branch/mod.rs
+    - src/repositories/branch/entity.rs
+    - src/repositories/instruction.rs
+  api:
+    - src/api/chat.rs
+    - src/api/sessions.rs
+    - src/api/branches.rs
+    - src/api/instructions.rs
+    - src/api/actions.rs
+    - src/api/asr.rs
+  frontend:
+    - frontend/src/views/ChatView.vue
+    - frontend/src/components/MessageItem.vue
+    - frontend/src/components/MessageNav.vue
+    - frontend/src/components/BranchSwitcher.vue
+    - frontend/src/components/SessionPanel.vue
+    - frontend/src/components/SessionDialog.vue
+    - frontend/src/components/CreateSessionPanel.vue
+    - frontend/src/components/input/ControlBar.vue
+    - frontend/src/components/input/ControlPanel.vue
+    - frontend/src/components/input/FlowBar.vue
+    - frontend/src/components/input/InputBox.vue
+    - frontend/src/components/input/InstructionBanner.vue
+    - frontend/src/components/input/SlashConfirm.vue
+    - frontend/src/components/input/ToolFormPanel.vue
+    - frontend/src/api/chat.ts
+    - frontend/src/api/chatSessions.ts
+    - frontend/src/api/sessionReducer.ts
+    - frontend/src/api/runStateToMessage.ts
+    - frontend/src/api/bus.ts
+    - frontend/src/api/quickActions.ts
+    - frontend/src/api/asr.ts
+    - frontend/src/api/socket/agentEvents.ts
+    - frontend/src/api/socket/connection.ts
+    - frontend/src/api/socket/frames.ts

@@ -123,6 +123,7 @@ SOP 的核心不是流程化，而是四件事：**场景**（现在在做什么
 | [doc/开发指南.md](doc/开发指南.md) | 分层、新增工具 / API / WS 事件、硬约定、易踩的坑、提交前自检 |
 | [doc/design/SOP.md](doc/design/SOP.md) | SOP 作业规程开发方案 |
 | [doc/design/policy-packs.md](doc/design/policy-packs.md) | 策略包设计方案 |
+| [doc/managers/](doc/managers/README.md) | 管理者清单：按功能域管文件，分核心/存储/接口/前端四区，统计代码行数 |
 
 ### 写插件
 

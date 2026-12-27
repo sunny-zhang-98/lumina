@@ -1,0 +1,33 @@
+name: config
+title: 模型配置
+owner: human
+
+description: |
+  模型 provider 配置。
+  负责：providers.yaml 的解析、校验、落盘、热替换 ModelResolver。
+  核心不变量：
+  - api_key 写 ${VAR_NAME} 占位，运行时从进程环境变量展开。
+  - 落盘保留占位符，不把 key 固化成明文。
+  - 配置在数据目录，不在仓库根。
+
+rules:
+  boundary: |
+    只管模型 provider 的读写与热替换。
+    不碰：具体模型怎么被调用（agent 域）。
+  design: |
+    写路径三件事必须一起做：校验 → 原子落盘 → 热替换 ModelResolver。
+  coupling: |
+    上游依赖：config.rs。
+    下游消费：api(config)、前端 ProvidersView/ModelSelector。
+
+files:
+  core:
+    - src/config.rs
+  storage: []
+  api:
+    - src/api/config.rs
+  frontend:
+    - frontend/src/views/ProvidersView.vue
+    - frontend/src/components/ModelSelector.vue
+    - frontend/src/components/UsageMeter.vue
+    - frontend/src/api/providers.ts

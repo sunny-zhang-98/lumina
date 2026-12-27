@@ -1,0 +1,36 @@
+name: plugins
+title: 外部插件协议
+owner: human
+
+description: |
+  反 MCP 的外部插件协议。
+  负责：插件通过 WebSocket 长连接主动注册到 Lumina，工具定义、绑定、连接管理。
+  核心不变量：
+  - 工具提供端主动注册，服务端不主动拉。
+  - 插件断线即回收其注册的工具。
+
+rules:
+  boundary: |
+    只管插件连接、注册、工具绑定。
+    不碰：内置工具实现、Lua 宏、工具审批策略。
+  design: |
+    WebSocket 长连接；工具审批卡片宿主与客户端可并行弹。
+    plugin/js 与 plugin/python 是 SDK，不在本域统计范围内。
+  coupling: |
+    上游依赖：tools(registry)、repositories(plugin)。
+    下游消费：api(plugins)、前端 PluginModal/PluginSandbox。
+
+files:
+  core:
+    - src/plugins/mod.rs
+    - src/plugins/binding.rs
+    - src/plugins/connection.rs
+    - src/plugins/manager.rs
+    - src/plugins/tool.rs
+  storage:
+    - src/repositories/plugin.rs
+  api:
+    - src/api/plugins.rs
+  frontend:
+    - frontend/src/components/PluginModal.vue
+    - frontend/src/components/PluginSandbox.vue

@@ -125,6 +125,15 @@ rm -rf ~/.lumina/sops/<name>
 cargo run
 ```
 
+### 5.5 改代码前先查管理者清单
+
+`doc/managers/*.yaml` 每个文件 = 一个功能域的管理者。改任何代码前先找对应清单：
+
+- 清单把文件分四区：`core`（核心逻辑，人管，必须精简，别乱动）/ `storage` / `api` / `frontend`
+- `rules.boundary / design / coupling` 写了这块的边界、设计决定、耦合关系，先读
+- 统计行数：`bash scripts/manager-lines.sh <域>`（如 `sop`）
+- 新增功能域 = 新建一个 yml，格式见 [doc/managers/README.md](doc/managers/README.md)
+
 ## 6. 容易踩的坑
 
 ### 6.1 改了 `sop/builtin/*.yaml` 不生效
@@ -171,6 +180,7 @@ cd frontend && pnpm type-check && pnpm test # 前端类型 + 单测
 | SOP 文件格式与热加载 | [doc/design/SOP.md](doc/design/SOP.md) |
 | 策略包 | [doc/design/policy-packs.md](doc/design/policy-packs.md) |
 | 外部插件协议 | [plugin/README.md](plugin/README.md) |
+| 管理者清单（按域管文件、四区分级、统计行数） | [doc/managers/README.md](doc/managers/README.md) |
 | 怎么提 PR | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## 9. 给 AI 代理的额外提醒

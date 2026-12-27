@@ -1,0 +1,48 @@
+name: infra
+title: 基础设施
+owner: ai
+
+description: |
+  不属于任何单一功能域的骨架与公共件。
+  负责：启动装配（main/db）、静态资源、健康检查、WS 帧、前端公共组件。
+  核心不变量：
+  - main.rs 启动顺序有强依赖，调序会静默出错。
+  - 只用 SeaORM，禁止新增 sqlx。
+
+rules:
+  boundary: |
+    只放公共骨架，不放任何业务逻辑。
+    业务逻辑一律进对应功能域。
+  design: |
+    启动顺序：db → migration → seed → sop 加载 → AppState → watch。
+  coupling: |
+    被所有域依赖；自身不依赖任何业务域。
+
+files:
+  core:
+    - src/main.rs
+    - src/db.rs
+    - src/assets.rs
+  storage:
+    - src/models/mod.rs
+    - src/repositories/mod.rs
+    - src/migration/mod.rs
+  api:
+    - src/api/mod.rs
+    - src/api/assets.rs
+    - src/api/misc.rs
+    - src/api/ws/mod.rs
+    - src/api/ws/frame.rs
+  frontend:
+    - frontend/src/App.vue
+    - frontend/src/components/GlobalNav.vue
+    - frontend/src/components/Icon.vue
+    - frontend/src/components/OceanBackdrop.vue
+    - frontend/src/components/CodeEditor.vue
+    - frontend/src/components/CommandPalette.vue
+    - frontend/src/components/CommandHelp.vue
+    - frontend/src/components/CompletionPanel.vue
+    - frontend/src/components/VoiceWave.vue
+    - frontend/src/components/WorkspacePicker.vue
+    - frontend/src/components/RoleSettingsDialog.vue
+    - frontend/src/api/fs.ts
