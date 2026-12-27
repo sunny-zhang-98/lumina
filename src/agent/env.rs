@@ -59,10 +59,10 @@ impl RunEnv {
         }
     }
 
-    /// 工具视角的只读快照。`whitelist` 是本轮裁决表（含工作模式），
-    /// `tool.list` 靠它过滤；`mode` 给元工具报「当前模式 + 谁免确认」。
+    /// 工具视角的只读快照。`whitelist` 是本轮裁决表（按当前 scene 合并），
+    /// `tool.list` 靠它过滤。
     ///
-    /// 调用方负责先 `runs.live(&session_id, state).await`，保证工作目录 / 模式已从库读齐。
+    /// 调用方负责先 `runs.live(&session_id, state).await`，保证工作目录 / 场景已从库读齐。
     pub fn tool_context(
         &self,
         tool_use_id: &str,

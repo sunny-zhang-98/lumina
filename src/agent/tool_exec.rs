@@ -146,10 +146,10 @@ impl<'a> InCall<'a> {
         //         本来是空的，交给 evaluate 只会得到一句没有信息量的「需确认」。
         match self.internal_name.as_str() {
             "tool.list" | "tool.detail" | "tool.invoke" => return Verdict::Allow,
-            // 捷径三：`flow.get_mode` 只读自身上下文，不碰任何数据。
+            // 捷径三：`flow.get_scene` 只读自身上下文，不碰任何数据。
             // 它要能在**任何**模式下被调用 —— 模式本身就是它要回答的内容，
             // 走白名单会变成「先有模式才能查模式」的死结。
-            "flow.get_mode" => return Verdict::Allow,
+            "flow.get_scene" => return Verdict::Allow,
             "tool.request" => {
                 return Verdict::Ask {
                     reason: Some("模型申请把这个工具加进当前角色".into()),
@@ -161,8 +161,7 @@ impl<'a> InCall<'a> {
 
         // 正经路径：白名单 + 策略链。
         //
-        // 工作模式已由调用方合并进 `sop_config`（传进来的就是 `effective`），
-        // 角色工具与模式工具共用同一份数据源 —— 不再有「外层 / 内层」两套表。
+        // 白名单与策略链都来自 `sop_config`（按当前 scene 合并好了）。
         let (auto_run, chains, danger) = (
             sop_config
                 .as_ref()

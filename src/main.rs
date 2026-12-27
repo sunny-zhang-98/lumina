@@ -8,7 +8,6 @@ mod experience_graph_api;
 mod flow;
 mod migration;
 mod models;
-mod pack;
 mod plugins;
 mod repositories;
 mod sop;
@@ -125,21 +124,17 @@ pub struct UserMessageNotice {
 }
 
 impl AppState {
-    pub(crate) async fn set_session_mode(
-        &self,
-        session_id: Uuid,
-        mode_id: Uuid,
-    ) -> Result<(), String> {
-        crate::repositories::session::SessionRepository::set_mode(
-            &self.sea_db,
-            session_id,
-            Some(mode_id),
-        )
-        .await
-        .map_err(|e| e.to_string())
+    pub(crate) fn tool_context(&self, session_id: Uuid, tool_use_id: &str) -> tools::ToolContext {
+        self.tool_context_with_whitelist(session_id, tool_use_id, Default::default())
     }
 
-    pub(crate) fn tool_context(&self, session_id: Uuid, tool_use_id: &str) -> tools::ToolContext {
+    /// 同一份，但把本次生效的授权表填进去（`tool.list` / `flow.get_scene` 靠它打标）。
+    pub(crate) fn tool_context_with_whitelist(
+        &self,
+        session_id: Uuid,
+        tool_use_id: &str,
+        whitelist: std::collections::HashMap<String, bool>,
+    ) -> tools::ToolContext {
         let live = self
             .runs
             .sessions
@@ -151,7 +146,7 @@ impl AppState {
             live,
             Arc::clone(&self.staging),
             self.registry.clone(),
-            Default::default(),
+            whitelist,
             false,
         )
     }
@@ -159,13 +154,13 @@ impl AppState {
 
 // ── 辅助函数 ──────────────────────────────────────────────────────────────
 
-/// 从 SOP 的某个 scene（情景模式）构造运行时配置。
+/// 从 SOP 的某个 scene（场景）构造运行时配置。
 ///
-/// scene 的能力 = 其 `uses` 引用的工具包/策略包 + 内联 `tools`。
+/// scene 的能力 = 继承展开后的工具引用 + 策略引用。
 /// prompt = SOP 人格 + scene 人格（若有）。
 pub(crate) fn sop_config(state: &AppState, name: &str, scene_name: &str) -> Option<SopConfig> {
     use crate::agent::policy::{Chains, Policy};
-    use crate::pack::spec::PolicyKind;
+    use crate::sop::PolicyKind;
 
     let sop = state.sops.get(name)?;
     let scene = sop.scene(scene_name)?;
@@ -179,14 +174,7 @@ pub(crate) fn sop_config(state: &AppState, name: &str, scene_name: &str) -> Opti
     }
 
     let mut tool_auto_run: HashMap<String, bool> = HashMap::new();
-    for pack_name in &scene.spec.uses.tools {
-        if let Some(pack) = sop.packs.get_tool_pack(pack_name) {
-            for (tool, def) in &pack.tools {
-                tool_auto_run.insert(tool.clone(), def.auto_run);
-            }
-        }
-    }
-    for (tool, grant) in &scene.spec.tools {
+    for (tool, grant) in &scene.capability.tools {
         tool_auto_run.insert(tool.clone(), grant.auto_run);
     }
 
@@ -195,15 +183,15 @@ pub(crate) fn sop_config(state: &AppState, name: &str, scene_name: &str) -> Opti
 
     fn policy_to_agent(
         key: &str,
-        def: &crate::pack::spec::PolicyDef,
+        def: &crate::sop::PolicySpec,
         tool_policies: &mut HashMap<String, Chains>,
         global_danger: &mut Vec<Policy>,
     ) {
         let p = Policy {
-            name: if def.name.trim().is_empty() {
+            name: if def.chinese_name.trim().is_empty() {
                 key.to_string()
             } else {
-                def.name.clone()
+                def.chinese_name.clone()
             },
             tool: def.tool.clone(),
             kind: match def.kind {
@@ -229,21 +217,17 @@ pub(crate) fn sop_config(state: &AppState, name: &str, scene_name: &str) -> Opti
         }
     }
 
-    for pack_name in &scene.spec.uses.policies {
-        if let Some(pack) = sop.packs.get_policy_pack(pack_name) {
-            for (pname, def) in &pack.policies {
-                policy_to_agent(pname, def, &mut tool_policies, &mut global_danger);
-            }
+    // 场景直接引用的策略
+    for pname in &scene.capability.policies {
+        if let Some(def) = sop.policies.get(pname) {
+            policy_to_agent(pname, def, &mut tool_policies, &mut global_danger);
         }
     }
-    for grant in scene.spec.tools.values() {
-        for pref in &grant.policies {
-            if let Some((pack_name, pname)) = pref.split_once('/') {
-                if let Some(pack) = sop.packs.get_policy_pack(pack_name) {
-                    if let Some(def) = pack.policies.get(pname) {
-                        policy_to_agent(pname, def, &mut tool_policies, &mut global_danger);
-                    }
-                }
+    // 工具绑定的策略
+    for grant in scene.capability.tools.values() {
+        for pname in &grant.policies {
+            if let Some(def) = sop.policies.get(pname) {
+                policy_to_agent(pname, def, &mut tool_policies, &mut global_danger);
             }
         }
     }
@@ -254,7 +238,6 @@ pub(crate) fn sop_config(state: &AppState, name: &str, scene_name: &str) -> Opti
         tool_policies,
         global_danger,
         default_model_id: sop.spec.default_model.clone(),
-        mode_id: None,
         meta_tools: sop.spec.meta_tools,
         enable_invoke: sop.spec.enable_invoke,
         enable_request: sop.spec.enable_request,
@@ -384,14 +367,14 @@ async fn main() {
                 .filter(|n| n.starts_with("lua."))
                 .filter(|n| {
                     sops.get(name)
-                        .is_some_and(|s| !s.spec.scripts.contains_key(&n["lua.".len()..]))
+                        .is_some_and(|s| !s.tools.contains_key(&n["lua.".len()..]))
                 })
                 .collect();
             for n in gone {
                 registry.unregister(&n);
             }
             if let Some(sop) = sops.get(name) {
-                tools::luatool::sync_spec(&registry, &sops, &sop.spec);
+                tools::luatool::sync_sop(&registry, &sops, &sop);
             }
         }
     }) {
@@ -474,6 +457,10 @@ async fn main() {
             axum::routing::patch(api::sops::patch_meta),
         )
         .route(
+            "/api/sops/{name}/apply-after",
+            axum::routing::post(api::scenes::apply_after),
+        )
+        .route(
             "/api/scenes",
             get(api::scenes::list_sops),
         )
@@ -487,20 +474,26 @@ async fn main() {
                 .put(api::scenes::put_scene)
                 .delete(api::scenes::delete_scene),
         )
-        .route("/api/packs", get(api::packs::list_packs))
+        .route("/api/packs/tool-inputs", get(api::packs::tool_inputs))
         .route(
-            "/api/packs/{scope}/{kind}/{name}",
-            get(api::packs::get_pack)
-                .put(api::packs::put_pack)
-                .delete(api::packs::delete_pack),
+            "/api/sops/{sop}/tools",
+            get(api::items::list_tools).post(api::items::create_tool),
         )
         .route(
-            "/api/lua-tools",
-            get(api::lua_tools::list).post(api::lua_tools::create),
+            "/api/sops/{sop}/tools/{name}",
+            get(api::items::get_tool)
+                .put(api::items::update_tool)
+                .delete(api::items::delete_tool),
         )
         .route(
-            "/api/lua-tools/{name}",
-            put(api::lua_tools::update).delete(api::lua_tools::delete),
+            "/api/sops/{sop}/policies",
+            get(api::items::list_policies).post(api::items::create_policy),
+        )
+        .route(
+            "/api/sops/{sop}/policies/{name}",
+            get(api::items::get_policy)
+                .put(api::items::update_policy)
+                .delete(api::items::delete_policy),
         )
         .route(
             "/api/sessions",

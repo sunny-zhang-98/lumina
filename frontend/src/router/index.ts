@@ -8,10 +8,9 @@ import IdeasView from '../views/experience/IdeasView.vue'
 import GoalsGraphView from '../views/experience/GoalsGraphView.vue'
 import CapitalsView from '../views/experience/CapitalsView.vue'
 import InstructionsView from '../views/InstructionsView.vue'
-import LuaToolsView from '../views/LuaToolsView.vue'
 import ProvidersView from '../views/ProvidersView.vue'
-import ScenesView from '../views/ScenesView.vue'
-import PacksView from '../views/PacksView.vue'
+import SopsView from '../views/SopsView.vue'
+import ToolFormDebugView from '../views/ToolFormDebugView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -27,19 +26,14 @@ const router = createRouter({
       component: InstructionsView,
     },
     {
-      path: '/lua-tools',
-      name: 'lua-tools',
-      component: LuaToolsView,
+      path: '/sops',
+      name: 'sops',
+      component: SopsView,
     },
     {
-      path: '/scenes',
-      name: 'scenes',
-      component: ScenesView,
-    },
-    {
-      path: '/packs',
-      name: 'packs',
-      component: PacksView,
+      path: '/debug/toolform',
+      name: 'debug-toolform',
+      component: ToolFormDebugView,
     },
     {
       path: '/settings/providers',

@@ -1,13 +1,13 @@
 //! 「这个工具写哪份 SOP」—— 组合工具（luamgr.*）的共同前提。
 //!
-//! v2 里 SOP 是 scene 化目录：`sop.yaml` 是岗位壳，Lua 组合脚本住在
-//! `SopSpec.scripts` 里。所以组合工具得先回答：**这次调用该写哪份 SOP？**
+//! SOP 是目录：`sop.yaml` 是岗位壳，工具住 `tools/<name>.yaml`。
+//! 所以组合工具得先回答：**这次调用该写哪份 SOP？**
 //!
 //! 答案只能来自会话：`sessions.sop_name`。因此：
 //!
 //! - 纯对话会话（`sop_name` 为空）没有 SOP 可写，调用一律报错；
-//! - 写入一律走 [`crate::sop::SopRegistry::save_sop`]，复用它的写锁 / 校验 /
-//!   内存索引同步，不自己开一条写盘的路。
+//! - 写入一律走 `SopRegistry::save_tool` / `remove_item`，复用它的写锁 / 校验 /
+//!   内存索引同步。
 
 use crate::sop::{SopRegistry, StoreError};
 use uuid::Uuid;
@@ -51,28 +51,36 @@ impl SopTarget {
         })
     }
 
-    /// 读内存 spec → 改 → 校验 → 写回 + 同步内存索引。
-    ///
-    /// `edit` 返回 `Err(错误列表)` 就整份不写盘。
-    ///
-    /// **不传 `expect_hash`**：工具是模型在跑的，它手里不可能有「用户视角的最新指纹」。
-    /// 并发安全由 `SopRegistry::save_sop` 里那把写锁保证（同一份 SOP 的写请求串行）。
-    pub fn edit<F>(&self, edit: F) -> Result<(), String>
-    where
-        F: FnOnce(&mut crate::sop::SopSpec) -> Result<(), Vec<String>>,
-    {
-        let sop = self
-            .sops
-            .get(&self.sop_name)
-            .ok_or_else(|| format!("SOP `{}` 不在已加载列表里", self.sop_name))?;
-        let mut spec = sop.spec.clone();
-        edit(&mut spec)
-            .map_err(|errs| format!("改动未通过，未写入：{}", errs.join("；")))?;
+    /// 读内存里的工具 → 改 → 写回 + 同步内存索引。
+    pub fn save_tool(&self, spec: &crate::sop::ToolSpec) -> Result<(), String> {
         self.sops
-            .save_sop(&spec, None)
+            .save_tool(&self.sop_name, spec, None)
             .map_err(|e| match e {
                 StoreError::Invalid(errs) => format!("改动没通过校验，未写入：{}", errs.join("；")),
                 other => format!("写入 SOP `{}` 失败：{other}", self.sop_name),
             })
+    }
+
+    /// 删掉一个工具。
+    pub fn remove_tool(&self, name: &str) -> Result<(), String> {
+        self.sops
+            .remove_item(&self.sop_name, "tools", name)
+            .map_err(|e| match e {
+                StoreError::NotFound(n) => format!("工具 `{n}` 不存在"),
+                other => format!("删除工具失败：{other}"),
+            })
+    }
+
+    /// 拿一份工具当前的定义（内存快照）。
+    pub fn tool(&self, name: &str) -> Option<crate::sop::ToolSpec> {
+        self.sops.get(&self.sop_name)?.tools.get(name).cloned()
+    }
+
+    /// 这份 SOP 全部工具名。
+    pub fn tool_names(&self) -> Vec<String> {
+        self.sops
+            .get(&self.sop_name)
+            .map(|s| s.tool_names())
+            .unwrap_or_default()
     }
 }

@@ -51,16 +51,18 @@ export function runTool(sessionId: string, tool: string, params: Record<string, 
   })
 }
 
-/** 在 `after` 节点之后插一个新节点（Ctrl+Enter）。 */
+/** 在 `after` 节点之后插一个新节点（Ctrl+Enter）。
+ *  `after` 为 null = 往 `scene` 指定的空场景插第一个节点（新节点成为 entry）。 */
 export function applyAfter(
   sopName: string,
-  after: string,
+  after: string | null,
   node: NewNode,
+  scene?: string | null,
   expectHash?: string | null,
 ): Promise<{ node_id: string }> {
   return req(`/api/sops/${encodeURIComponent(sopName)}/apply-after`, {
     method: 'POST',
-    body: JSON.stringify({ after, node, expect_hash: expectHash ?? null }),
+    body: JSON.stringify({ after, scene: scene ?? null, node, expect_hash: expectHash ?? null }),
   })
 }
 

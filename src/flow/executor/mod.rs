@@ -4,8 +4,8 @@
 //! 执行器只做「把本节点该干的事干完」，返回下一步的**原始连接**（未解析 scene/node），
 //! 由引擎统一解析成确定目标。
 
-use crate::sop::spec::Next;
 use crate::AppState;
+use crate::sop::spec::Next;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -62,8 +62,25 @@ pub(crate) async fn call_tool_once(
     };
 
     state.runs.live(&session_id, state).await;
-    let tctx = state.tool_context(session_id, &Uuid::new_v4().to_string());
-
+    // 元工具（`flow.get_scene` / `tool.list`）要从这里读授权表 —— 按当前场景
+    // 现算一份，和模型那一轮用的是同一个来源（`sop_config`）。
+    let whitelist = state
+        .runs
+        .sessions
+        .get(session_id)
+        .and_then(|live| live.sop_name.read().unwrap().clone())
+        .zip(
+            state
+                .runs
+                .sessions
+                .get(session_id)
+                .and_then(|live| live.scene()),
+        )
+        .and_then(|(sop, scene)| crate::sop_config(state, &sop, &scene))
+        .map(|c| c.tool_auto_run)
+        .unwrap_or_default();
+    let tctx =
+        state.tool_context_with_whitelist(session_id, &Uuid::new_v4().to_string(), whitelist);
     let params_for_use = params.clone();
     let (outcome, is_error) = match t.execute_with(params, &tctx).await {
         Ok(o) => (o, false),
@@ -123,18 +140,12 @@ pub struct ExecutorRegistry {
 impl ExecutorRegistry {
     pub fn new() -> Self {
         let mut r = Self::default();
-        r.register(
-            crate::sop::StepType::UserTalk,
-            Arc::new(UserTalkExecutor),
-        );
+        r.register(crate::sop::StepType::UserTalk, Arc::new(UserTalkExecutor));
         r.register(
             crate::sop::StepType::SendCommand,
             Arc::new(SendCommandExecutor),
         );
-        r.register(
-            crate::sop::StepType::ToolCall,
-            Arc::new(ToolCallExecutor),
-        );
+        r.register(crate::sop::StepType::ToolCall, Arc::new(ToolCallExecutor));
         r
     }
 

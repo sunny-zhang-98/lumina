@@ -381,7 +381,6 @@ pub(crate) async fn chat_stream(
         session_id,
         crate::agent::TurnRequest {
             sop_name: None,
-            scene_name: None,
             thinking: query.thinking_enabled,
             model_id: query.model_id.clone(),
             trust_level: query.trust_level,

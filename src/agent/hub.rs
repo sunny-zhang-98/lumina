@@ -33,7 +33,7 @@
 use crate::models::agent_types::SseEvent;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 
 pub struct Run {
@@ -225,10 +225,11 @@ pub struct SessionLive {
     /// 与 `model_id` 同一套写法：loop 里每次用到时现读，绝不缓存到入口。
     /// 这样用户在界面上改完目录，下一次工具调用立即就在新目录里干活。
     pub workspace_root: std::sync::RwLock<Option<String>>,
-    /// 当前生效的工作模式。`None` = 该会话没有模式。
+    /// 当前所在 scene 名（按最后一次进入/推进反查得到）。`None` = 没定位到。
     ///
-    /// 随会话一起从库里读齐（见 `load_state`），之后只有「切换」会写它。
-    pub mode: std::sync::RwLock<Option<crate::models::agent_types::ModeConfig>>,
+    /// 只是为了让 `flow.get_scene` 报得出「我在哪个场景」，能力表本身仍由
+    /// 每轮的 `sop_config` 现算（不在这里缓存）。
+    pub scene: std::sync::RwLock<Option<String>>,
     /// 进行中的对话，同会话最多一个。
     pub run: Mutex<Option<Arc<Run>>>,
     /// 流程推进锁：`next` 的「读位置 → 校验 → 写位置」必须串行。
@@ -247,7 +248,7 @@ impl SessionLive {
             model_id: std::sync::RwLock::new(None),
             sop_name: std::sync::RwLock::new(None),
             workspace_root: std::sync::RwLock::new(None),
-            mode: std::sync::RwLock::new(None),
+            scene: std::sync::RwLock::new(None),
             run: Mutex::new(None),
             flow_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -275,8 +276,19 @@ impl SessionLive {
 
         *self.sop_name.write().unwrap() = sop_name.clone();
         *self.workspace_root.write().unwrap() = workspace_root;
-        // v2 没有工作模式：能力由 start_turn 按当前 scene 现算，不在这里缓存。
-        *self.mode.write().unwrap() = None;
+
+        // 当前场景：按 `step_id` 反查。空场景没有节点 → 留在 `None`，
+        // 等 `broadcast` / `enter_scene` 写进去（那时才知道 scene）。
+        let scene = match (&sop_name, &row) {
+            (Some(name), Some(r)) => r.step_id.and_then(|id| {
+                state
+                    .sops
+                    .get(name)
+                    .and_then(|s| s.scene_of_step(id).map(str::to_string))
+            }),
+            _ => None,
+        };
+        *self.scene.write().unwrap() = scene;
     }
 
     pub fn thinking(&self) -> bool {
@@ -288,14 +300,14 @@ impl SessionLive {
         self.workspace_root.read().unwrap().clone()
     }
 
-    /// 当前生效的工作模式。没设返回 `None`。
-    pub fn mode(&self) -> Option<crate::models::agent_types::ModeConfig> {
-        self.mode.read().unwrap().clone()
+    /// 当前所在 scene 名。没定位到返回 `None`。
+    pub fn scene(&self) -> Option<String> {
+        self.scene.read().unwrap().clone()
     }
 
-    /// 切换工作模式。**唯一的写入口**：切模式时写内存，库由调用方一起写。
-    pub fn set_mode(&self, mode: Option<crate::models::agent_types::ModeConfig>) {
-        *self.mode.write().unwrap() = mode;
+    /// 记下当前 scene 名。**唯一写入口**。
+    pub fn set_scene(&self, scene: Option<String>) {
+        *self.scene.write().unwrap() = scene;
     }
 }
 
@@ -500,7 +512,6 @@ impl RunGuard {
             run: Arc::clone(&self.run),
         }
     }
-
 }
 
 impl Drop for RunGuard {

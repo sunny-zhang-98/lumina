@@ -188,11 +188,9 @@ pub struct ToolContext {
 }
 
 impl ToolContext {
-    /// 当前生效的工作模式。没设返回 `None`。
-    ///
-    /// 不存字段，每次向会话现问 —— 模式是会话的状态，不是这次调用的状态。
-    pub fn mode(&self) -> Option<crate::models::agent_types::ModeConfig> {
-        self.live.mode()
+    /// 当前所在场景名。没定位到返回 `None`。
+    pub fn scene(&self) -> Option<String> {
+        self.live.scene()
     }
 }
 
@@ -446,7 +444,7 @@ impl ToolRegistry {
                     namespace,
                     existing: existing.clone(),
                     incoming: owner.to_string(),
-                })
+                });
             }
             None => {
                 inner.namespace_owners.insert(namespace, owner.to_string());
@@ -652,9 +650,9 @@ pub fn create_registry(
     exp::register_all(&registry, sea_db);
     default::register_all(&registry, sea_db);
     meta::register_all(&registry, sea_db);
-    // 组合工具管理工具 + SOP 里已有的 scripts
-    luatool::register_all(&registry, sops, sea_db);
-    luatool::register_all_scripts(&registry, sops);
+    // 工具管理工具 + SOP 里已有的工具脚本
+    luatool::register_all_crud(&registry, sops, sea_db);
+    luatool::register_all(&registry, sops);
     registry
 }
 

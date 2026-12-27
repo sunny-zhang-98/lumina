@@ -41,8 +41,6 @@ export interface CompletionLayer {
   load?(q: string): Promise<Candidate[]> | Candidate[]
   /** 选中一条。返回 true = 补全会话结束（关闭面板） */
   onPick(item: Candidate): Promise<boolean> | boolean
-  /** 提示栏文案（该层正在等用户输入时显示）。 */
-  prompt?: string
   /**
    * 从整行里取出「参数部分」，用于 `load(q)` 的筛选。
    * 省略 = 用整行去掉引导符的剩余（`/` 菜单那种）。
@@ -56,6 +54,8 @@ export interface CompletionLayer {
   onCommit?(line: string): Promise<boolean> | boolean
   /** 就绪后提示栏文案（如「Enter 执行」）。 */
   commitHint?: string
+  /** 提示栏文案（该层正在等用户输入时显示）。可传函数，按整行动态给文案。 */
+  prompt?: string | ((line: string) => string)
 }
 
 export interface CompletionProvider {
@@ -106,8 +106,8 @@ export function useCompletion(hooks?: CompletionHooks) {
     () => highlight.value >= 0 && highlight.value < items.value.length,
   )
 
-  /** 是否处于「填空题」槽：有提示栏（`prompt`）。 */
-  const filling = computed(() => !!top.value?.prompt)
+  /** 是否处于「纯填空」槽：有提示栏且有输入但没有候选来源。 */
+  const filling = computed(() => !top.value?.load)
 
   /**
    * 面板是否显示：有焦点 + 有会话 + 没被 Esc 收起。
@@ -125,8 +125,12 @@ export function useCompletion(hooks?: CompletionHooks) {
       (!filling.value || items.value.length > 0),
   )
 
-  /** 提示栏：栈顶层有 prompt 时返回，否则 null。 */
-  const prompt = computed(() => top.value?.prompt ?? null)
+  /** 提示栏：栈顶层有 prompt 时返回（函数形式按当前整行求值），否则 null。 */
+  const prompt = computed(() => {
+    const p = top.value?.prompt
+    if (!p) return null
+    return typeof p === 'function' ? p(line.value) : p
+  })
 
   /** 提示栏校验结果：非空串 = 当前输入非法。 */
   const invalid = computed(() => {

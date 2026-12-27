@@ -1,6 +1,6 @@
 // tool 模式的执行器：参数草稿 + 提交（执行 / 存节点）。
 //
-// v2 分支：
+// 分支：
 //   - `:` 工具：Enter 只执行；Ctrl+Enter 存 `tool_call` 节点再执行
 //   - `/send_command`：发一条已存指令（正文在 `__title`）
 //   - `>` 场景跳转：调 `/api/flows/enter` 进入 scene
@@ -8,11 +8,15 @@
 import { ref } from 'vue'
 import { applyAfter, runTool, type NewNode, type ToolSuggestion } from '../api/quickActions'
 import { enterScene, nextStep } from '../api/flow'
+import { listScenes } from '../api/sop'
+import { createEmptyScene } from './sceneCreate'
 import type { SlashItem } from './slashProvider'
 
 interface Options {
   sessionId: () => string | null
   currentStepId: () => string | null
+  /** 当前 scene 名。空场景没有 currentStepId，插节点要靠它定位。 */
+  currentScene?: () => string | null
   sopName: () => string | null
   onNodeInserted?: () => void
   onDone?: () => void
@@ -41,13 +45,15 @@ export function useQuickForm(opts: Options) {
     values.value = { ...values.value, [key]: value }
   }
 
-  /** 存节点，返回新节点 id（`withNode = false` 时返回 null）。 */
+  /** 存节点，返回新节点 id（`withNode = false` 时返回 null）。
+   *  没有当前节点（空场景）时，插成该 scene 的第一个节点。 */
   async function saveNode(withNode: boolean, n: NewNode): Promise<string | null> {
     if (!withNode) return null
     const sop = opts.sopName()
     const after = opts.currentStepId()
-    if (!sop || !after) throw new Error('当前会话没有绑 SOP 或节点')
-    const { node_id } = await applyAfter(sop, after, n)
+    const scene = opts.currentScene?.() ?? null
+    if (!sop || (!after && !scene)) throw new Error('当前会话没有绑 SOP 或节点')
+    const { node_id } = await applyAfter(sop, after, n, after ? null : scene)
     opts.onNodeInserted?.()
     return node_id
   }
@@ -71,6 +77,14 @@ export function useQuickForm(opts: Options) {
         const item = s.item
         if (item.kind === 'enter_scene') {
           if (!s.sceneName) return false
+          const sop = opts.sopName()
+          if (!sop) throw new Error('当前会话没有绑 SOP')
+          // 严格按名字匹配：已存在 → 进；不存在 → 建空 scene 再进。
+          const scenes = await listScenes(sop)
+          if (!scenes.some(x => x.name === s.sceneName)) {
+            await createEmptyScene(sop, s.sceneName, s.sceneLabel ?? s.sceneName)
+            opts.onNodeInserted?.()
+          }
           await enterScene(sid, s.sceneName)
         } else if (item.kind === 'send_command') {
           const content = String(titleText ?? '').trim()

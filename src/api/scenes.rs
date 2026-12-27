@@ -6,9 +6,10 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::sop::spec::SceneSpec;
+use crate::sop::spec::{SceneSpec, StepNode, StepType};
 use crate::sop::StoreError;
 use crate::AppState;
+use uuid::Uuid;
 
 pub type ApiErr = (StatusCode, String);
 
@@ -126,4 +127,55 @@ pub async fn delete_scene(
 ) -> Result<Json<()>, ApiErr> {
     state.sops.remove_scene(&sop, &scene).map_err(map_err)?;
     Ok(Json(()))
+}
+
+/// 一个待插入的新节点（`apply-after` 用）。
+#[derive(Debug, Deserialize)]
+pub struct NewNodeBody {
+    #[serde(rename = "type")]
+    pub r#type: StepType,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub config: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ApplyAfterBody {
+    /// 插在哪个节点之后。`null` = 往空场景插第一个节点（新节点成为 entry）。
+    #[serde(default)]
+    pub after: Option<Uuid>,
+    /// `after` 为 null 时用它指定目标 scene。
+    #[serde(default)]
+    pub scene: Option<String>,
+    pub node: NewNodeBody,
+    #[serde(default)]
+    pub expect_hash: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ApplyAfterResp {
+    pub node_id: Uuid,
+}
+
+/// POST /api/sops/{name}/apply-after —— 在 `after` 节点之后插一个新节点。
+/// `after` 为 null 时：往 `scene` 指定的空场景插第一个节点，新节点成为 entry。
+pub async fn apply_after(
+    State(state): State<Arc<AppState>>,
+    Path(sop): Path<String>,
+    Json(body): Json<ApplyAfterBody>,
+) -> Result<Json<ApplyAfterResp>, ApiErr> {
+    let node = StepNode {
+        id: Uuid::new_v4(),
+        r#type: body.node.r#type,
+        title: body.node.title,
+        config: body.node.config,
+        next: Vec::new(),
+        position: None,
+    };
+    let node_id = state
+        .sops
+        .apply_after(&sop, body.scene.as_deref(), body.after, node)
+        .map_err(map_err)?;
+    Ok(Json(ApplyAfterResp { node_id }))
 }

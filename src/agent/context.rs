@@ -811,7 +811,7 @@ mod tests {
     /// 之后。`prepare` 必须把 result 重排回它 use 的紧邻位置，否则发出去就是
     /// 400 `tool_use ids were found without tool_result blocks immediately
     /// after`（真实案例：rowid 130315 的 use，result 被挤到 130319，中间夹了
-    /// 一条 mode 记录和一次 flow.get_mode）。
+    /// 一条 mode 记录和一次 flow.get_scene）。
     #[test]
     fn reorder_tool_results_moves_result_back_next_to_its_use() {
         let (a1, mode, a2, r1) = (uid(), uid(), uid(), uid());
@@ -822,9 +822,9 @@ mod tests {
             })]),
             // 中途插进来的 mode 切换记录（role=mode，不是 user）
             msg(mode, "mode", vec![serde_json::json!({"mode_id": "m1"})]),
-            // 另一次 flow.get_mode 的 use
+            // 另一次 flow.get_scene 的 use
             msg(a2, "assistant", vec![serde_json::json!({
-                "type": "tool_use", "id": "call_B", "name": "flow.get_mode", "input": {}
+                "type": "tool_use", "id": "call_B", "name": "flow.get_scene", "input": {}
             })]),
             // A 的 result（被挤到 B 之后了）
             msg(r1, "user", vec![serde_json::json!({

@@ -7,8 +7,8 @@
 
 pub mod executor;
 
-use crate::sop::spec::{Next, StepNode, StepType};
 use crate::AppState;
+use crate::sop::spec::{Next, StepNode, StepType};
 use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -67,10 +67,11 @@ impl FlowEngine {
         state: &Arc<AppState>,
         session_id: Uuid,
     ) -> Option<Arc<crate::sop::LoadedSop>> {
-        let name = crate::repositories::session::SessionRepository::sop_name(&state.sea_db, session_id)
-            .await
-            .ok()
-            .flatten()?;
+        let name =
+            crate::repositories::session::SessionRepository::sop_name(&state.sea_db, session_id)
+                .await
+                .ok()
+                .flatten()?;
         state.sops.get(&name)
     }
 
@@ -81,12 +82,15 @@ impl FlowEngine {
             .collect()
     }
 
-    /// 当前所在位置：`(scene, step)`。
+    /// 当前所在位置：`(scene, step)`。空场景的 step 是 `None`。
+    ///
+    /// 位置优先按 `step_id` 反查 scene；空场景没有节点 → 用当前分支历史里
+    /// 最后一条 scene 记录定位 scene（无状态，不落表）。
     pub async fn current(
         &self,
         state: &Arc<AppState>,
         session_id: Uuid,
-    ) -> Result<Option<(String, StepNode)>, String> {
+    ) -> Result<Option<(String, Option<StepNode>)>, String> {
         let Some(sop) = self.sop_of_session(state, session_id).await else {
             return Ok(None);
         };
@@ -98,12 +102,34 @@ impl FlowEngine {
             if let Some(scene_name) = sop.scene_of_step(id) {
                 if let Some(scene) = sop.scene(scene_name) {
                     if let Some(step) = scene.spec.steps.iter().find(|s| s.id == id) {
-                        return Ok(Some((scene_name.to_string(), step.clone())));
+                        return Ok(Some((scene_name.to_string(), Some(step.clone()))));
                     }
+                    // 位置指向的节点不在 scene 里（scene 被改成空 / 删了节点）：
+                    // 退回入口。
+                }
+            }
+        }
+        // 没有可用节点：先看当前分支最后进的是哪个 scene（空场景靠它定位）。
+        let branch = crate::repositories::session::SessionRepository::active_branch(
+            &state.sea_db,
+            session_id,
+        )
+        .await
+        .ok()
+        .flatten();
+        if let Ok(Some(key)) =
+            crate::repositories::message::last_scene_key(&state.sea_db, session_id, branch).await
+        {
+            if let Some(scene) = sop.scene(&key) {
+                if scene.spec.steps.is_empty() {
+                    return Ok(Some((key, None)));
                 }
             }
         }
         let entry_scene = sop.entry_scene();
+        if entry_scene.spec.steps.is_empty() {
+            return Ok(Some((sop.spec.entry_scene.clone(), None)));
+        }
         let entry = entry_scene.spec.entry;
         let step = entry_scene
             .spec
@@ -112,7 +138,7 @@ impl FlowEngine {
             .find(|s| s.id == entry)
             .cloned()
             .ok_or_else(|| format!("scene `{}` 的 entry 不存在", sop.spec.entry_scene))?;
-        Ok(Some((sop.spec.entry_scene.clone(), step)))
+        Ok(Some((sop.spec.entry_scene.clone(), Some(step))))
     }
 
     /// 进入某个 scene（人从导航选择）。
@@ -128,10 +154,16 @@ impl FlowEngine {
         let Some(loaded) = sop.scene(scene) else {
             return Err(format!("scene 不存在: {scene}"));
         };
-        let entry = loaded.spec.entry;
-        if loaded.spec.steps.iter().all(|s| s.id != entry) {
-            return Err(format!("scene `{scene}` 的 entry 不存在"));
-        }
+        let entry = if loaded.spec.steps.is_empty() {
+            // 空场景：没有节点可落。位置写成 nil，只切 scene。
+            Uuid::nil()
+        } else {
+            let entry = loaded.spec.entry;
+            if loaded.spec.steps.iter().all(|s| s.id != entry) {
+                return Err(format!("scene `{scene}` 的 entry 不存在"));
+            }
+            entry
+        };
 
         let title = loaded
             .spec
@@ -144,6 +176,7 @@ impl FlowEngine {
             session_id,
             entry,
             &title,
+            scene,
         )
         .await
         .map_err(|e| format!("写 scene 记录失败: {e}"))?;
@@ -152,9 +185,35 @@ impl FlowEngine {
             message: serde_json::to_value(&msg).unwrap_or(serde_json::Value::Null),
         });
 
-        crate::repositories::flow::FrameRepository::commit_position(&state.sea_db, session_id, entry)
+        crate::repositories::flow::FrameRepository::commit_position(
+            &state.sea_db,
+            session_id,
+            entry,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+        // 切完场景：记下当前 scene 名，并把它的能力摊开给模型看 —— 能力只影响
+        // **放行**，不进系统提示词；不主动播一次，模型就不知道自己换了场景，
+        // 会白解释一通，或者把需确认的当成免确认直接发出去。
+        state
+            .runs
+            .live(&session_id, state)
             .await
-            .map_err(|e| e.to_string())?;
+            .set_scene(Some(scene.to_string()));
+        if let Err(e) = crate::flow::executor::call_tool_once(
+            state,
+            session_id,
+            None,
+            "flow.get_scene",
+            serde_json::json!({}),
+        )
+        .await
+        {
+            // 失败**不阻断流程**：这只是一条信息公告，场景已经切成功了。
+            eprintln!("⚠️ 切换场景后播报 flow.get_scene 失败（不影响流程推进）: {e}");
+        }
+
         self.drive(state, session_id, None).await
     }
 
@@ -191,7 +250,7 @@ impl FlowEngine {
         session_id: Uuid,
         text: String,
     ) -> Result<(), String> {
-        let Some((_, cur)) = self.current(state, session_id).await? else {
+        let Some((_, Some(cur))) = self.current(state, session_id).await? else {
             return Err("流程没有当前位置".to_string());
         };
         if !wants_input(&cur) {
@@ -213,6 +272,12 @@ impl FlowEngine {
         sop: &crate::sop::LoadedSop,
     ) {
         let entry_map = Self::entry_by_scene(sop);
+        // 停下来了：记下当前场景名，`flow.get_scene` / `tool.list` 靠它报场景。
+        state
+            .runs
+            .live(&session_id, state)
+            .await
+            .set_scene(Some(scene.to_string()));
         let mut choices = Vec::new();
         if step.r#type == StepType::UserTalk {
             for next in &step.next {
@@ -265,17 +330,33 @@ impl FlowEngine {
             let Some(sop) = self.sop_of_session(state, session_id).await else {
                 return Err("会话没有绑定 SOP".to_string());
             };
+            let Some(step) = step else {
+                // 空场景：没有节点可执行，停在这。
+                let _ = state.flow_state_tx.send((
+                    session_id,
+                    serde_json::json!({
+                        "running": true,
+                        "scene": scene_name,
+                        "current_step": null,
+                        "choices": [],
+                        "error": null,
+                    }),
+                ));
+                return Ok(());
+            };
             let entry_map = Self::entry_by_scene(&sop);
 
             if step.r#type == StepType::UserTalk {
-                self.broadcast(state, session_id, &scene_name, &step, &sop).await;
+                self.broadcast(state, session_id, &scene_name, &step, &sop)
+                    .await;
                 return Ok(());
             }
 
             let step_input = match (wants_input(&step), input.take()) {
                 (true, Some(text)) => serde_json::json!({ "input": text }),
                 (true, None) => {
-                    self.broadcast(state, session_id, &scene_name, &step, &sop).await;
+                    self.broadcast(state, session_id, &scene_name, &step, &sop)
+                        .await;
                     return Ok(());
                 }
                 (false, _) => serde_json::Value::Null,

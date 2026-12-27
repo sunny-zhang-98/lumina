@@ -76,9 +76,7 @@ impl<'a> AgentLoop<'a> {
                 break;
             }
 
-            // 每轮刷新配置：SOP 绑定后不可换，但工作模式可能中途被切 ——
-            // 「切完立即生效」是这个设计的全部意义。模式从 `env.live` 现读，
-            // 不再每轮查库（`SessionSnapshot` 已删）。
+            // 每轮刷新配置：能力按当前 scene 合并。
             let policy = RoundPolicy::load(self.env);
 
             // `None` = 模型返回空响应，错误已经发过了，直接收场。
@@ -221,8 +219,7 @@ impl<'a> AgentLoop<'a> {
     ) -> Result<Option<RoundOutcome>, AgentError> {
         let env = self.env;
 
-        // 下发只看角色层（不合并工作模式）—— 模式里的工具靠 `tool.list` 被发现、
-        // 按名字直接调用，放行由 `policy.effective` 兜住。
+        // 下发的工具表就是 `sop_config` 的白名单（含元工具开关）。
         let tools = tool_list(&env.state.registry, policy.role);
 
         // 预生成 message_id，先通知前端创建消息气泡。

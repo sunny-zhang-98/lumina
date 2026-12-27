@@ -1,13 +1,12 @@
 //! 组合工具的 4 个 CRUD 管理工具：`luamgr.add / list / update / delete`。
 //!
-//! 全部读写**当前会话绑定的 SOP** 的 `scripts` 表。写成功后即时刷新 registry。
+//! 全部读写**当前会话绑定的 SOP** 的 `tools/<name>.yaml`。写成功后即时刷新 registry。
 
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-use crate::sop::SopRegistry;
-use crate::tools::luatool::tool::ScriptDef;
+use crate::sop::{SopRegistry, ToolSpec};
 use crate::tools::sopctx::SopTarget;
 use crate::tools::{Tool, ToolContext, ToolDef, ToolOutcome, ToolRegistry, ToolTpl};
 
@@ -33,12 +32,10 @@ async fn target(ctx: &MgrCtx, tctx: &ToolContext) -> Result<SopTarget, String> {
     SopTarget::resolve(&ctx.sops, &ctx.sea_db, &tctx.session_id).await
 }
 
-/// 写完之后把这批脚本同步进 registry，并适配 `tools` 白名单。
-///
-/// 同步 registry 是必须的：新脚本不注册，模型根本看不见这个工具。
+/// 写完之后把这批工具同步进 registry。
 pub fn sync_after_write(ctx: &MgrCtx, sop_name: &str) {
     if let Some(sop) = ctx.sops.get(sop_name) {
-        crate::tools::luatool::sync_spec(&ctx.registry, &ctx.sops, &sop.spec);
+        crate::tools::luatool::sync_sop(&ctx.registry, &ctx.sops, &sop);
     }
 }
 
@@ -103,7 +100,12 @@ impl Tool for Add {
         if script.trim().is_empty() {
             return Err("缺少 script".into());
         }
-        let def = ScriptDef {
+        if t.tool(&name).is_some() {
+            return Err(format!("`lua.{name}` 已存在，改用 luamgr.update"));
+        }
+        let spec = ToolSpec {
+            api_version: 2,
+            name: name.clone(),
             chinese_name: opt_str_arg(&input, "chinese_name").unwrap_or_else(|| name.clone()),
             group: opt_str_arg(&input, "group").unwrap_or_default(),
             description: str_arg(&input, "description"),
@@ -114,21 +116,11 @@ impl Tool for Add {
             script,
             tpl: tpl_arg(&input),
         };
-        let raw = serde_json::to_value(&def).map_err(|e| format!("序列化失败: {e}"))?;
-
-        let (k, r) = (name.clone(), raw.clone());
-        t.edit(move |spec| {
-            if spec.scripts.contains_key(&k) {
-                return Err(vec![format!("`lua.{k}` 已存在，改用 luamgr.update")]);
-            }
-            spec.scripts.insert(k.clone(), r);
-            Ok(())
-        })?;
+        t.save_tool(&spec)?;
         sync_after_write(&self.0, &t.sop_name);
 
         Ok(ToolOutcome::text(format!(
-            "已在 SOP `{}` 里创建组合工具 `{full}`。注意：它还要出现在该 SOP 的 `tools` 里\
-             （或开启 meta_tools）才会下发给模型。",
+            "已在 SOP `{}` 里创建工具 `{full}`。注意：它还要被某个场景引用（或开启 meta_tools）才会下发给模型。",
             t.sop_name
         )))
     }
@@ -163,20 +155,18 @@ impl Tool for List {
 
     async fn execute_rich(&self, _input: Value, tctx: &ToolContext) -> Result<ToolOutcome, String> {
         let t = target(&self.0, tctx).await?;
-        let Some(sop) = self.0.sops.get(&t.sop_name) else {
-            return Err(format!("SOP `{}` 不在已加载列表里", t.sop_name));
-        };
-        if sop.spec.scripts.is_empty() {
+        let names = t.tool_names();
+        if names.is_empty() {
             return Ok(ToolOutcome::text(format!(
-                "SOP `{}` 里还没有任何组合工具。",
+                "SOP `{}` 里还没有任何工具。",
                 t.sop_name
             )));
         }
-        let mut out = format!("SOP `{}` 的组合工具：\n", t.sop_name);
-        for (key, raw) in &sop.spec.scripts {
-            let def = ScriptDef::parse(raw).unwrap_or_default();
+        let mut out = format!("SOP `{}` 的工具：\n", t.sop_name);
+        for key in names {
+            let Some(def) = t.tool(&key) else { continue };
             out.push_str(&format!(
-                "- key={} 中文名={}\n  描述：{}\n```lua\n{}\n```\n",
+                "- name={} 中文名={}\n  描述：{}\n```lua\n{}\n```\n",
                 key, def.chinese_name, def.description, def.script
             ));
         }
@@ -246,9 +236,6 @@ impl Tool for Update {
             super::full_name(k)?;
         }
 
-        let (k0, nk) = (key.clone(), new_key.clone());
-        // 一个字段都没给的话，`edit` 会原样写回 —— 用户以为改了、其实没改。
-        // 白名单那几项空串也算「没给」，与下面的 `opt_str_arg` 一致。
         let has_change = new_key.is_some()
             || ["chinese_name", "group", "description", "script"]
                 .iter()
@@ -262,54 +249,49 @@ impl Tool for Update {
                     .into(),
             );
         }
-        t.edit(move |spec| {
-            let Some(old_raw) = spec.scripts.shift_remove(&k0) else {
-                return Err(vec![format!("组合工具 `lua.{k0}` 不存在")]);
-            };
-            let mut def = ScriptDef::parse(&old_raw).unwrap_or_default();
-            if let Some(v) = opt_str_arg(&input, "chinese_name") {
-                def.chinese_name = v;
-            }
-            if let Some(v) = opt_str_arg(&input, "group") {
-                def.group = v;
-            }
-            if let Some(v) = opt_str_arg(&input, "description") {
-                def.description = v;
-            }
-            if let Some(v) = input.get("parameters") {
-                def.parameters = v.clone();
-            }
-            if let Some(v) = opt_str_arg(&input, "script") {
-                if v.trim().is_empty() {
-                    return Err(vec!["script 不能为空".to_string()]);
-                }
-                def.script = v;
-            }
-            if let Some(v) = tpl_arg(&input) {
-                def.tpl = Some(v);
-            }
 
-            let final_key = nk.clone().unwrap_or_else(|| k0.clone());
-            if final_key != k0 {
-                if spec.scripts.contains_key(&final_key) {
-                    return Err(vec![format!("`lua.{final_key}` 已存在")]);
-                }
-                // v2 没有 SOP 级 tools 白名单，授权在 scene 层按工具名引用，
-                // 改名后 scene 里的旧名字会由校验报出，这里不自动改。
+        let Some(mut def) = t.tool(&key) else {
+            return Err(format!("工具 `lua.{key}` 不存在"));
+        };
+        if let Some(v) = opt_str_arg(&input, "chinese_name") {
+            def.chinese_name = v;
+        }
+        if let Some(v) = opt_str_arg(&input, "group") {
+            def.group = v;
+        }
+        if let Some(v) = opt_str_arg(&input, "description") {
+            def.description = v;
+        }
+        if let Some(v) = input.get("parameters") {
+            def.parameters = v.clone();
+        }
+        if let Some(v) = opt_str_arg(&input, "script") {
+            if v.trim().is_empty() {
+                return Err("script 不能为空".into());
             }
-            let raw = serde_json::to_value(&def).map_err(|e| vec![format!("序列化失败: {e}")])?;
-            spec.scripts.insert(final_key, raw);
-            Ok(())
-        })?;
+            def.script = v;
+        }
+        if let Some(v) = tpl_arg(&input) {
+            def.tpl = Some(v);
+        }
 
-        // 旧名字的注册由 `sync_spec` 按 spec 对齐摘掉 —— 它拿 `scripts` 的
-        // 当前内容跟 registry 比，改名后的旧名自然落在差集里。
+        let final_key = new_key.clone().unwrap_or_else(|| key.clone());
+        if final_key != key {
+            if t.tool(&final_key).is_some() {
+                return Err(format!("`lua.{final_key}` 已存在"));
+            }
+            def.name = final_key.clone();
+        }
+
+        t.save_tool(&def)?;
+        if final_key != key {
+            t.remove_tool(&key)?;
+        }
         sync_after_write(&self.0, &t.sop_name);
 
         Ok(ToolOutcome::text(format!(
-            "已更新 SOP `{}` 里的组合工具 `lua.{}`，即时生效。",
-            t.sop_name,
-            new_key.unwrap_or(key)
+            "已更新 SOP `{}` 里的工具 `lua.{final_key}`，即时生效。",
+            t.sop_name
         )))
     }
 }
@@ -351,20 +333,13 @@ impl Tool for Delete {
         let key = str_arg(&input, "key").trim().to_string();
         super::full_name(&key)?;
 
-        let k0 = key.clone();
-        t.edit(move |spec| {
-            if spec.scripts.shift_remove(&k0).is_none() {
-                return Err(vec![format!("组合工具 `lua.{k0}` 不存在")]);
-            }
-            // v2 没有 SOP 级 tools 白名单，scene 里的授权引用由校验负责。
-            Ok(())
-        })?;
-
-        // 摘注册交给 `sync_spec`：它按 `scripts` 的当前内容跟 registry 对齐，
-        // 刚删掉的名字正好落在差集里。
+        if t.tool(&key).is_none() {
+            return Err(format!("工具 `lua.{key}` 不存在"));
+        }
+        t.remove_tool(&key)?;
         sync_after_write(&self.0, &t.sop_name);
         Ok(ToolOutcome::text(format!(
-            "已从 SOP `{}` 删除组合工具 `lua.{key}`。",
+            "已从 SOP `{}` 删除工具 `lua.{key}`。",
             t.sop_name
         )))
     }

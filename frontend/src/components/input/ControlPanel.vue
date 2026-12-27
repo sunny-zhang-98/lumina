@@ -43,8 +43,10 @@ import type { Instruction, SlashItem, ToolSuggestion } from '@/composables/quick
 import type { StepType } from '@/api/flow'
 
 const props = defineProps<{
-  /** 当前流程节点 id（工具 suggest 用） */
+  /** 当前流程节点 id（工具 suggest 用）。空场景为 null */
   currentStepId: string | null
+  /** 当前 flow 所在的 scene 名。空场景插第一个节点要靠它 */
+  currentScene?: string | null
   /** 当前流程节点类型。`user_talk` 才允许自由对话（约定，不做成节点属性） */
   currentStepType?: StepType | null
   /** 当前 SOP 名 */
@@ -94,6 +96,7 @@ const inputMode = useInputMode()
 const quickForm = useQuickForm({
   sessionId: () => session.id,
   currentStepId: () => props.currentStepId,
+  currentScene: () => props.currentScene ?? null,
   sopName: () => props.sopName,
   onNodeInserted: () => emit('refreshFlow'),
   onSendText: content => void sendMessage({ text: content, images: [] }),
@@ -257,15 +260,21 @@ const canSend = computed(
 async function enterTalkAndSend(text: string, pending: PendingImage[]): Promise<void> {
   const sid = session.id
   const after = props.currentStepId
-  if (!sid || !after || !props.sopName) {
+  const scene = props.currentScene ?? null
+  if (!sid || (!after && !scene) || !props.sopName) {
     ElMessage.error('当前会话没有绑 SOP 或节点')
     return
   }
-  const { node_id } = await applyAfter(props.sopName, after, {
-    type: 'user_talk',
-    title: text.slice(0, 50) || '对话',
-    config: {},
-  })
+  const { node_id } = await applyAfter(
+    props.sopName,
+    after,
+    {
+      type: 'user_talk',
+      title: text.slice(0, 50) || '对话',
+      config: {},
+    },
+    after ? null : scene,
+  )
   emit('refreshFlow')
   await nextStep(sid, node_id)
   const flow = getFlowEditor()
@@ -306,15 +315,21 @@ async function saveAsInstructionText(text: string): Promise<void> {
 async function createInstructionNode(text: string): Promise<void> {
   const sid = session.id
   const after = props.currentStepId
-  if (!sid || !after || !props.sopName) {
+  const scene = props.currentScene ?? null
+  if (!sid || (!after && !scene) || !props.sopName) {
     ElMessage.error('当前会话没有绑 SOP 或节点')
     return
   }
-  const { node_id } = await applyAfter(props.sopName, after, {
-    type: 'send_command',
-    title: text.slice(0, 50) || '指令',
-    config: { content: text },
-  })
+  const { node_id } = await applyAfter(
+    props.sopName,
+    after,
+    {
+      type: 'send_command',
+      title: text.slice(0, 50) || '指令',
+      config: { content: text },
+    },
+    after ? null : scene,
+  )
   emit('refreshFlow')
   await nextStep(sid, node_id)
 }

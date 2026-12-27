@@ -445,14 +445,10 @@ pub struct SopConfig {
     pub global_danger: Vec<crate::agent::policy::Policy>,
     /// 角色绑定的默认模型 ID（可选）
     pub default_model_id: Option<String>,
-    /// 角色默认的工作模式。会话可以在 `sessions.mode_id` 里覆盖它。
-    ///
-    /// `None` = 没配 —— 那时路径 B（元工具间接调用）一律拒绝。
-    pub mode_id: Option<uuid::Uuid>,
     /// 是否下发元工具的基础对（`tool.list` / `tool.detail`）。
     ///
     /// `true` 时它们**不受白名单影响**一律下发，且本身固定放行
-    /// （见 `agent::tool_exec`）。业务工具仍要经 `tool.invoke` 走工作模式。
+    /// （见 `agent::tool_exec`）。
     pub meta_tools: bool,
     /// 是否额外下发 `tool.invoke`。依赖 `meta_tools`。
     pub enable_invoke: bool,
@@ -460,49 +456,10 @@ pub struct SopConfig {
     pub enable_request: bool,
 }
 
-/// 工作模式的运行时形态：`tool.invoke` 路径（路径 B）的放行策略。
-///
-/// 与 [`RoleConfig`] 的 `tool_auto_run` / `tool_policies` **互不叠加**：
-/// 角色那套管「模型直接调白色单里的工具」，这套管「元工具间接调用的工具」。
-#[derive(Debug, Clone, Default)]
-pub struct ModeConfig {
-    /// 模式名（`sop.yaml` 里 `modes.<id>.name`），原样报给模型。
-    ///
-    /// 运行期只有放行表，没有名字的话 `flow.get_mode` 就答不出
-    /// 「当前是什么模式」。空串 = 没解析出来，调用方按「未命名」展示。
-    pub name: String,
-    /// 工具名 → 是否自动放行。不在表里 = 未授权（不做「默认放行」的猜测）。
-    pub tool_auto_run: std::collections::HashMap<String, bool>,
-    /// 工具名 → 黑白名单策略链。不在表里 = 链为空。
-    pub tool_policies: std::collections::HashMap<String, crate::agent::policy::Chains>,
-    /// 全局危险策略。**是全局的，不属于某个模式** —— 两条路径都跑同一份。
-    /// 放在这里只是因为路径 B 的裁决需要它，不是因为它归这个模式。
-    pub global_danger: Vec<crate::agent::policy::Policy>,
-}
-
-impl ModeConfig {}
-
 impl SopConfig {
     /// 获取 auto_run 值，不在配置中的工具返回 None（视为未授权）
     pub fn auto_run_for(&self, name: &str) -> Option<bool> {
         self.tool_auto_run.get(name).copied()
-    }
-
-    /// 把工作模式合并进角色表（C 方案）：模式覆盖角色。
-    /// 同名的 tool_auto_run / tool_policies 以模式为准；global_danger 也一并带过来 ——
-    /// 它由 `load_mode` 算出（DB ∪ 当前 SOP），`sop_config` 建 RoleConfig 时留空，
-    /// 不在这里拷过去，运行期就一条危险策略都跑不到。
-    ///
-    /// 注意：这是**就地合并**。请对副本调用（见 loop 里的 `effective`），
-    /// 否则每轮累积会残留上一轮模式的工具。
-    pub fn merge_mode(&mut self, mode: &ModeConfig) {
-        for (k, v) in &mode.tool_auto_run {
-            self.tool_auto_run.insert(k.clone(), *v);
-        }
-        for (k, v) in &mode.tool_policies {
-            self.tool_policies.insert(k.clone(), v.clone());
-        }
-        self.global_danger = mode.global_danger.clone();
     }
 }
 

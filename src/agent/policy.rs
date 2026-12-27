@@ -241,34 +241,6 @@ end"#;
         assert_eq!(d, Decision::Execute);
     }
 
-    // 测什么：`merge_mode` 有没有把 global_danger 带进 effective。
-    // 期望：带过来了。这是「前端能看到策略、运行期却不拦」的根因，属于回归护栏：
-    // 不合并的话 effective.global_danger 恒为空，evaluate 一条 danger 都跑不到。
-    #[test]
-    fn merge_mode_carries_global_danger() {
-        let mode = crate::models::agent_types::ModeConfig {
-            global_danger: vec![danger("rm", "fs.run_command", RISKY_RM)],
-            ..Default::default()
-        };
-        let mut rc = crate::models::agent_types::SopConfig {
-            system_prompt: String::new(),
-            tool_auto_run: Default::default(),
-            tool_policies: Default::default(),
-            global_danger: Vec::new(),
-            default_model_id: None,
-            mode_id: None,
-            meta_tools: false,
-            enable_invoke: false,
-            enable_request: false,
-        };
-        rc.merge_mode(&mode);
-        assert_eq!(
-            rc.global_danger.len(),
-            1,
-            "merge_mode 必须把 global_danger 带过来"
-        );
-    }
-
     // ── 黑白名单：只产 Execute / AskUser，不产 Deny ──────────────────────
 
     const PASS: &str = r#"function check(p) return "pass" end"#;

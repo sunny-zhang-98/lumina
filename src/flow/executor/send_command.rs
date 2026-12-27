@@ -53,7 +53,6 @@ impl StepExecutor for SendCommandExecutor {
             session_id,
             crate::agent::TurnRequest {
                 sop_name: None,
-                scene_name: Some(scene.to_string()),
                 thinking: cfg.thinking,
                 model_id: cfg.model_id,
                 trust_level: cfg.trust_level,

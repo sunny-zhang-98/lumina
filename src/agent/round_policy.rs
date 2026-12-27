@@ -1,6 +1,6 @@
 //! 一轮对话的配置视图：角色配置、裁决表。
 //!
-//! [`RoundPolicy::load`] **每轮都要调一次**，不能挪出循环。v2 的能力来自
+//! [`RoundPolicy::load`] **每轮都要调一次**，不能挪出循环。能力来自
 //! 当前 scene，在 `start_turn` 里已由 `crate::sop_config` 按 scene 合并好。
 
 use crate::models::agent_types::SopConfig;
@@ -21,8 +21,7 @@ pub struct RoundPolicy<'a> {
 impl<'a> RoundPolicy<'a> {
     /// **每轮调一次，不要缓存。** `effective` 每轮重建、绝不写回 `role`。
     ///
-    /// v2 没有工作模式：能力已经按 scene 合并进 `sop_config`，这里直接拿它做
-    /// 裁决视图，不做二次叠加。
+    /// 能力已经按当前 scene 合并进 `sop_config`，这里直接拿它做裁决视图。
     pub fn load(env: &'a RunEnv) -> Self {
         Self {
             role: &env.spec.sop_config,

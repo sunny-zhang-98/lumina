@@ -122,20 +122,28 @@ pub fn spawn(
     Ok(())
 }
 
-/// 从事件路径认出「这是 `<root>/<name>/sop.yaml`」，返回那个 `name`。
+/// 从事件路径认出「这是 `<root>/<name>/` 下的某个 yaml」，返回那个 `name`。
 ///
-/// 监听是递归的，`assets/` 里任意深度的文件都会报上来。必须逐级比对：
-/// 先看文件名是不是 `sop.yaml`，再看它父目录的父目录是不是根目录 ——
-/// 两条都满足才算一份 SOP。
+/// 监听是递归的，`assets/` 里任意深度的文件都会报上来。规则：
+/// - 文件必须是 `.yaml`（`.tmp`、`.bak`、图片都不算）；
+/// - 往上走，遇到的第一层目录就是 SOP 目录，它的父目录必须是 `root`。
+///
+/// 也就是只认真的顶层 SOP 目录，`<root>/a/b/x.yaml` 这种多一层的不算。
+/// `scenes/xxx.yaml`、`tools/xxx.yaml`、`policies/xxx.yaml` 都在其下，改它们
+/// 也要重载整份 SOP —— 否则手动改盘后内存索引一直是旧的。
 fn sop_name_of(root: &Path, path: &Path) -> Option<String> {
-    if path.file_name()? != "sop.yaml" {
+    if path.extension()? != "yaml" {
         return None;
     }
-    let dir = path.parent()?;
-    if dir.parent()? != root {
-        return None;
+    // 沿父目录往上找，碰到 root 就算这一层是 SOP 目录。
+    let mut dir = path.parent()?;
+    loop {
+        let parent = dir.parent()?;
+        if parent == root {
+            return Some(dir.file_name()?.to_str()?.to_string());
+        }
+        dir = parent;
     }
-    Some(dir.file_name()?.to_str()?.to_string())
 }
 
 /// 重新加载一份 SOP。

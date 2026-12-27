@@ -125,14 +125,14 @@ pub(crate) async fn run_tool(
     // 参数不合 schema 就不发 —— 免得跑进工具里才报错，或者已经产生副作用。
     crate::agent::tool_exec::check_params(tool.def(), &params).map_err(|e| bad(&e))?;
 
-    // 当前节点：有就带上（计数靠它），没有（纯对话会话）就 NULL。
+    // 当前节点：有就带上（计数靠它），没有（纯对话会话 / 空场景）就 NULL。
     let step_id = state
         .flow_engine
         .current(&state, session_id)
         .await
         .ok()
         .flatten()
-        .map(|(_, s)| s.id);
+        .and_then(|(_, s)| s.map(|s| s.id));
 
     crate::flow::executor::call_tool_once(&state, session_id, step_id, &body.tool, params)
         .await

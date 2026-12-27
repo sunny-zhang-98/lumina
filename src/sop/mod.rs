@@ -1,6 +1,6 @@
 //! SOP（作业规程）—— 纯文件定义。
 //!
-//! 文件住 `<data_dir>/sops/<name>/`（v2 scene 化目录）。本模块负责：
+//! 文件住 `<data_dir>/sops/<name>/`（scene 化目录）。本模块负责：
 //!
 //! - **加载**：[`SopRegistry`] 扫目录、解析、校验、建内存索引；
 //! - **写入**：`save_sop` / `save_scene` / pack 落盘并同步索引；
@@ -10,6 +10,7 @@
 
 pub mod builtin;
 pub mod load;
+pub mod scene;
 pub mod spec;
 pub mod store;
 pub mod validate;
@@ -18,7 +19,10 @@ pub mod watch;
 #[allow(unused_imports)]
 pub use load::{load_dir, LoadFailure, LoadReport, LoadedScene, LoadedSop, SopEntry};
 #[allow(unused_imports)]
-pub use spec::{Next, SceneSpec, SceneUses, SopSpec, StepNode, StepType, ToolGrant};
+pub use spec::{
+    CaseDef, Next, PolicyKind, PolicySpec, SceneCapability, SceneSpec, SopSpec, StepNode,
+    StepType, ToolGrant, ToolSpec,
+};
 pub use store::StoreError;
 pub use watch::SopChangedNotice;
 
@@ -133,49 +137,108 @@ impl SopRegistry {
         Ok(())
     }
 
-    pub fn remove_scene(&self, sop_name: &str, scene_name: &str) -> Result<(), StoreError> {
+    /// 在一个写锁里完成「读 scene → 追加 `after` 的一个新出口 → 写回」。
+    ///
+    /// 返回新节点的 id。`next` 是分支列表：`after.next` 追加新节点，
+    /// 新节点 `next` 为空，不改 `after` 原有出口的顺序。
+    ///
+    /// `after = None` = 空场景里插入第一个节点：新节点成为 `entry`。
+    pub fn apply_after(
+        &self,
+        sop_name: &str,
+        scene_name: Option<&str>,
+        after: Option<Uuid>,
+        node: StepNode,
+    ) -> Result<Uuid, StoreError> {
         let lock = self.write_lock(sop_name);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+        let sop = self
+            .get(sop_name)
+            .ok_or_else(|| StoreError::NotFound(sop_name.to_string()))?;
+        let scene_name = match after {
+            Some(a) => sop
+                .scene_of_step(a)
+                .ok_or_else(|| StoreError::NotFound(format!("节点不存在: {a}")))?
+                .to_string(),
+            None => scene_name
+                .ok_or_else(|| StoreError::NotFound("空场景插入需要指定 scene".to_string()))?
+                .to_string(),
+        };
+
+        let mut spec = sop
+            .scene(&scene_name)
+            .ok_or_else(|| StoreError::NotFound(format!("scene 不存在: {scene_name}")))?
+            .spec
+            .clone();
+
+        let new_id = node.id;
+        match after {
+            Some(after) => {
+                let parent = spec
+                    .steps
+                    .iter_mut()
+                    .find(|s| s.id == after)
+                    .ok_or_else(|| StoreError::NotFound(format!("节点不存在: {after}")))?;
+                parent.next.push(Next {
+                    scene: None,
+                    node: Some(new_id),
+                });
+                spec.steps.push(node);
+            }
+            None => {
+                if !spec.steps.is_empty() {
+                    return Err(StoreError::Invalid(vec![format!(
+                        "scene `{scene_name}` 不是空场景，不能插第一个节点"
+                    )]));
+                }
+                spec.entry = new_id;
+                spec.steps.push(node);
+            }
+        }
+
+        store::save_scene(&self.root, sop_name, &spec, None)?;
+        self.reload();
+        Ok(new_id)
+    }
+
+    pub fn remove_scene(&self, sop_name: &str, scene_name: &str) -> Result<(), StoreError> {        let lock = self.write_lock(sop_name);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         store::remove_scene(&self.root, sop_name, scene_name)?;
         self.reload();
         Ok(())
     }
 
-    pub fn save_tool_pack(
+    pub fn save_tool(
         &self,
-        sop_name: Option<&str>,
-        spec: &crate::pack::spec::ToolPackSpec,
+        sop_name: &str,
+        spec: &crate::sop::ToolSpec,
         expect_hash: Option<&str>,
     ) -> Result<(), StoreError> {
-        let lock = self.write_lock(sop_name.unwrap_or("__global__"));
+        let lock = self.write_lock(sop_name);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        store::save_tool_pack(&self.root, sop_name, spec, expect_hash)?;
+        store::save_tool(&self.root, sop_name, spec, expect_hash)?;
         self.reload();
         Ok(())
     }
 
-    pub fn save_policy_pack(
+    pub fn save_policy(
         &self,
-        sop_name: Option<&str>,
-        spec: &crate::pack::spec::PolicyPackSpec,
+        sop_name: &str,
+        spec: &crate::sop::PolicySpec,
         expect_hash: Option<&str>,
     ) -> Result<(), StoreError> {
-        let lock = self.write_lock(sop_name.unwrap_or("__global__"));
+        let lock = self.write_lock(sop_name);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        store::save_policy_pack(&self.root, sop_name, spec, expect_hash)?;
+        store::save_policy(&self.root, sop_name, spec, expect_hash)?;
         self.reload();
         Ok(())
     }
 
-    pub fn remove_pack(
-        &self,
-        sop_name: Option<&str>,
-        kind: &str,
-        name: &str,
-    ) -> Result<(), StoreError> {
-        let lock = self.write_lock(sop_name.unwrap_or("__global__"));
+    pub fn remove_item(&self, sop_name: &str, kind: &str, name: &str) -> Result<(), StoreError> {
+        let lock = self.write_lock(sop_name);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        store::remove_pack(&self.root, sop_name, kind, name)?;
+        store::remove_item(&self.root, sop_name, kind, name)?;
         self.reload();
         Ok(())
     }
@@ -252,14 +315,14 @@ entry_scene: start
 
     #[test]
     fn missing_root_yields_empty_registry() {
-        let (reg, report) = SopRegistry::load_from("/no/such/dir/lumina-v2");
+        let (reg, report) = SopRegistry::load_from("/no/such/dir/lumina-sop");
         assert!(reg.names().is_empty());
         assert!(report.is_empty());
     }
 
     #[test]
     fn loads_and_indexes() {
-        let root = std::env::temp_dir().join("lumina-reg-v2");
+        let root = std::env::temp_dir().join("lumina-reg-sop");
         let _ = std::fs::remove_dir_all(&root);
         write_sop(&root, "alpha", SOP);
         std::fs::create_dir_all(root.join("alpha").join("scenes")).unwrap();

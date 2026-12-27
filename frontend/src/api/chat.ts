@@ -1,3 +1,5 @@
+import { httpFetch } from './client'
+
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface Message {
@@ -274,7 +276,7 @@ export interface ModelInfo {
 }
 
 export async function fetchProviders(): Promise<Provider[]> {
-  const resp = await fetch('/api/providers')
+  const resp = await httpFetch('/api/providers')
   if (!resp.ok) throw new Error(`Failed to fetch providers: ${resp.status}`)
   return resp.json()
 }
@@ -362,7 +364,7 @@ export async function fetchTrustLevels(): Promise<{
   default_level: number
   levels: TrustSpec[]
 }> {
-  const resp = await fetch('/api/trust-levels')
+  const resp = await httpFetch('/api/trust-levels')
   if (!resp.ok) throw await errorFrom(resp, 'Failed to fetch trust levels')
   return resp.json()
 }
@@ -376,7 +378,7 @@ export async function setTrustLevel(
   sessionId: string,
   level: number | null,
 ): Promise<{ ok: boolean; trust_level: number | null }> {
-  const resp = await fetch(`/api/sessions/${sessionId}/trust-level`, {
+  const resp = await httpFetch(`/api/sessions/${sessionId}/trust-level`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ level }),
@@ -397,7 +399,7 @@ export async function setSessionLive(
   sessionId: string,
   patch: Partial<SessionLive>,
 ): Promise<SessionLive & { ok: boolean }> {
-  const resp = await fetch(`/api/sessions/${sessionId}/live`, {
+  const resp = await httpFetch(`/api/sessions/${sessionId}/live`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
@@ -415,7 +417,7 @@ export async function setWorkspaceRoot(
   sessionId: string,
   root: string | null,
 ): Promise<{ ok: boolean; workspace_root: string | null }> {
-  const resp = await fetch(`/api/sessions/${sessionId}/workspace-root`, {
+  const resp = await httpFetch(`/api/sessions/${sessionId}/workspace-root`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(root),
@@ -480,7 +482,7 @@ export async function fetchToolPreview(
 ): Promise<ToolPreview> {
   const params = new URLSearchParams({ session_id: sessionId, tool_use_id: toolUseId })
   try {
-    const resp = await fetch(`/api/preview?${params.toString()}`)
+    const resp = await httpFetch(`/api/preview?${params.toString()}`)
     if (!resp.ok) return {}
     return await resp.json()
   } catch {
@@ -640,7 +642,7 @@ export interface ToolDef {
 }
 
 export async function fetchTools(): Promise<ToolDef[]> {
-  const resp = await fetch('/api/tools')
+  const resp = await httpFetch('/api/tools')
   if (!resp.ok) throw new Error(`Failed to fetch tools: ${resp.status}`)
   return resp.json()
 }
@@ -659,7 +661,7 @@ export interface PluginInfo {
   /** 最后一次接入时自报的版本 */
   version: string
   protocol_version: string
-  /** 是否至少有一个实例连着。v2 里「在线」就是「有一条活连接」 */
+  /** 是否至少有一个实例连着。这里「在线」就是「有一条活连接」 */
   online: boolean
   instances: PluginInstance[]
   /** 工具的**局部名** */
@@ -679,7 +681,7 @@ export async function fetchPlugins(
   sessionId?: string | null,
 ): Promise<{ plugins: PluginInfo[]; bindings: Record<string, string> }> {
   const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
-  const resp = await fetch(`/api/plugins${query}`)
+  const resp = await httpFetch(`/api/plugins${query}`)
   if (!resp.ok) throw new Error(`Failed to fetch plugins: ${resp.status}`)
   const data = await resp.json()
   return { plugins: data.plugins ?? [], bindings: data.bindings ?? {} }
@@ -691,7 +693,7 @@ export async function fetchPlugins(
  * 选 SOP 建会话的地方应该用 `fetchUsableSops()`，别直接用它。
  */
 export async function fetchSops(): Promise<SopItem[]> {
-  const resp = await fetch('/api/sops')
+  const resp = await httpFetch('/api/sops')
   if (!resp.ok) throw new Error(`Failed to fetch SOPs: ${resp.status}`)
   return resp.json()
 }
@@ -715,7 +717,7 @@ export async function createSession(data: {
   title?: string
   workspaceRoot?: string | null
 }): Promise<{ id: string }> {
-  const resp = await fetch('/api/sessions', {
+  const resp = await httpFetch('/api/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -730,7 +732,7 @@ export async function createSession(data: {
 }
 
 export async function fetchSessions(): Promise<SessionInfo[]> {
-  const resp = await fetch('/api/sessions')
+  const resp = await httpFetch('/api/sessions')
   if (!resp.ok) throw new Error(`Failed to fetch sessions: ${resp.status}`)
   return resp.json()
 }
@@ -743,13 +745,13 @@ export async function fetchSession(
   view: MessageView = 'full',
 ): Promise<SessionDetail> {
   const url = `/api/sessions/${id}${view === 'full' ? '' : `?view=${view}`}`
-  const resp = await fetch(url)
+  const resp = await httpFetch(url)
   if (!resp.ok) throw new Error(`Failed to fetch session: ${resp.status}`)
   return resp.json()
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  const resp = await fetch(`/api/sessions/${id}`, { method: 'DELETE' })
+  const resp = await httpFetch(`/api/sessions/${id}`, { method: 'DELETE' })
   if (!resp.ok) throw new Error(`Failed to delete session: ${resp.status}`)
 }
 
@@ -777,7 +779,7 @@ export async function setMessageAction(
   action: MessageAction | null,
   summarizeText?: string,
 ): Promise<{ ok: boolean; action: string | null }> {
-  const resp = await fetch(`/api/messages/${messageId}/action`, {
+  const resp = await httpFetch(`/api/messages/${messageId}/action`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, summarize_text: summarizeText }),
@@ -791,7 +793,7 @@ export async function setMessageActions(
   ids: string[],
   action: MessageAction | null,
 ): Promise<{ ok: boolean; action: string | null; count: number }> {
-  const resp = await fetch('/api/messages/actions', {
+  const resp = await httpFetch('/api/messages/actions', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ids, action }),
@@ -801,13 +803,13 @@ export async function setMessageActions(
 }
 
 export async function fetchSessionTurns(sessionId: string): Promise<TurnSummary[]> {
-  const resp = await fetch(`/api/sessions/${sessionId}/turns`)
+  const resp = await httpFetch(`/api/sessions/${sessionId}/turns`)
   if (!resp.ok) throw new Error(`Failed to fetch session turns: ${resp.status}`)
   return resp.json()
 }
 
 export async function fetchContextTokens(sessionId: string): Promise<{ total: number }> {
-  const resp = await fetch(`/api/sessions/${sessionId}/context-tokens`)
+  const resp = await httpFetch(`/api/sessions/${sessionId}/context-tokens`)
   if (!resp.ok) throw new Error(`Failed to fetch context tokens: ${resp.status}`)
   return resp.json()
 }
@@ -818,7 +820,7 @@ export async function setWindows(
   winFrom: number,
   winSummarize: number,
 ): Promise<{ ok: boolean }> {
-  const resp = await fetch(`/api/sessions/${sessionId}/windows`, {
+  const resp = await httpFetch(`/api/sessions/${sessionId}/windows`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ win_from: winFrom, win_summarize: winSummarize }),
@@ -836,7 +838,7 @@ export interface Branch {
 }
 
 export async function listBranches(sessionId: string): Promise<{ branches: Branch[] }> {
-  const resp = await fetch(`/api/sessions/${sessionId}/branches`)
+  const resp = await httpFetch(`/api/sessions/${sessionId}/branches`)
   if (!resp.ok) throw new Error(`Failed to list branches: ${resp.status}`)
   return resp.json()
 }
@@ -846,7 +848,7 @@ export async function createBranch(
   sessionId: string,
   forkAt: string,
 ): Promise<{ branch_id: string }> {
-  const resp = await fetch(`/api/sessions/${sessionId}/branches`, {
+  const resp = await httpFetch(`/api/sessions/${sessionId}/branches`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ fork_at: forkAt }),
@@ -860,7 +862,7 @@ export async function setActiveBranch(
   sessionId: string,
   branchId: string | null,
 ): Promise<{ ok: boolean; active_branch_id: string | null }> {
-  const resp = await fetch(`/api/sessions/${sessionId}/active-branch`, {
+  const resp = await httpFetch(`/api/sessions/${sessionId}/active-branch`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ branch_id: branchId }),
@@ -911,7 +913,7 @@ export async function setPluginBinding(
   instance_id: string | null
   bindings: Record<string, string>
 }> {
-  const resp = await fetch(`/api/sessions/${sessionId}/plugin-bindings`, {
+  const resp = await httpFetch(`/api/sessions/${sessionId}/plugin-bindings`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ plugin_id: pluginId, instance_id: instanceId }),
@@ -929,7 +931,7 @@ export async function approveTool(
   approved: boolean,
   reason?: string,
 ): Promise<{ ok: boolean; tool_use_id: string; live: boolean }> {
-  const resp = await fetch('/api/chat/approve', {
+  const resp = await httpFetch('/api/chat/approve', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -954,7 +956,7 @@ export async function approveTool(
  * 所以「停止」必须显式发这个请求。
  */
 export async function abortRun(sessionId: string): Promise<{ aborted: boolean }> {
-  const resp = await fetch('/api/chat/abort', {
+  const resp = await httpFetch('/api/chat/abort', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ session_id: sessionId }),
@@ -1032,7 +1034,7 @@ export async function postMessage(
   bindings?: Record<string, string>,
   imageAssetIds?: string[],
 ): Promise<{ session_id: string; message_id: string }> {
-  const resp = await fetch('/api/chat/message', {
+  const resp = await httpFetch('/api/chat/message', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -1068,7 +1070,7 @@ export async function uploadAsset(file: File | Blob): Promise<UploadedAsset> {
   const form = new FormData()
   // 文件名不参与服务端决策（后端按内容判类型），给个占位即可。
   form.append('file', file, 'image')
-  const resp = await fetch('/api/assets', { method: 'POST', body: form })
+  const resp = await httpFetch('/api/assets', { method: 'POST', body: form })
   if (!resp.ok) throw await errorFrom(resp, '图片上传失败')
   return resp.json()
 }
@@ -1105,7 +1107,7 @@ export function startRun(sessionId: string, opts: StartRunOptions = {}): Promise
 
   // 返回 promise：后端 handler 里**先建 run 再返回响应**，所以它兑现时 run 一定
   // 已经存在。调用方必须等它，再订阅 —— 反了就会撞上「该会话没有进行中的对话」。
-  return fetch(`/api/chat/stream?${params.toString()}`, { method: 'GET' })
+  return httpFetch(`/api/chat/stream?${params.toString()}`, { method: 'GET' })
 
 }
 

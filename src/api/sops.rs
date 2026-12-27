@@ -1,4 +1,4 @@
-//! SOP 查询与写入接口（v2 scene 化）。
+//! SOP 查询与写入接口（scene 化）。
 
 use std::sync::Arc;
 
@@ -55,7 +55,6 @@ pub(crate) struct SopDetail {
     version: Option<String>,
     prompt: Option<String>,
     entry_scene: Option<String>,
-    requires: Value,
     scenes: Vec<SceneItem>,
     spec: Value,
     fingerprint: Option<String>,
@@ -87,11 +86,10 @@ impl SopDetail {
             version: s.spec.version.clone(),
             prompt: Some(s.spec.prompt.layout.clone()),
             entry_scene: Some(s.spec.entry_scene.clone()),
-            requires: serde_json::to_value(&s.spec.requires).unwrap_or(Value::Null),
             scenes,
             spec: serde_json::to_value(&s.spec).unwrap_or(Value::Null),
             fingerprint: Some(crate::sop::store::fingerprint_sop(&s.spec)),
-            errors: Vec::new(),
+            errors: s.errors.clone(),
         }
     }
 
@@ -105,7 +103,6 @@ impl SopDetail {
             version: None,
             prompt: None,
             entry_scene: None,
-            requires: Value::Null,
             scenes: Vec::new(),
             spec: Value::Null,
             fingerprint: None,
@@ -130,7 +127,7 @@ pub(crate) async fn list_sops(State(state): State<Arc<AppState>>) -> Json<Vec<So
                 version: s.spec.version.clone(),
                 scene_count: Some(s.scene_order.len()),
                 entry_scene: Some(s.spec.entry_scene.clone()),
-                errors: Vec::new(),
+                errors: s.errors.clone(),
             },
             sop::SopEntry::Failed(f) => SopItem {
                 name: f.name.clone(),
@@ -210,7 +207,6 @@ pub(crate) struct MetaPatch {
     prompt: String,
     description: String,
     entry_scene: String,
-    requires: sop::spec::Requires,
     meta_tools: bool,
     enable_invoke: bool,
     enable_request: bool,
@@ -238,7 +234,6 @@ pub(crate) async fn patch_meta(
     spec.prompt.layout = patch.prompt.clone();
     spec.description = Some(patch.description.clone()).filter(|s| !s.trim().is_empty());
     spec.entry_scene = patch.entry_scene.clone();
-    spec.requires = patch.requires.clone();
     spec.meta_tools = patch.meta_tools;
     spec.enable_invoke = patch.enable_invoke;
     spec.enable_request = patch.enable_request;

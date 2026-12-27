@@ -123,7 +123,8 @@ pub async fn create_tool_call_pair(
 
 /// 插入一条 `scene` 场景记录（流程走到 `scene` 节点时调）。
 ///
-/// content 只放 `{type:"scene", step_id, step_name}` —— 关键是**节点 id + 节点名**。
+/// content 放 `{type:"scene", step_id, step_name, scene}` —— 节点 id + 节点名 + **场景名**。
+/// `scene` 是 scene 的键（文件名），空场景没有节点时靠它定位「当前在哪个 scene」。
 ///
 /// 它不参与 LLM 对话：`split_turns` 只认 `role == "user"`，`scene` 天然进不去任何一轮。
 /// 它的作用是让消息列表能区分「连续两次进同一段」，并且**充当分段边界**。
@@ -132,6 +133,7 @@ pub async fn create_scene(
     session_id: Uuid,
     step_id: Uuid,
     step_name: &str,
+    scene_key: &str,
 ) -> Result<MessageDto, sea_orm::DbErr> {
     let branch =
         crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
@@ -139,6 +141,7 @@ pub async fn create_scene(
         "type": "scene",
         "step_id": step_id,
         "step_name": step_name,
+        "scene": scene_key,
     })];
     create(
         db,
@@ -151,6 +154,32 @@ pub async fn create_scene(
         branch,
     )
     .await
+}
+
+/// 当前分支历史里**最后一条 `scene` 记录**的 scene 名（`content[].scene`）。
+///
+/// 空场景没有节点可反查，靠它定位「当前在哪个 scene」。按分支走，切分支后
+/// 看到的是那条分支最后进的场景。没有 scene 记录 / 旧记录没写 `scene` → `None`。
+pub async fn last_scene_key(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+    branch_id: Option<Uuid>,
+) -> Result<Option<String>, sea_orm::DbErr> {
+    let path = find_path(db, session_id, branch_id, true).await?;
+    for m in path.iter().rev() {
+        if m.role != "scene" {
+            continue;
+        }
+        if let Some(k) = m
+            .content
+            .first()
+            .and_then(|c| c.get("scene"))
+            .and_then(|v| v.as_str())
+        {
+            return Ok(Some(k.to_string()));
+        }
+    }
+    Ok(None)
 }
 
 /// 插入一条**模式切换**记录（流程走到 `switch_mode` 节点时调）。

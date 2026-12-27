@@ -82,7 +82,7 @@ impl Tool for ToolList {
         rows.retain(|(_, api, _, _)| {
             !matches!(
                 api.as_str(),
-                "tool_list" | "tool_detail" | "tool_invoke" | "tool_request" | "flow_get_mode"
+                "tool_list" | "tool_detail" | "tool_invoke" | "tool_request" | "flow_get_scene"
             )
         });
 
@@ -109,16 +109,12 @@ impl Tool for ToolList {
         }
 
         let esc = |s: &str| s.replace(',', "，").replace('\n', " ");
-        // 加一列「模式」：模型分不清「这个工具能不能直接调、要不要等用户点」，
+        // 加一列「授权」：模型分不清「这个工具能不能直接调、要不要等用户点」，
         // 于是要么白解释一通，要么以为免确认就把危险操作发出去。
         //
-        // 值只有三种：`免确认` / `需确认` / 空（不在当前模式表里）。
+        // 值只有三种：`免确认` / `需确认` / 空（不在当前场景的授权表里）。
         let mode_col = |internal: &str| -> &'static str {
-            match ctx
-                .mode()
-                .as_ref()
-                .and_then(|m| m.tool_auto_run.get(internal))
-            {
+            match ctx.whitelist.get(internal) {
                 Some(true) => "免确认",
                 Some(false) => "需确认",
                 None => "",
@@ -137,16 +133,11 @@ impl Tool for ToolList {
             ));
         }
 
-        // 结尾补一行当前模式 —— 单独一张表更好查，但一行更省 token，
-        // 而模型的下一步动作只需要知道「我叫什么模式」。
-        if let Some(m) = ctx.mode().as_ref() {
-            let name = if m.name.trim().is_empty() {
-                "（未命名）"
-            } else {
-                m.name.as_str()
-            };
+        // 结尾补一行当前场景 —— 单独一张表更好查，但一行更省 token，
+        // 而模型的下一步动作只需要知道「我在哪个场景」。
+        if let Some(scene) = ctx.scene() {
             out.push_str(&format!(
-                "\n当前模式：{name}。要完整看清免确认 / 需确认 / 未授权，用 flow.get_mode。\n"
+                "\n当前场景：{scene}。要完整看清免确认 / 需确认 / 未授权，用 flow.get_scene。\n"
             ));
         }
         Ok(ToolOutcome::text(out))

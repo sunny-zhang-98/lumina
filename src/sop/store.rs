@@ -1,6 +1,6 @@
-//! SOP 的写入侧：scene / sop / pack 的原子落盘。
+//! SOP 的写入侧：sop / scene / tool / policy 的原子落盘。
 
-use super::spec::{SceneSpec, SopSpec};
+use super::spec::{PolicySpec, SceneSpec, SopSpec, ToolSpec};
 use super::{load, validate};
 use indexmap::IndexMap;
 use std::hash::{Hash, Hasher};
@@ -62,38 +62,36 @@ fn read_spec(root: &Path, sop_name: &str) -> Result<SopSpec, StoreError> {
 }
 
 fn read_all_scenes(root: &Path, sop_name: &str) -> Result<IndexMap<String, SceneSpec>, StoreError> {
-    let mut out = IndexMap::new();
-    let dir = root.join(sop_name).join("scenes");
-    if !dir.is_dir() {
-        return Ok(out);
-    }
-    for entry in std::fs::read_dir(&dir)
-        .map_err(|e| StoreError::Other(format!("读 scenes 目录失败: {e}")))?
-    {
-        let path = entry.map_err(|e| StoreError::Other(e.to_string()))?.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("yaml") {
-            continue;
-        }
-        let Some(name) = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .map(str::to_owned)
-        else {
-            continue;
-        };
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| StoreError::Other(format!("读 {} 失败: {e}", path.display())))?;
-        let spec: SceneSpec = serde_yaml::from_str(&text)
-            .map_err(|e| StoreError::Other(format!("{} 解析失败: {e}", path.display())))?;
-        out.insert(name, spec);
-    }
-    Ok(out)
+    load::read_yaml_dir(&root.join(sop_name).join("scenes")).map_err(StoreError::Invalid)
 }
 
-fn full_check(sop: &SopSpec, scenes: &IndexMap<String, SceneSpec>) -> Result<(), StoreError> {
+fn read_all_tools(root: &Path, sop_name: &str) -> Result<IndexMap<String, ToolSpec>, StoreError> {
+    load::read_yaml_dir(&root.join(sop_name).join("tools")).map_err(StoreError::Invalid)
+}
+
+fn read_all_policies(
+    root: &Path,
+    sop_name: &str,
+) -> Result<IndexMap<String, PolicySpec>, StoreError> {
+    load::read_yaml_dir(&root.join(sop_name).join("policies")).map_err(StoreError::Invalid)
+}
+
+/// 全量校验：场景自身 + 能力引用 + 跨场景连线。
+fn full_check(
+    sop: &SopSpec,
+    scenes: &IndexMap<String, SceneSpec>,
+    tools: &IndexMap<String, ToolSpec>,
+    policies: &IndexMap<String, PolicySpec>,
+) -> Result<(), StoreError> {
     let mut errs = Vec::new();
     for scene in scenes.values() {
         errs.extend(validate::validate_scene(scene));
+    }
+    if errs.is_empty() {
+        errs.extend(validate::validate_capability(
+            scenes,
+            &policies.keys().cloned().collect(),
+        ));
     }
     if errs.is_empty() {
         errs.extend(validate::validate_cross_scene(sop, scenes));
@@ -138,15 +136,21 @@ pub fn save_sop(
         return Err(StoreError::Invalid(errs));
     }
 
+    let existed = yaml.is_file();
     std::fs::create_dir_all(&dir)
         .map_err(|e| StoreError::Other(format!("建目录失败: {e}")))?;
     let text = serde_yaml::to_string(spec)
         .map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
     write_atomic(&yaml, &text)?;
 
-    // 写完立刻按加载规则重新解析，保证「写进去的能被读回来」。
-    let _ = load::load_one_in(&dir, &spec.name, &yaml)
-        .map_err(|errs| StoreError::Other(errs.join("; ")))?;
+    if existed {
+        let _ = load::load_one_in(&dir, &spec.name, &yaml)
+            .map_err(|errs| StoreError::Other(errs.join("; ")))?;
+    } else {
+        // 新建壳：scene 可能还没建，只验证 sop.yaml 本身能解析。
+        let _ = serde_yaml::from_str::<SopSpec>(&text)
+            .map_err(|e| StoreError::Other(format!("sop.yaml 解析失败: {e}")))?;
+    }
     Ok(())
 }
 
@@ -162,23 +166,26 @@ pub fn save_scene(
     spec: &SceneSpec,
     expect_hash: Option<&str>,
 ) -> Result<(), StoreError> {
-    let yaml = root.join(sop_name).join("scenes").join(format!("{}.yaml", spec.name));
+    let yaml = root
+        .join(sop_name)
+        .join("scenes")
+        .join(format!("{}.yaml", spec.name));
 
     let sop = read_spec(root, sop_name)?;
+    let mut scenes = read_all_scenes(root, sop_name)?;
+
     if let Some(expected) = expect_hash {
-        let scenes = read_all_scenes(root, sop_name)?;
-        if let Some(cur) = scenes.get(&spec.name) {
-            if fingerprint_scene(cur) != expected {
-                return Err(StoreError::Stale);
-            }
-        } else if !expected.is_empty() {
-            return Err(StoreError::Stale);
+        match scenes.get(&spec.name) {
+            Some(cur) if fingerprint_scene(cur) != expected => return Err(StoreError::Stale),
+            None if !expected.is_empty() => return Err(StoreError::Stale),
+            _ => {}
         }
     }
 
-    let mut scenes = read_all_scenes(root, sop_name)?;
     scenes.insert(spec.name.clone(), spec.clone());
-    full_check(&sop, &scenes)?;
+    let tools = read_all_tools(root, sop_name)?;
+    let policies = read_all_policies(root, sop_name)?;
+    full_check(&sop, &scenes, &tools, &policies)?;
 
     let text = serde_yaml::to_string(spec)
         .map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
@@ -199,90 +206,79 @@ pub fn remove_scene(root: &Path, sop_name: &str, scene_name: &str) -> Result<(),
         ]));
     }
     scenes.shift_remove(scene_name);
-    full_check(&sop, &scenes)?;
+    let tools = read_all_tools(root, sop_name)?;
+    let policies = read_all_policies(root, sop_name)?;
+    full_check(&sop, &scenes, &tools, &policies)?;
 
-    let yaml = root.join(sop_name).join("scenes").join(format!("{scene_name}.yaml"));
-    std::fs::remove_file(&yaml)
-        .map_err(|e| StoreError::Other(format!("删文件失败: {e}")))
+    let yaml = root
+        .join(sop_name)
+        .join("scenes")
+        .join(format!("{scene_name}.yaml"));
+    std::fs::remove_file(&yaml).map_err(|e| StoreError::Other(format!("删文件失败: {e}")))
 }
 
-// ── pack ──
+// ── tool / policy ──
 
-fn pack_path(root: &Path, sop_name: Option<&str>, kind: &str, name: &str) -> PathBuf {
-    match sop_name {
-        Some(sop) => root.join(sop).join("packs").join(kind).join(format!("{name}.yaml")),
-        None => crate::config::data_dir()
-            .join("packs")
-            .join(kind)
-            .join(format!("{name}.yaml")),
-    }
-}
-
-pub fn fingerprint_pack<T: serde::Serialize>(spec: &T) -> String {
-    fingerprint(spec)
-}
-
-pub fn save_tool_pack(
-    root: &Path,
-    sop_name: Option<&str>,
-    spec: &crate::pack::spec::ToolPackSpec,
-    expect_hash: Option<&str>,
-) -> Result<(), StoreError> {
-    let path = pack_path(root, sop_name, "tools", &spec.name);
-
-    if let Some(expected) = expect_hash {
-        let text = std::fs::read_to_string(&path)
-            .map_err(|_| StoreError::NotFound(spec.name.clone()))?;
-        let cur: crate::pack::spec::ToolPackSpec = serde_yaml::from_str(&text)
-            .map_err(|e| StoreError::Other(format!("磁盘上的包无法解析: {e}")))?;
-        if fingerprint_pack(&cur) != expected {
-            return Err(StoreError::Stale);
-        }
-    }
-
-    let errs = crate::pack::validate::validate_tool_pack(spec);
-    if !errs.is_empty() {
-        return Err(StoreError::Invalid(errs));
-    }
-    let text = serde_yaml::to_string(spec)
-        .map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
-    write_atomic(&path, &text)
-}
-
-pub fn save_policy_pack(
-    root: &Path,
-    sop_name: Option<&str>,
-    spec: &crate::pack::spec::PolicyPackSpec,
-    expect_hash: Option<&str>,
-) -> Result<(), StoreError> {
-    let path = pack_path(root, sop_name, "policies", &spec.name);
-
-    if let Some(expected) = expect_hash {
-        let text = std::fs::read_to_string(&path)
-            .map_err(|_| StoreError::NotFound(spec.name.clone()))?;
-        let cur: crate::pack::spec::PolicyPackSpec = serde_yaml::from_str(&text)
-            .map_err(|e| StoreError::Other(format!("磁盘上的包无法解析: {e}")))?;
-        if fingerprint_pack(&cur) != expected {
-            return Err(StoreError::Stale);
-        }
-    }
-
-    let errs = crate::pack::validate::validate_policy_pack(spec);
-    if !errs.is_empty() {
-        return Err(StoreError::Invalid(errs));
-    }
-    let text = serde_yaml::to_string(spec)
-        .map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
-    write_atomic(&path, &text)
-}
-
-pub fn remove_pack(
-    root: &Path,
-    sop_name: Option<&str>,
-    kind: &str,
+fn write_item<T: serde::Serialize>(
+    path: &Path,
     name: &str,
+    spec: &T,
+    expect_hash: Option<&str>,
+    validate: fn(&T) -> Vec<String>,
 ) -> Result<(), StoreError> {
-    let path = pack_path(root, sop_name, kind, name);
+    let exists = path.is_file();
+    if exists {
+        if let Some(expected) = expect_hash {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| StoreError::Other(format!("读文件失败: {e}")))?;
+            if fingerprint(&text) != expected {
+                return Err(StoreError::Stale);
+            }
+        }
+    }
+
+    if name.trim().is_empty() {
+        return Err(StoreError::Invalid(vec!["名字（name）为空".to_string()]));
+    }
+    // 工具 / 策略没有「空壳」这回事：空脚本就是坏数据，新建也要拦。
+    let errs = validate(spec);
+    if !errs.is_empty() {
+        return Err(StoreError::Invalid(errs));
+    }
+
+    let text = serde_yaml::to_string(spec)
+        .map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
+    write_atomic(path, &text)
+}
+
+fn item_path(root: &Path, sop_name: &str, kind: &str, name: &str) -> PathBuf {
+    root.join(sop_name)
+        .join(kind)
+        .join(format!("{name}.yaml"))
+}
+
+pub fn save_tool(
+    root: &Path,
+    sop_name: &str,
+    spec: &ToolSpec,
+    expect_hash: Option<&str>,
+) -> Result<(), StoreError> {
+    let path = item_path(root, sop_name, "tools", &spec.name);
+    write_item(&path, &spec.name, spec, expect_hash, validate::validate_tool)
+}
+
+pub fn save_policy(
+    root: &Path,
+    sop_name: &str,
+    spec: &PolicySpec,
+    expect_hash: Option<&str>,
+) -> Result<(), StoreError> {
+    let path = item_path(root, sop_name, "policies", &spec.name);
+    write_item(&path, &spec.name, spec, expect_hash, validate::validate_policy)
+}
+
+pub fn remove_item(root: &Path, sop_name: &str, kind: &str, name: &str) -> Result<(), StoreError> {
+    let path = item_path(root, sop_name, kind, name);
     if !path.is_file() {
         return Err(StoreError::NotFound(name.to_string()));
     }

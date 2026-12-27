@@ -17,7 +17,6 @@ import { usePlugins } from '@/composables/usePlugins'
 import { useToolApproval } from '@/composables/useToolApproval'
 import SceneNodesDialog from '@/components/flow/SceneNodesDialog.vue'
 import { useCommands, cmd } from '@/composables/useCommands'
-import RoleSettingsDialog from '@/components/RoleSettingsDialog.vue'
 import SessionDialog from '@/components/SessionDialog.vue'
 import CreateSessionPanel from '@/components/CreateSessionPanel.vue'
 import PluginModal from '@/components/PluginModal.vue'
@@ -251,28 +250,20 @@ watch(isStreaming, streaming => {
   if (!streaming) void session.refreshContextTokens()
 })
 
-/** 顶部「角色设置」：打开角色编辑弹窗。 */
+/** 顶部「角色配置」：跳到 SOP 管理页（设置页签）。 */
 function openRoleEditor(): void {
-  roleEditorsRef.value?.openRoleEditor()
+  void router.push({ path: '/sops', query: { sop: session.sopName ?? undefined, tab: 'sop' } })
 }
 
-/** 创建会话面板上的「＋ 新建 SOP」：复用同一个 create 模式弹窗。 */
+/** 创建会话面板上的「＋ 新建 SOP」：跳到 SOP 管理页。 */
 function openCreateRole(): void {
-  roleEditorsRef.value?.openCreateRole()
+  void router.push({ path: '/sops' })
 }
 
-/** 卡片上的「编辑」：打开同一份弹窗，先指向要编的那份 SOP。 */
+/** 卡片上的「编辑」：跳到 SOP 管理页并选中该 SOP。 */
 function openEditSop(sopName: string): void {
-  roleEditorsRef.value?.openEditSop(sopName)
+  void router.push({ path: '/sops', query: { sop: sopName, tab: 'sop' } })
 }
-
-/** 角色设置弹窗（开合与编谁都在组件内部，这里只调它的三个入口）。 */
-const roleEditorsRef = ref<{
-  openRoleEditor: () => void
-  openCreateRole: () => void
-  openEditSop: (sopName: string) => void
-  anyOpen: () => boolean
-} | null>(null)
 
 /** 新建会话：清掉当前会话相关的一切，回到创建面板。 */
 function handleNewSession(): void {
@@ -333,12 +324,9 @@ registerCommands(
 )
 
 /** 弹窗开着要占 modal 作用域，否则按 y 会批准背后那张审批卡（el-dialog 的 useModal 与 useCommands 各管各的）。 */
-// 角色弹窗自己的开合在 RoleSettingsDialog 里，这里问它一下；插件/会话弹窗状态在本文件。
-const hasRoleDialogOpen = (): boolean => roleEditorsRef.value?.anyOpen() ?? false
-
 let releaseModalScope: (() => void) | null = null
 watch(
-  () => !!(hasRoleDialogOpen() || showPluginModal.value || showSessions.value),
+  () => !!(showPluginModal.value || showSessions.value),
   open => {
     if (open && !releaseModalScope) releaseModalScope = holdScope('modal')
     else if (!open && releaseModalScope) {
@@ -459,6 +447,7 @@ provide(
         <ControlPanel
           ref="inputArea"
           :current-step-id="flow.flowState?.current_step?.id ?? null"
+          :current-scene="flow.flowState?.scene ?? null"
           :current-step-type="flow.flowState?.current_step?.type ?? null"
           :sop-name="session.sopName"
           :awaiting-input="!!flow.awaitingInput"
@@ -482,13 +471,6 @@ provide(
       @select="sid => void session.select(sid)"
       @create="handleNewSession"
       @deleted="handleSessionDeleted"
-    />
-
-    <!-- ═══ SOP 弹窗：顶部「角色配置」/ ＋新建 / 卡片「编辑」 ═══ -->
-    <RoleSettingsDialog
-      ref="roleEditorsRef"
-      :sessionSopName="session.sopName"
-      @saved="refreshSops"
     />
 
     <!-- ═══ Plugin Modal ═══ -->

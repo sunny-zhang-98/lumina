@@ -9,6 +9,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { getFlowEditor } from '@/composables/useFlowEditor'
 import { useChatSession } from '@/stores/session'
+import SceneDialog from '@/components/flow/SceneDialog.vue'
 import type { FlowChainNode, StepType } from '@/api/flow'
 
 defineProps<{
@@ -31,6 +32,9 @@ const chain = computed(() => flow.flowState?.chain ?? [])
 const editing = ref(false)
 const draft = ref('')
 const inputRef = ref<HTMLInputElement | null>(null)
+/** 场景弹窗：新建 / 编辑共用。`dialogScene` 非空 = 编辑该场景，空 = 新建。 */
+const showSceneDialog = ref(false)
+const dialogScene = ref<string | null>(null)
 
 /** 链上这一项是不是当前节点（改名的可点范围只在它上面）。 */
 function isCurrent(n: { step_id: string }): boolean {
@@ -129,9 +133,15 @@ watch(
     <button
       type="button"
       class="flow-edit"
-      title="编辑当前 SOP 的流程（f）"
-      @click="flow.showDialog = true"
+      title="编辑当前 SOP 的场景"
+      @click="dialogScene = flow.flowState?.scene ?? null; showSceneDialog = true"
     ><Icon name="edit" :size="12" /></button>
+    <button
+      type="button"
+      class="flow-edit"
+      title="新建场景"
+      @click="dialogScene = null; showSceneDialog = true"
+    ><Icon name="plus" :size="12" /></button>
     <div v-if="chain.length" ref="chainEl" class="flow-chain">
       <template v-for="(n, i) in chain" :key="`${n.step_id}-${i}`">
         <span v-if="i > 0" class="chain-link" aria-hidden="true" />
@@ -161,6 +171,12 @@ watch(
     <span v-if="flow.awaitingInput" class="flow-hint">在等你的输入，回车继续</span>
     <span v-else-if="flow.flowHint" class="flow-hint flow-hint-warn">{{ flow.flowHint }}</span>
   </div>
+
+  <SceneDialog
+    v-model="showSceneDialog"
+    :sop-name="session.sopName"
+    :scene="dialogScene"
+  />
 </template>
 
 <style scoped>

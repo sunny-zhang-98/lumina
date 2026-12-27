@@ -1,20 +1,18 @@
 //! `LuaTool`：一段 Lua 脚本编排既有工具，对外表现为一个工具。
 //!
-//! - **脚本来源是 SOP 文件**：`sop.yaml` 的 `scripts` 表里，key 就是工具名
-//!   （注册为 `lua.<key>`）。DB 里没有组合工具了 —— 角色被 SOP 取代之后，
-//!   组合工具也跟着进了文件。
-//! - `def` 在构造时从 spec 里的定义拼死；改了元信息要「删旧注册新」。
+//! - **脚本来源是 SOP 文件**：`tools/<name>.yaml`，注册为 `lua.<name>`。
+//! - `def` 在构造时从 spec 拼死；改了元信息要「删旧注册新」。
 //! - `execute` 每次现读 SOP（内存快照），脚本改了下次调用即生效。
 
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::sop::SopRegistry;
+use crate::sop::{SopRegistry, ToolSpec};
 use crate::tools::{Tool, ToolDef, ToolRegistry};
 
 pub struct LuaTool {
     def: ToolDef,
-    /// 脚本在 `SopSpec.scripts` 里的 key（不带 `lua.` 前缀）。
+    /// 脚本在 `tools/` 里的 key（不带 `lua.` 前缀）。
     key: String,
     /// 脚本属于哪份 SOP。
     sop_name: String,
@@ -25,41 +23,12 @@ pub struct LuaTool {
 /// 组合工具固定的命名空间。
 pub const NAMESPACE: &str = "lua";
 
-/// `SopSpec.scripts` 里一条定义的强类型视图。
-///
-/// 存成 `Value` 是为了让手写 `sop.yaml` 时不必凑齐所有字段；
-/// 这里反序列化时全部给默认值，只要求 `script` 有内容。
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, Default)]
-pub struct ScriptDef {
-    #[serde(default)]
-    pub chinese_name: String,
-    #[serde(default)]
-    pub group: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
-    pub parameters: Value,
-    #[serde(default)]
-    pub script: String,
-    /// 渲染模板组（jinja2）。早先的 `params_html` / `params_text` / `result_html`
-    /// 已并入这里（`args` / `args_label` / `result`）。
-    #[serde(default)]
-    pub tpl: Option<crate::tools::ToolTpl>,
-}
-
-impl ScriptDef {
-    /// 从一个 `Value` 解析。解析失败返回可读错误。
-    pub fn parse(v: &Value) -> Result<Self, String> {
-        serde_json::from_value(v.clone()).map_err(|e| format!("scripts 里的定义格式不对：{e}"))
-    }
-}
-
 impl LuaTool {
     /// 从 SOP + key 拼出实例。`def` 在这里定死。
-    pub fn from_script(
+    pub fn from_spec(
         sop_name: &str,
         key: &str,
-        def: &ScriptDef,
+        def: &ToolSpec,
         sops: SopRegistry,
         registry: ToolRegistry,
     ) -> Self {
@@ -89,7 +58,7 @@ impl LuaTool {
         }
     }
 
-    /// 脚本在 `SopSpec.scripts` 里的 key（不带 `lua.` 前缀）。
+    /// 脚本在 `tools/` 里的 key（不带 `lua.` 前缀）。
     pub fn key(&self) -> &str {
         &self.key
     }
@@ -143,12 +112,10 @@ impl LuaTool {
             .sops
             .get(&self.sop_name)
             .ok_or_else(|| format!("组合工具所属的 SOP `{}` 已不存在", self.sop_name))?;
-        let raw = sop
-            .spec
-            .scripts
+        let def = sop
+            .tools
             .get(&self.key)
-            .ok_or_else(|| format!("SOP `{}` 里已没有脚本 `{}`", self.sop_name, self.key))?;
-        let def = ScriptDef::parse(raw)?;
+            .ok_or_else(|| format!("SOP `{}` 里已没有工具 `{}`", self.sop_name, self.key))?;
         run_script(&def.script, input, self.registry.clone(), ctx).await
     }
 }

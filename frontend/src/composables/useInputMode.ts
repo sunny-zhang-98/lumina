@@ -2,7 +2,7 @@
  * 输入区的「模式」状态机：input / instruction / tool。
  *
  * 两阶段：选中只进模式，Enter 才执行。
- * v2 `/` 固定项只剩 `send_command`；`>` 跳场景。
+ * `/` 固定项只剩 `send_command`；`>` 跳场景。
  */
 
 import { ref } from 'vue'

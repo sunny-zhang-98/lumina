@@ -1,11 +1,15 @@
-//! SOP / scene 校验（apiVersion: 2）。
+//! SOP / 工具 / 策略 / 场景校验。
 //!
-//! 分三层：
+//! 分层：
 //! - `validate_sop`：只查 `sop.yaml` 自身；
-//! - `validate_scene`：只查单个 `scene.yaml` 自身；
-//! - `validate_cross_scene`：查跨 scene 的引用（入口、连线、环）。
+//! - `validate_scene`：只查单个 scene 自身（节点、连线）；
+//! - `validate_tool` / `validate_policy`：单个工具 / 策略自身；
+//! - `validate_capability`：场景引用的工具、策略存在性 + 继承环；
+//! - `validate_cross_scene`：跨 scene 的连线引用 + 自动环检测。
 
-use super::spec::{SceneSpec, SopSpec, StepType};
+use super::spec::{
+    PolicyKind, PolicySpec, SceneSpec, SopSpec, StepNode, StepType, ToolSpec,
+};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -53,11 +57,18 @@ pub fn validate_scene(scene: &SceneSpec) -> Vec<String> {
     if scene.name.trim().is_empty() {
         errs.push("scene 的 name 为空".to_string());
     }
-    if scene.steps.is_empty() {
-        errs.push(format!("scene `{}` 的 steps 为空", scene.name));
+    for e in &scene.extends {
+        if e.trim().is_empty() {
+            errs.push(format!("scene `{}` 的 extends 里有空名字", scene.name));
+        }
+        if e == &scene.name {
+            errs.push(format!("scene `{}` 不能继承自己", scene.name));
+        }
     }
 
-    let mut by_id: HashMap<Uuid, &super::spec::StepNode> = HashMap::new();
+    // 空场景合法（steps 为空、entry 是 nil）。
+
+    let mut by_id: HashMap<Uuid, &StepNode> = HashMap::new();
     let mut seen: HashSet<Uuid> = HashSet::new();
 
     for step in &scene.steps {
@@ -74,7 +85,8 @@ pub fn validate_scene(scene: &SceneSpec) -> Vec<String> {
         }
     }
 
-    if !by_id.contains_key(&scene.entry) {
+    // 空场景没有 entry 节点（steps 为空时 entry 是 nil，不校验）。
+    if !scene.steps.is_empty() && !by_id.contains_key(&scene.entry) {
         errs.push(format!(
             "scene `{}` 的 entry 指向不存在的节点: {}",
             scene.name, scene.entry
@@ -97,7 +109,7 @@ pub fn validate_scene(scene: &SceneSpec) -> Vec<String> {
     errs
 }
 
-fn check_send_command(scene: &SceneSpec, step: &super::spec::StepNode, errs: &mut Vec<String>) {
+fn check_send_command(scene: &SceneSpec, step: &StepNode, errs: &mut Vec<String>) {
     let content = step
         .config
         .get("content")
@@ -143,7 +155,7 @@ fn check_send_command(scene: &SceneSpec, step: &super::spec::StepNode, errs: &mu
     }
 }
 
-fn check_tool_call(scene: &SceneSpec, step: &super::spec::StepNode, errs: &mut Vec<String>) {
+fn check_tool_call(scene: &SceneSpec, step: &StepNode, errs: &mut Vec<String>) {
     let tool = step
         .config
         .get("tool")
@@ -154,13 +166,7 @@ fn check_tool_call(scene: &SceneSpec, step: &super::spec::StepNode, errs: &mut V
             "scene `{}` 的 tool_call 节点 {} 缺 tool",
             scene.name, step.id
         ));
-    } else if !tool.trim().contains('.') {
-        errs.push(format!(
-            "scene `{}` 的 tool_call 节点 {} 的工具名不合法: `{tool}`（内部名用点分隔）",
-            scene.name, step.id
-        ));
     }
-
     match step.config.get("params") {
         None | Some(serde_json::Value::Null) => {}
         Some(serde_json::Value::Object(_)) => {}
@@ -169,6 +175,116 @@ fn check_tool_call(scene: &SceneSpec, step: &super::spec::StepNode, errs: &mut V
             scene.name, step.id
         )),
     }
+}
+
+pub fn validate_tool(tool: &ToolSpec) -> Vec<String> {
+    let mut errs = Vec::new();
+    if tool.api_version != 2 {
+        errs.push(format!(
+            "工具 `{}` 不支持的 apiVersion: {}（只认 2）",
+            tool.name, tool.api_version
+        ));
+    }
+    if tool.name.trim().is_empty() {
+        errs.push("工具的 name 为空".to_string());
+    }
+    if tool.script.trim().is_empty() {
+        errs.push(format!("工具 `{}` 的 script 为空", tool.name));
+    }
+    errs
+}
+
+pub fn validate_policy(policy: &PolicySpec) -> Vec<String> {
+    let mut errs = Vec::new();
+    if policy.api_version != 2 {
+        errs.push(format!(
+            "策略 `{}` 不支持的 apiVersion: {}（只认 2）",
+            policy.name, policy.api_version
+        ));
+    }
+    if policy.name.trim().is_empty() {
+        errs.push("策略的 name 为空".to_string());
+    }
+    if policy.tool.trim().is_empty() {
+        errs.push(format!("策略 `{}` 缺 tool", policy.name));
+    }
+    if policy.script.trim().is_empty() {
+        errs.push(format!("策略 `{}` 的 script 为空", policy.name));
+    }
+    for (i, case) in policy.cases.iter().enumerate() {
+        let ok = match policy.kind {
+            PolicyKind::Danger => matches!(case.expect.as_str(), "safe" | "risky"),
+            PolicyKind::Blacklist | PolicyKind::Whitelist => {
+                matches!(case.expect.as_str(), "pass" | "ask" | "deny")
+            }
+        };
+        if !ok {
+            let expect_ok = if policy.kind == PolicyKind::Danger {
+                "safe / risky"
+            } else {
+                "pass / ask / deny"
+            };
+            errs.push(format!(
+                "策略 `{}` 第 {} 条用例 expect 非法: `{}`（{} 只认 {expect_ok}）",
+                policy.name,
+                i + 1,
+                case.expect,
+                kind_name(policy.kind),
+            ));
+        }
+    }
+    errs
+}
+
+fn kind_name(kind: PolicyKind) -> &'static str {
+    match kind {
+        PolicyKind::Danger => "danger",
+        PolicyKind::Blacklist => "blacklist",
+        PolicyKind::Whitelist => "whitelist",
+    }
+}
+
+/// 场景能力校验：被引用的策略必须在本 SOP 里存在；继承不得成环。
+///
+/// 工具名**不校验** —— `scene.tools` 的键是系统 / 插件工具的全局名（`fs.glob`
+/// `exp.search`…），不是本 SOP `tools/` 目录下的名字。无效的工具名在执行期
+/// 由工具注册表兜底（查不到就报「工具不存在」），不需要在文件校验里拦。
+pub fn validate_capability(
+    scenes: &indexmap::IndexMap<String, SceneSpec>,
+    policy_names: &HashSet<String>,
+) -> Vec<String> {
+    let mut errs = Vec::new();
+
+    for (name, scene) in scenes {
+        for p in &scene.policies {
+            if !policy_names.contains(p) {
+                errs.push(format!("scene `{name}` 引用了不存在的策略: `{p}`"));
+            }
+        }
+        for grant in scene.tools.values() {
+            for p in &grant.policies {
+                if !policy_names.contains(p) {
+                    errs.push(format!("scene `{name}` 引用了不存在的策略: `{p}`"));
+                }
+            }
+        }
+        for parent in &scene.extends {
+            if !scenes.contains_key(parent) {
+                errs.push(format!("scene `{name}` 继承了不存在的场景: `{parent}`"));
+            }
+        }
+    }
+
+    if errs.is_empty() {
+        for name in scenes.keys() {
+            if let Some(cycle) = super::scene::extends_cycle(name, scenes) {
+                errs.push(format!("场景继承存在环: {}", cycle.join(" → ")));
+                break;
+            }
+        }
+    }
+
+    errs
 }
 
 /// 跨 scene 校验：连线引用的 scene / node 存在性 + 自动环检测。
@@ -220,6 +336,7 @@ pub fn validate_cross_scene(
         check_cross_cycle(scenes, &entry_by_scene, &mut errs);
     }
 
+    let _ = sop;
     errs
 }
 
@@ -245,7 +362,7 @@ fn check_cross_cycle(
 
     fn next_targets(
         scene_name: &str,
-        step: &super::spec::StepNode,
+        step: &StepNode,
         entry_by_scene: &HashMap<&str, Uuid>,
     ) -> Vec<(String, Uuid)> {
         step.next

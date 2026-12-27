@@ -1,10 +1,10 @@
 // Provider：`/`（固定项）＋ `>`（场景跳转）。
 //
-// v2 只剩两种：
+// 只剩两种：
 //   - `/send_command`：选中一条已存指令，确认后发送。
 //   - `>`：列出 SOP 的 scene，选中后进入确认态，Enter 跳场景。
 
-import { listScenes } from '../api/v2'
+import { listScenes } from '@/api/sop'
 import { suggestInstructions, type Instruction } from '../api/instructions'
 import type { CompletionLayer, CompletionProvider } from './useCompletion'
 
@@ -63,14 +63,19 @@ function instructionLayer(deps: Deps): CompletionLayer {
   }
 }
 
-/** `>` 专用：列出 SOP 的 scene，选一个后停在确认态。 */
+/** `>` 专用：列出 SOP 的 scene，选一个后停在确认态。
+ *  手打一个不存在的 scene 名 + Enter：新建空 scene 并进入。 */
 function sceneLayer(deps: Deps): CompletionLayer {
+  // 最近一次 load 拿到的 scene 名集合：prompt 用它判断「新建还是进入」。
+  const known = new Set<string>()
   return {
     key: '情景模式',
     load: async (q: string) => {
       const name = deps.sopName()
       if (!name) return []
       const scenes = await listScenes(name)
+      known.clear()
+      for (const s of scenes) known.add(s.name)
       const kw = q.trim().toLowerCase()
       return scenes
         .filter(s => !kw || (s.title ?? s.name).toLowerCase().includes(kw))
@@ -86,6 +91,26 @@ function sceneLayer(deps: Deps): CompletionLayer {
       const name = String(item.value ?? item.raw)
       const label = item.label ?? name
       deps.onPickScene(name, label)
+      return true
+    },
+    // 提示栏：输入的名字是否已存在 → 「Enter 进入」/「Enter 新建场景 xxx」。
+    prompt(line: string) {
+      const name = line.slice(1).trim()
+      if (!name) return '输入场景名，Enter 进入；不存在则新建'
+      return known.has(name)
+        ? `Enter 进入场景 ${name}`
+        : `没有这个场景，Enter 新建并进入 ${name}`
+    },
+    // 手打名字 + Enter：严格匹配（scene 名全等）→ 进；不存在 → 新建空 scene 再进。
+    validate(line: string) {
+      const name = line.slice(1).trim()
+      if (!name) return '请输入场景名'
+      return null
+    },
+    async onCommit(line: string) {
+      const name = line.slice(1).trim()
+      if (!name) return false
+      deps.onPickScene(name, name)
       return true
     },
   }

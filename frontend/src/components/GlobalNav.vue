@@ -56,22 +56,10 @@ const EXP_LINKS = [
       <span v-if="!collapsed" class="g-label">指令库</span>
     </RouterLink>
 
-    <!-- 组合工具管理 -->
-    <RouterLink to="/lua-tools" class="g-item" :class="{ active: route.path === '/lua-tools' }" title="组合工具">
+    <!-- SOP 管理（场景 / 工具 / 策略） -->
+    <RouterLink to="/sops" class="g-item" :class="{ active: route.path === '/sops' }" title="SOP">
       <span class="g-icon"><Icon name="tools" :size="18" /></span>
-      <span v-if="!collapsed" class="g-label">组合工具</span>
-    </RouterLink>
-
-    <!-- 情景模式（v2 scene） -->
-    <RouterLink to="/scenes" class="g-item" :class="{ active: route.path === '/scenes' }" title="情景模式">
-      <span class="g-icon"><Icon name="experience" :size="18" /></span>
-      <span v-if="!collapsed" class="g-label">情景模式</span>
-    </RouterLink>
-
-    <!-- 包（v2 pack） -->
-    <RouterLink to="/packs" class="g-item" :class="{ active: route.path === '/packs' }" title="包">
-      <span class="g-icon"><Icon name="tools" :size="18" /></span>
-      <span v-if="!collapsed" class="g-label">包</span>
+      <span v-if="!collapsed" class="g-label">SOP</span>
     </RouterLink>
 
     <!-- 模型设置 -->

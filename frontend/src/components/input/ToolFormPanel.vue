@@ -2,10 +2,13 @@
 /**
  * 工具模式：工具名 + 参数表单。
  *
- * schema 转表单用 Element Plus 的 `el-form` / `el-form-item` + 对应控件，
- * 不自己写样式。
+ * 表单由 JSON Forms（`@jsonforms/vue`）按工具的 JSON Schema 渲染。
+ * 字段值仍走外层 `values`（草稿）+ `update-field`，不在这里再存一份。
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { JsonForms } from '@jsonforms/vue'
+import { Generate } from '@jsonforms/core'
+import { elRenderers, elJsonFormsI18n } from './jsonformsRenderers'
 import type { ToolSuggestion } from '@/api/quickActions'
 
 const props = defineProps<{
@@ -21,58 +24,36 @@ const emit = defineEmits<{
   cancel: []
 }>()
 
-interface FieldDef {
-  key: string
-  label: string
-  type: string
-  required: boolean
-  description: string
-  enum?: string[]
-}
+const renderers = elRenderers
+const i18n = elJsonFormsI18n
 
-const fields = computed<FieldDef[]>(() => {
-  const schema = props.tool.parameters ?? {}
-  const propsObj = (schema.properties ?? {}) as Record<string, Record<string, unknown>>
-  const required = (schema.required ?? []) as string[]
-  return Object.entries(propsObj).map(([key, def]) => ({
-    key,
-    label: key,
-    type: typeof def.type === 'string' ? def.type : 'json',
-    required: required.includes(key),
-    description: typeof def.description === 'string' ? def.description : '',
-    enum: Array.isArray(def.enum) ? (def.enum as string[]) : undefined,
-  }))
-})
+const schema = computed(() => props.tool.parameters ?? {})
 
-/** 文本框要的是 `string | undefined`，值可能是数字。 */
-function textOf(key: string): string | undefined {
-  const v = props.values[key]
-  if (v === undefined || v === null) return undefined
-  return typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v)
-}
+/** uischema 由 schema 递归生成（object / array / enum 都覆盖），不手写 scope。 */
+const uischema = computed(() =>
+  Generate.uiSchema(schema.value, undefined, undefined, schema.value),
+)
 
-function onText(key: string, type: string, raw: string): void {
-  let v: unknown = raw
-  if (type === 'json') {
-    try {
-      v = JSON.parse(raw)
-    } catch {
-      v = raw
+/** 草稿里去掉内部字段，JSON Forms 只认工具参数。 */
+const data = ref<Record<string, unknown>>({})
+
+watch(
+  () => props.values,
+  (v) => {
+    const { ...rest } = v ?? {}
+    if (JSON.stringify(rest) !== JSON.stringify(data.value)) data.value = rest
+  },
+  { immediate: true, deep: true },
+)
+
+function onChange(ev: { data: Record<string, unknown> }): void {
+  const { ...prev } = props.values ?? {}
+  const next = ev.data ?? {}
+  for (const k of new Set([...Object.keys(prev), ...Object.keys(next)])) {
+    if (JSON.stringify(prev[k]) !== JSON.stringify(next[k])) {
+      emit('update-field', k, next[k])
     }
   }
-  emit('update-field', key, v)
-}
-
-function onNumber(key: string, raw: number | undefined): void {
-  emit('update-field', key, raw === undefined || Number.isNaN(raw) ? undefined : raw)
-}
-
-function onBoolean(key: string, raw: string | number | boolean): void {
-  emit('update-field', key, Boolean(raw))
-}
-
-function onEnum(key: string, raw: string): void {
-  emit('update-field', key, raw)
 }
 
 /** 表单控件上的键盘：焦点不在 textarea，所以这里自己接一遍。
@@ -99,49 +80,16 @@ function onFieldKey(e: KeyboardEvent): void {
       <span class="form-sub">{{ tool.tool }}</span>
     </div>
 
-    <el-form label-position="left" label-width="auto" size="small" class="tool-form__body">
-      <el-form-item
-        v-for="f in fields"
-        :key="f.key"
-        :label="f.label"
-        :required="f.required"
-      >
-        <el-input-number
-          v-if="f.type === 'number' || f.type === 'integer'"
-          :model-value="typeof values[f.key] === 'number' ? (values[f.key] as number) : undefined"
-          controls-position="right"
-          style="width: 100%"
-          @update:model-value="onNumber(f.key, $event)"
-        />
-        <el-switch
-          v-else-if="f.type === 'boolean'"
-          :model-value="Boolean(values[f.key])"
-          @update:model-value="onBoolean(f.key, $event)"
-        />
-        <el-select
-          v-else-if="f.enum"
-          :model-value="(values[f.key] as string) ?? ''"
-          style="width: 100%"
-          @update:model-value="onEnum(f.key, String($event))"
-        >
-          <el-option v-for="opt in f.enum" :key="opt" :label="opt" :value="opt" />
-        </el-select>
-        <el-input
-          v-else-if="f.type === 'json'"
-          type="textarea"
-          :rows="2"
-          :placeholder="f.description"
-          :model-value="textOf(f.key)"
-          @update:model-value="onText(f.key, 'json', $event)"
-        />
-        <el-input
-          v-else
-          :placeholder="f.description"
-          :model-value="textOf(f.key)"
-          @update:model-value="onText(f.key, 'string', $event)"
-        />
-      </el-form-item>
-    </el-form>
+    <div class="tool-form__body">
+      <JsonForms
+        v-model:data="data"
+        :schema="schema"
+        :uischema="uischema"
+        :renderers="renderers"
+        :i18n="i18n"
+        @change="onChange"
+      />
+    </div>
 
     <div class="form-actions">
       <span class="form-hint">Enter 执行 · Ctrl+Enter 执行并存节点 · Esc 返回</span>
@@ -164,16 +112,11 @@ function onFieldKey(e: KeyboardEvent): void {
 .tool-form__body {
   padding: 8px 12px 0;
 }
-.tool-form__body :deep(.el-form-item) {
-  margin-bottom: 8px;
-}
-.tool-form__body :deep(.el-form-item__content) {
-  flex-wrap: wrap;
-  min-width: 0;
-}
 .tool-form__body :deep(.el-form-item__label) {
-  line-height: 1.4;
-  padding-right: 8px;
+  color: var(--ds-text-dim);
+}
+.tool-form__body :deep(.el-form-item) {
+  margin-bottom: 12px;
 }
 .form-actions {
   display: flex;

@@ -383,7 +383,7 @@ pub(crate) async fn create_session(
 
     // 绑 SOP 时先确认它真的存在且能加载，再取起点。
     // 名字不存在就该当场报错，别建出一个指向空气的会话。
-    // v2 的入口 = entry_scene 的 entry 节点；没有默认模式。
+    // 入口 = entry_scene 的 entry 节点；没有默认模式。
     let (sop_name, step_id, default_model) = match body.sop_name.as_deref() {
         None => (None, None, None),
         Some(name) => {

@@ -10,7 +10,7 @@
 //! 如果 `<data_dir>/sops/<name>/` 已经存在，新内容不会生效**。迭代调试时要先手动
 //! 删掉那个目录（`rm -rf .lumina-dev/sops/<name>`），再重启才会重新铺。
 //!
-//! v2 结构：每个 SOP 是一个目录树（`sop.yaml` + `scenes/*.yaml` + `packs/**/*.yaml`），
+//! 结构：每个 SOP 是一个目录树（`sop.yaml` + `scenes/*.yaml` + `packs/**/*.yaml`），
 //! 这里把整棵树拍平成 `(相对路径, 内容)` 列表，铺的时候按路径建子目录。
 
 use std::path::Path;
@@ -187,8 +187,8 @@ mod tests {
     }
 
     // 测什么：铺出来的内置 SOP 文件齐全。
-    // 注意：v2 加载/校验还没接上（`load_dir` 只认 v1），这里先只断言文件齐全；
-    // 等 v2 加载落地后，再恢复「铺出来的 SOP 能通过校验」的断言。
+    // 注意：加载/校验还没接上（`load_dir` 只认旧格式），这里先只断言文件齐全；
+    // 等加载落地后，再恢复「铺出来的 SOP 能通过校验」的断言。
     #[test]
     fn seeded_sops_write_all_files() {
         let root = temp_root("valid");

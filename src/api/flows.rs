@@ -121,6 +121,21 @@ pub async fn flow_state(
         return Ok(Json(serde_json::json!({})));
     };
 
+    // 空场景：没有当前节点，只有 scene。
+    let Some(step) = step else {
+        return Ok(Json(serde_json::json!({
+            "scene": scene,
+            "current_step": null,
+            "choices": [],
+            "history": [],
+            "chain": [],
+            "at_type": null,
+            "at_id": null,
+            "is_user_talk": false,
+            "error": null,
+        })));
+    };
+
     let entry_map: std::collections::HashMap<String, Uuid> = sop
         .scenes
         .iter()
@@ -170,48 +185,18 @@ pub async fn flow_state(
                 .map(str::to_string)
         });
 
-    // 走过的路 + 当前位置 + 待选，串成一条给人看的链。
+    // 当前场景的节点链：按 scene 的 steps 顺序全列出来（不是历史轨迹）。
     let mut chain: Vec<serde_json::Value> = Vec::new();
-    let mut last_id: Option<Uuid> = None;
-    for frame in &history {
-        if Some(frame.step_id) == last_id {
-            continue;
+    if let Some(sc) = sop.scene(&scene) {
+        for node in &sc.spec.steps {
+            chain.push(serde_json::json!({
+                "step_id": node.id,
+                "title": node.title,
+                "type": node.r#type,
+                "scene": scene,
+            }));
         }
-        let Some((_, scene_name)) = state.sops.locate_step(frame.step_id) else {
-            continue;
-        };
-        let Some(s) = state.sops.get(&sop_name) else { continue };
-        let Some(node) = s
-            .scene(&scene_name)
-            .and_then(|sc| sc.spec.steps.iter().find(|n| n.id == frame.step_id))
-        else {
-            continue;
-        };
-        last_id = Some(frame.step_id);
-        chain.push(serde_json::json!({
-            "step_id": node.id,
-            "title": node.title,
-            "type": node.r#type,
-            "scene": scene_name,
-        }));
     }
-    if last_id != Some(step.id) {
-        chain.push(serde_json::json!({
-            "step_id": step.id,
-            "title": step.title,
-            "type": step.r#type,
-            "scene": scene,
-        }));
-    }
-    for c in &choices {
-        chain.push(serde_json::json!({
-            "step_id": c["target_step_id"],
-            "title": c["title"],
-            "type": c["type"],
-            "pending": true,
-        }));
-    }
-
     Ok(Json(serde_json::json!({
         "scene": scene,
         "current_step": step,
