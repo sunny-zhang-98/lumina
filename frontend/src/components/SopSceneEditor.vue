@@ -18,7 +18,7 @@ import {
 } from '@/api/sop'
 import { listTools, listPolicies, type ToolItem, type PolicyItem } from '@/api/items'
 import SceneNodesDialog from '@/components/flow/SceneNodesDialog.vue'
-import SopPolicyDialog from '@/components/policy/SopPolicyDialog.vue'
+import ScenePolicyBoard from '@/components/policy/ScenePolicyBoard.vue'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
 
 const props = defineProps<{ sop: string }>()
@@ -33,18 +33,42 @@ const loading = ref(false)
 const nodesDialog = ref(false)
 const toolPicker = ref(false)
 
-/** 当前正在配置策略的工具（空 = 没选）。 */
-const policyTool = ref('')
+/** 主体 tab：工具 / 策略。 */
+const tab = ref<'tools' | 'policies'>('tools')
 
-function openPolicy(tool: string): void {
-  policyTool.value = policyTool.value === tool ? '' : tool
-}
+/** 当前场景已挂的策略名（工具级 + 场景级，去重）。 */
+const boundPolicies = computed<string[]>(() => {
+  const s = spec.value
+  if (!s) return []
+  const set = new Set<string>(s.policies)
+  for (const g of Object.values(s.tools)) for (const p of g.policies) set.add(p)
+  return [...set]
+})
 
+/**
+ * 策略面板回写：按每条策略所属工具重新分配。
+ *
+ * - 工具在本场景 → 写进 `spec.tools[tool].policies`（保持给定顺序）；
+ * - 工具没选 → 写进 `spec.policies`（场景级引用）。
+ * danger 全局生效，不参与场景引用，直接跳过。
+ */
 function onPolicySave(names: string[]): void {
-  if (spec.value && policyTool.value) {
-    const g = spec.value.tools[policyTool.value]
-    if (g) g.policies = names
+  const s = spec.value
+  if (!s) return
+  const kindOf = new Map(policies.value.map((p) => [p.name, p.kind]))
+  const toolOf = new Map(policies.value.map((p) => [p.name, p.tool]))
+  const inScene = new Set(Object.keys(s.tools))
+  const sceneLevel: string[] = []
+  for (const g of Object.values(s.tools)) g.policies = []
+  for (const n of names) {
+    if (!kindOf.has(n)) continue
+    if (kindOf.get(n) === 'danger') continue
+    const t = toolOf.get(n) ?? ''
+    const g = s.tools[t]
+    if (g && inScene.has(t)) g.policies.push(n)
+    else sceneLevel.push(n)
   }
+  s.policies = sceneLevel
 }
 
 async function loadAll(): Promise<void> {
@@ -181,20 +205,17 @@ async function save(): Promise<void> {
           <div
             v-for="s in scenes"
             :key="s.name"
-            class="scene-item"
+            class="ds-item ds-item--inline"
             :class="{ active: s.name === sceneName }"
             @click="sceneName = s.name"
           >
-            <span class="scene-title">{{ s.title || s.name }}</span>
-            <span v-if="s.is_entry" class="scene-entry">入口</span>
-            <el-button
-              class="scene-del"
-              size="small"
-              link
-              type="danger"
-              title="删除"
-              @click.stop="removeScene(s.name)"
-              >删</el-button
+            <span class="ds-item__name scene-title">{{ s.title || s.name }}</span>
+            <span v-if="s.is_entry" class="ds-item__flag">入口</span>
+            <span
+              v-if="s.inherit_only"
+              class="ds-item__flag ds-item__flag--dim"
+              title="仅用于继承，不能入栈"
+              >仅继承</span
             >
           </div>
           <div v-if="!scenes.length" class="empty">还没有场景。</div>
@@ -204,6 +225,14 @@ async function save(): Promise<void> {
       <div class="main">
         <div class="head">
           <strong class="cur-scene">{{ sceneName }}</strong>
+          <el-button
+            :disabled="!sceneName"
+            class="head-del"
+            type="danger"
+            plain
+            @click="removeScene(sceneName)"
+            >删除</el-button
+          >
           <el-button type="primary" @click="save">保存</el-button>
         </div>
 
@@ -223,6 +252,12 @@ async function save(): Promise<void> {
             </el-select>
           </div>
           <div class="row">
+            <span class="lbl">仅继承</span>
+            <el-checkbox v-model="spec.inherit_only">
+              只能被其他场景继承，不能入栈
+            </el-checkbox>
+          </div>
+          <div class="row">
             <span class="lbl">remove</span>
             <el-select
               v-model="spec.remove"
@@ -240,47 +275,47 @@ async function save(): Promise<void> {
             </el-select>
           </div>
 
-          <div class="sec-title">工具（{{ selectedTools.length }}）</div>
-          <div class="tool-pick-bar">
-            <el-button size="small" type="primary" @click="toolPicker = true">＋ 选工具</el-button>
-            <span class="tool-pick-hint">从系统工具和插件里选</span>
-          </div>
+          <el-tabs v-model="tab" class="main-tabs">
+            <el-tab-pane label="工具" name="tools">
+              <div class="sec-title">工具（{{ selectedTools.length }}）</div>
+              <div class="tool-pick-bar">
+                <el-button size="small" type="primary" @click="toolPicker = true"
+                  >＋ 选工具</el-button
+                >
+                <span class="tool-pick-hint">从系统工具和插件里选</span>
+              </div>
 
-          <div v-if="selectedTools.length" class="tool-list">
-            <div v-for="n in selectedTools" :key="n" class="tool-row">
-              <span class="tool-name">{{ n }}</span>
-              <el-checkbox
-                :model-value="spec.tools[n]?.auto_run ?? false"
-                @update:model-value="(v: unknown) => setAutoRun(n, Boolean(v))"
-                >自动运行</el-checkbox
-              >
-              <span class="bound">{{ policiesOfTool(n).length }} 条策略</span>
-              <el-button size="small" @click="openPolicy(n)">配置策略…</el-button>
-              <el-button size="small" link type="danger" @click="removeTool(n)">移除</el-button>
-            </div>
-          </div>
+              <div v-if="selectedTools.length" class="tool-list">
+                <div v-for="n in selectedTools" :key="n" class="tool-row">
+                  <span class="tool-name">{{ n }}</span>
+                  <el-checkbox
+                    :model-value="spec.tools[n]?.auto_run ?? false"
+                    @update:model-value="(v: unknown) => setAutoRun(n, Boolean(v))"
+                    >自动运行</el-checkbox
+                  >
+                  <span class="bound">{{ policiesOfTool(n).length }} 条策略</span>
+                  <el-button size="small" link type="danger" @click="removeTool(n)">移除</el-button>
+                </div>
+              </div>
 
-          <ToolPickerModal v-model:visible="toolPicker" :existing="selectedTools" @pick="addTool" />
+              <ToolPickerModal
+                v-model:visible="toolPicker"
+                :existing="selectedTools"
+                @pick="addTool"
+              />
+            </el-tab-pane>
 
-          <SopPolicyDialog
-            v-if="policyTool"
-            :sop="props.sop"
-            :tool-name="policyTool"
-            :bound-names="policiesOfTool(policyTool)"
-            @save="onPolicySave"
-            @changed="loadAll"
-            @close="policyTool = ''"
-          />
-
-          <div class="sec-title">直接引用的策略（{{ spec.policies.length }}）</div>
-          <el-select v-model="spec.policies" multiple filterable class="grow">
-            <el-option
-              v-for="p in policies"
-              :key="p.name"
-              :label="`${p.name}（${p.chinese_name || p.kind}）`"
-              :value="p.name"
-            />
-          </el-select>
+            <el-tab-pane :label="`策略（${boundPolicies.length}）`" name="policies">
+              <ScenePolicyBoard
+                :sop="props.sop"
+                :bound-names="boundPolicies"
+                :scene-tools="selectedTools"
+                @save="onPolicySave"
+                @changed="loadAll"
+                @close="tab = 'tools'"
+              />
+            </el-tab-pane>
+          </el-tabs>
         </template>
       </div>
     </div>
@@ -320,22 +355,6 @@ async function save(): Promise<void> {
   flex-direction: column;
   gap: 4px;
 }
-.scene-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: var(--ds-r-sm);
-  cursor: pointer;
-  border: 1px solid transparent;
-}
-.scene-item:hover {
-  background: var(--ds-hover, #f5f5f5);
-}
-.scene-item.active {
-  border-color: var(--ds-primary, #4f8cff);
-  background: var(--ds-primary-bg, #e8f0fe);
-}
 .scene-title {
   flex: 1;
   min-width: 0;
@@ -343,15 +362,6 @@ async function save(): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.scene-entry {
-  flex: none;
-  font-size: 0.68rem;
-  color: var(--ds-primary);
-}
-.scene-del {
-  flex: none;
-  padding: 0;
 }
 .main {
   flex: 1;
@@ -365,6 +375,10 @@ async function save(): Promise<void> {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+/* 删除靠右：和保存挤在一头，场景名左边占满 */
+.head-del {
+  margin-left: auto;
 }
 .cur-scene {
   font-family: var(--ds-font-mono);

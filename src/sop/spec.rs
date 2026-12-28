@@ -65,6 +65,11 @@ pub struct SceneSpec {
     #[serde(default)]
     pub extends: Vec<String>,
 
+    /// 只作父场景用：能被 `extends` 继承，但**不能入栈**（不进 `>` / `>>` / `>|`
+    /// 的候选列表，后端 `scene_op` 也会拒绝）。
+    #[serde(default)]
+    pub inherit_only: bool,
+
     /// 从继承结果里删掉的名字（工具名或策略名）。
     #[serde(default)]
     pub remove: Vec<String>,

@@ -37,6 +37,11 @@
   color: var(--ds-text);
 }
 .ds-cand.active { background: rgba(139, 92, 246, 0.18); }
+/* 自定义渲染（`Candidate.render`）整行接管：撑满、自己排。 */
+.ds-cand__custom {
+  flex: 1;
+  min-width: 0;
+}
 .ds-cand__main {
   display: flex;
   align-items: baseline;

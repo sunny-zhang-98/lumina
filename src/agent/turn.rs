@@ -119,8 +119,11 @@ pub async fn start_turn(
             .flatten(),
     };
     let sop_config = sop_name.as_deref().and_then(|n| {
-        let scene = live.scene()?;
-        crate::agent::scene_config::build(state, n, &scene)
+        let stack = live.scene_stack();
+        if stack.is_empty() {
+            return None;
+        }
+        crate::agent::scene_config::build_stack(state, n, &stack)
     });
 
     let level = match req.trust_level {

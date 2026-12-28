@@ -94,7 +94,7 @@ onMounted(load)
       placeholder="记下任何念头，回车即存……"
       @keydown.enter.prevent="save"
     />
-    <button type="submit" class="btn btn-primary" :disabled="!draft.trim()">存</button>
+    <button type="submit" class="ds-btn ds-btn--primary" :disabled="!draft.trim()">存</button>
   </form>
 
   <div v-if="error" class="alert alert-error">{{ error }}</div>
@@ -112,10 +112,10 @@ onMounted(load)
         </div>
       </div>
       <div class="idea-actions">
-        <button type="button" class="btn btn-sm btn-primary" @click="startPromote(idea)">
+        <button type="button" class="ds-btn ds-btn--sm ds-btn--primary" @click="startPromote(idea)">
           <Icon name="up" :size="12" /> 升级
         </button>
-        <button type="button" class="btn btn-sm btn-ghost" @click="discard(idea)"><Icon name="delete" :size="12" /> 丢弃</button>
+        <button type="button" class="ds-btn ds-btn--sm ds-btn--ghost" @click="discard(idea)"><Icon name="delete" :size="12" /> 丢弃</button>
       </div>
     </div>
   </div>
@@ -141,8 +141,8 @@ onMounted(load)
 
     <template #footer>
       <div class="modal-actions">
-        <button type="button" class="btn" @click="promoting = null">取消</button>
-        <button type="button" class="btn btn-primary" @click="confirmPromote">确认升级</button>
+        <button type="button" class="ds-btn" @click="promoting = null">取消</button>
+        <button type="button" class="ds-btn ds-btn--primary" @click="confirmPromote">确认升级</button>
       </div>
     </template>
   </ElDialog>

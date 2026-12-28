@@ -1,10 +1,10 @@
-// Provider：`:`（工具）—— 候选工具经 `suggest` 拉取，选中后交给表单。
+// 命令：`:`（工具）—— 候选工具经 `suggest` 拉取，选中后交给表单。
 //
-// 选中工具时把表单数据交给 `onPickTool`（由 ChatView 传给表单 composable），
-// 并返回 true 结束补全会话 —— 表单是栈外的终点，不由这套状态机管。
+// 选中工具时把表单数据交给 `onPickTool`，并返回 true 结束补全会话 ——
+// 表单是栈外的终点，不由这套状态机管。
 
 import { suggestTools, type ToolSuggestion } from '../api/quickActions'
-import type { Candidate, CompletionLayer, CompletionProvider } from './useCompletion'
+import type { Candidate, CompletionLayer, InputCommand } from './useCompletion'
 
 interface Deps {
   currentStepId: () => string | null
@@ -24,14 +24,15 @@ function toCandidate(t: ToolSuggestion, i: number): Candidate {
   }
 }
 
-export function toolProvider(deps: Deps): CompletionProvider {
+export function toolCommand(deps: Deps): InputCommand {
   return {
-    trigger: ':',
+    prefix: ':',
+    zh: '工具',
     layer(): CompletionLayer {
       return {
         key: '工具',
-        load: async (q: string) => {
-          const list = await suggestTools(deps.currentStepId(), q, 10)
+        load: async (args: string) => {
+          const list = await suggestTools(deps.currentStepId(), args, 10)
           return list.map(toCandidate)
         },
         onPick(item) {

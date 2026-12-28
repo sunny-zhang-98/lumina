@@ -98,10 +98,10 @@
   background: var(--ds-surface-3);
   color: var(--ds-text-soft);
 }
-.ds-tag--coral   { background: var(--ds-accent-bg);  color: var(--ds-coral); }
 .ds-tag--success { background: var(--ds-success-bg); color: var(--ds-success); }
 .ds-tag--warn    { background: var(--ds-warning-bg); color: var(--ds-warning); }
 .ds-tag--info    { background: var(--ds-primary-bg);  color: var(--ds-primary); }
+.ds-tag--danger  { background: var(--ds-danger-bg);   color: var(--ds-danger); }
 
 /* ══════════ 徽章 Badge ══════════ */
 .ds-badge {
@@ -137,49 +137,54 @@
 }
 .ds-switch__label { font-size: .85rem; color: var(--ds-text-soft); }
 
-/* ══════════ 旧类名别名 ══════════
- * 项目里历史遗留的 .btn / .btn-primary 等类名，统一指向 ds-btn 的样式，
- * 避免在几十个组件里逐个改类名。视觉由 ds-btn 一处控制。
+/* ══════════ 列表项 List Item ══════════
+ * 侧栏 / 面板里的可选条目：两行文字（主标题 + 副信息），可选右侧标记。
+ * 全站唯一一份，不要在组件里再抄。
+ * 用法：<div class="ds-item" :class="{ active, bad }">…</div>
  */
-.btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid var(--ds-border-strong);
-  background: var(--ds-surface-2);
-  color: var(--ds-text);
-  padding: 6px 15px;
-  border-radius: var(--ds-r-md);
+.ds-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--ds-r-sm);
   cursor: pointer;
-  font-size: .87rem;
-  font-weight: 500;
-  font-family: inherit;
-  line-height: 1;          /* 锁定行高，避免 emoji 高度不一撑开容器 */
-  text-align: center;
-  white-space: nowrap;
-  text-decoration: none;
-  transition: background .15s, transform .08s, box-shadow .15s, border-color .15s, color .15s;
+  transition: background .15s, border-color .15s;
 }
-/* hover / active 一律排除禁用态：disabled 的按钮照样会被 `:hover` 命中，
-   不排除的话鼠标移上去背景还会变亮、按下去还会位移 —— 看着像能点。 */
-.btn:hover:not(:disabled) { background: var(--ds-surface-3); color: var(--ds-text-strong); text-decoration: none; }
-.btn:active:not(:disabled) { transform: translateY(1px); }
-.btn:disabled { opacity: .4; cursor: not-allowed; }
+.ds-item:hover { background: var(--ds-surface-2); }
+.ds-item.active {
+  border-color: var(--ds-primary-border);
+  background: var(--ds-primary-bg);
+}
+.ds-item.bad { border-color: var(--ds-danger-border-soft); }
+/* 单行变体：标题和标记横排，没有副信息行 */
+.ds-item--inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+/* 行内小标记（入口 / 仅继承 / 已挂载），贴在标题右侧 */
+.ds-item__flag {
+  flex: none;
+  font-size: .68rem;
+  color: var(--ds-primary);
+}
+.ds-item__flag--dim { color: var(--ds-text-dim); }
+.ds-item__title {
+  display: flex; align-items: center; gap: 6px;
+  font-size: .85rem; color: var(--ds-text);
+}
+.ds-item__name {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ds-item__sub {
+  font-size: .72rem; color: var(--ds-text-dim);
+  font-family: var(--ds-font-mono);
+}
 
-.btn-primary {
-  background: var(--ds-primary);
-  color: var(--ds-primary-ink);
-  border-color: transparent;
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--ds-primary-glow), 0 4px 16px var(--ds-primary-glow);
-}
-.btn-primary:hover:not(:disabled) { background: var(--ds-primary-hover); color: var(--ds-primary-ink); }
-.btn-ghost { background: transparent; border-color: transparent; color: var(--ds-text-dim); }
-.btn-ghost:hover:not(:disabled) { background: var(--ds-surface-2); color: var(--ds-text); }
-.btn-danger { background: transparent; border-color: var(--ds-danger-border); color: var(--ds-danger); }
-.btn-danger:hover:not(:disabled) { background: var(--ds-danger-hover-bg); color: var(--ds-danger); }
-.btn-accent  { background: var(--ds-accent);  color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
-.btn-success { background: var(--ds-success); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
-.btn-warning { background: var(--ds-warning); color: var(--ds-primary-ink); border-color: transparent; font-weight: 600; }
-.btn-accent:hover:not(:disabled), .btn-success:hover:not(:disabled), .btn-warning:hover:not(:disabled) { filter: brightness(1.1); }
-.btn-sm { padding: 4px 11px; font-size: .8rem; }
-.btn-xs { padding: 2px 8px; font-size: .75rem; }
-.btn-lg { padding: 9px 22px; font-size: 1rem; }
+/* ══════════ 旧类名别名 ══════════
+ * 历史遗留的 .btn 系列已在 2026-XX 全部迁移到 .ds-btn，此处不再定义。
+ * 新代码一律用 .ds-btn / .ds-btn--primary …
+ */

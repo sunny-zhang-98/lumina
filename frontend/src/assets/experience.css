@@ -74,7 +74,7 @@ h3 { font-size: 1rem; margin-bottom: 0.5rem; color: var(--ds-text); }
   min-width: 0;
   width: auto;
 }
-.filter-bar > .btn {
+.filter-bar > .ds-btn {
   flex: none;
 }
 

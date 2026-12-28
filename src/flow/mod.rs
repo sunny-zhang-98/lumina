@@ -15,6 +15,34 @@ use uuid::Uuid;
 
 pub use executor::{ExecutorRegistry, StepExecutor};
 
+/// 场景栈操作种类。API `POST /api/flows/scene` 的 `op` 字段。
+///
+/// 四种语义只有「怎么改栈」不同，改完的收尾（写 scene 记录、落位置、播报
+/// `flow.get_scene`、推进流程）是同一套 —— 所以只有一个入口 `scene_op`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SceneOp {
+    /// 压入（当前场景留在栈里，能力叠加）
+    Push,
+    /// 弹出栈顶，回到上一层
+    Pop,
+    /// 替换栈顶
+    Replace,
+    /// 清空栈只留这个场景
+    Reset,
+}
+
+impl SceneOp {
+    pub fn name(self) -> &'static str {
+        match self {
+            SceneOp::Push => "push",
+            SceneOp::Pop => "pop",
+            SceneOp::Replace => "replace",
+            SceneOp::Reset => "reset",
+        }
+    }
+}
+
 /// 解析后的下一步：已经带上了确定的目标 scene 和目标节点。
 #[derive(Debug, Clone)]
 pub struct ResolvedNext {
@@ -141,12 +169,71 @@ impl FlowEngine {
         Ok(Some((sop.spec.entry_scene.clone(), Some(step))))
     }
 
-    /// 进入某个 scene（人从导航选择）。
-    pub async fn enter_scene(
+    /// 场景栈操作的**唯一入口**。
+    ///
+    /// `scene` 只有 `Pop` 不需要（目标是栈里下一层）；其余三种必须给。
+    pub async fn scene_op(
+        &self,
+        state: &Arc<AppState>,
+        session_id: Uuid,
+        op: SceneOp,
+        scene: Option<&str>,
+    ) -> Result<(), String> {
+        let mut stack = self.scene_stack_of(state, session_id).await;
+        let scene = match op {
+            SceneOp::Pop => {
+                if stack.len() <= 1 {
+                    return Err("场景栈已在栈底，不能再弹出".to_string());
+                }
+                stack.pop();
+                stack.last().cloned().ok_or("场景栈为空")?
+            }
+            _ => {
+                let s = scene
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| format!("`{}` 必须带 scene", op.name()))?;
+                // `inherit_only` 的场景只能被 `extends` 继承，不能入栈。
+                if let Some(sop) = self.sop_of_session(state, session_id).await {
+                    if sop.scene(s).is_some_and(|sc| sc.spec.inherit_only) {
+                        return Err(format!(
+                            "场景 `{s}` 只允许用于继承，不能入栈（{}）",
+                            op.name()
+                        ));
+                    }
+                }
+                match op {
+                    SceneOp::Push => stack.push(s.to_string()),
+                    // 空栈时 replace 等价于 push（没有可替换的栈顶）
+                    SceneOp::Replace => match stack.last_mut() {
+                        Some(top) => *top = s.to_string(),
+                        None => stack.push(s.to_string()),
+                    },
+                    SceneOp::Reset => stack = vec![s.to_string()],
+                    SceneOp::Pop => unreachable!(),
+                }
+                s.to_string()
+            }
+        };
+        self.enter_with_stack(state, session_id, &scene, stack).await
+    }
+
+    /// 当前会话的场景栈（底 → 顶）。
+    async fn scene_stack_of(&self, state: &Arc<AppState>, session_id: Uuid) -> Vec<String> {
+        state
+            .runs
+            .live(&session_id, state)
+            .await
+            .scene_stack()
+    }
+
+    /// 四个栈操作的公共部分：写 scene 记录、落位置、写栈、播报 `flow.get_scene`、推进。
+    async fn enter_with_stack(
         &self,
         state: &Arc<AppState>,
         session_id: Uuid,
         scene: &str,
+        stack: Vec<String>,
     ) -> Result<(), String> {
         let Some(sop) = self.sop_of_session(state, session_id).await else {
             return Err("当前会话没有绑定 SOP".to_string());
@@ -193,14 +280,14 @@ impl FlowEngine {
         .await
         .map_err(|e| e.to_string())?;
 
-        // 切完场景：记下当前 scene 名，并把它的能力摊开给模型看 —— 能力只影响
+        // 切完场景：把整个栈记下来（栈顶 = 当前），并把能力摊开给模型看 —— 能力只影响
         // **放行**，不进系统提示词；不主动播一次，模型就不知道自己换了场景，
         // 会白解释一通，或者把需确认的当成免确认直接发出去。
         state
             .runs
             .live(&session_id, state)
             .await
-            .set_scene(Some(scene.to_string()));
+            .set_scene_stack(stack);
         if let Err(e) = crate::flow::executor::call_tool_once(
             state,
             session_id,

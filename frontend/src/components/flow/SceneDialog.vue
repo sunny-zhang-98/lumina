@@ -34,6 +34,8 @@ const form = reactive({
   directPolicies: [] as string[],
   /** 继承的场景名。 */
   extends: [] as string[],
+  /** 只作父场景用：能被继承，不能入栈。 */
+  inherit_only: false,
 })
 
 const policies = ref<PolicyItem[]>([])
@@ -53,6 +55,7 @@ function fillForm(spec?: SceneSpec): void {
   form.tools = { ...(spec?.tools ?? {}) }
   form.directPolicies = [...(spec?.policies ?? [])]
   form.extends = [...(spec?.extends ?? [])]
+  form.inherit_only = spec?.inherit_only ?? false
 }
 
 async function loadScenes(): Promise<void> {
@@ -124,6 +127,7 @@ async function submit(): Promise<void> {
           tools: form.tools,
           policies: form.directPolicies,
           extends: form.extends,
+          inherit_only: form.inherit_only,
         },
         null,
       )
@@ -136,6 +140,7 @@ async function submit(): Promise<void> {
         tools: form.tools,
         policies: form.directPolicies,
         extends: form.extends,
+        inherit_only: form.inherit_only,
       })
       ElMessage.success('已新建场景')
     }
@@ -185,6 +190,13 @@ async function submit(): Promise<void> {
         >
           <el-option v-for="n in otherScenes" :key="n" :label="n" :value="n" />
         </el-select>
+      </div>
+
+      <div class="sc-row">
+        <label class="sc-label">仅继承</label>
+        <el-checkbox v-model="form.inherit_only">
+          只能被其他场景继承，不能入栈
+        </el-checkbox>
       </div>
 
       <div class="sc-section">

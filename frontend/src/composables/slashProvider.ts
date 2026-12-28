@@ -1,14 +1,14 @@
-// Provider：`/`（固定项）＋ `>`（场景跳转）。
+// 命令：`/`（更多）＋ 场景栈三条：`>`（替换栈顶）/ `>>`（压入）/ `>|`（重置）。
 //
-// 只剩两种：
-//   - `/send_command`：选中一条已存指令，确认后发送。
-//   - `>`：列出 SOP 的 scene，选中后进入确认态，Enter 跳场景。
+// 前缀长度和语义都归命令自己 —— 状态机只做「最长前缀匹配」，
+// 不认识 `>`、`>>` 的区别，也不做任何特判。
 
 import { listScenes } from '@/api/sop'
+import SceneCandidate from '@/components/input/SceneCandidate.vue'
 import { suggestInstructions, type Instruction } from '../api/instructions'
-import type { CompletionLayer, CompletionProvider } from './useCompletion'
+import type { Candidate, CompletionLayer, InputCommand } from './useCompletion'
 
-/** `/` 菜单项与 `>` 入口选中后的内部 kind。 */
+/** `/` 菜单项与场景命令的内部 kind。 */
 export type SlashKind = 'send_command' | 'enter_scene'
 
 export interface SlashItem {
@@ -20,12 +20,19 @@ export interface SlashItem {
   nodeType?: string
 }
 
+/** 场景栈操作。`>` replace / `>>` push / `>|` reset。 */
+export type SceneOp = 'push' | 'replace' | 'reset'
+
 export interface Deps {
   sopName: () => string | null
-  /** 选中一项：交给 `ControlPanel` 进模式（不执行）。 */
+  /** 场景栈（底 → 顶），栈顶 = 当前场景。`<<` 用它判断能不能弹。 */
+  sceneStack: () => string[]
+  /** 选中 `/` 里的固定项：交给 `ControlPanel` 进模式（不执行）。 */
   onPickNode: (item: SlashItem) => void
-  /** `>` 选中一个 scene：停在确认态，Enter 才跳。 */
-  onPickScene: (sceneName: string, label: string) => void
+  /** 选中一个场景 + 栈操作种类：停在确认态，Enter 才跳。 */
+  onPickScene: (op: SceneOp, sceneName: string, label: string) => void
+  /** `<<`：直接弹出栈顶（一次 Enter 就完成，不需要选场景）。 */
+  onPopScene: () => void
   /** `/send_command` 选中一条已存指令：停到确认态，不立刻发。 */
   onPickSend?: (content: string) => void
   /** 给状态机提供 pushLayer */
@@ -44,8 +51,8 @@ function toCandidate(s: SlashItem): { id: string; label: string; sub: string; ra
 function instructionLayer(deps: Deps): CompletionLayer {
   return {
     key: '指令',
-    load: async (q: string) => {
-      const list = await suggestInstructions(q, 50)
+    load: async (args: string) => {
+      const list = await suggestInstructions(args, 50)
       return list.map((x: Instruction, i: number) => ({
         id: `${x.id ?? ''}:${x.content}:${i}`,
         label: x.content,
@@ -63,67 +70,79 @@ function instructionLayer(deps: Deps): CompletionLayer {
   }
 }
 
-/** `>` 专用：列出 SOP 的 scene，选一个后停在确认态。
- *  手打一个不存在的 scene 名 + Enter：新建空 scene 并进入。 */
-function sceneLayer(deps: Deps): CompletionLayer {
-  // 最近一次 load 拿到的 scene 名集合：prompt 用它判断「新建还是进入」。
+const SCENE_VERB: Record<SceneOp, string> = {
+  replace: '替换栈顶',
+  push: '压入栈',
+  reset: '重置栈并进入',
+}
+
+/**
+ * 场景槽：列 SOP 的所有 scene。三条场景命令共用它，`op` 在闭包里。
+ *
+ * 只认已存在的场景名：手打一个不存在的名字会被 `validate` 拦住。
+ */
+function sceneLayer(deps: Deps, op: SceneOp): CompletionLayer {
+  // 最近一次 load 拿到的 scene 名集合：prompt / validate 用它判存在性。
   const known = new Set<string>()
+  const verb = SCENE_VERB[op]
   return {
-    key: '情景模式',
-    load: async (q: string) => {
+    key: verb,
+    load: async (args: string) => {
       const name = deps.sopName()
       if (!name) return []
       const scenes = await listScenes(name)
       known.clear()
       for (const s of scenes) known.add(s.name)
-      const kw = q.trim().toLowerCase()
+      const kw = args.trim().toLowerCase()
+      // `inherit_only` 的场景只能被 `extends` 继承，不进入栈候选。
       return scenes
+        .filter(s => !s.inherit_only)
         .filter(s => !kw || (s.title ?? s.name).toLowerCase().includes(kw))
         .map(s => ({
           id: s.name,
           label: s.title || s.name,
-          sub: s.name,
+          // 流链交给 `SceneCandidate` 自己排版（多行 / 配色）。
+          render: SceneCandidate,
+          renderProps: { title: s.title || s.name, name: s.name, chain: s.chain },
           value: s.name,
           raw: s.name,
         }))
     },
     onPick(item) {
       const name = String(item.value ?? item.raw)
-      const label = item.label ?? name
-      deps.onPickScene(name, label)
+      deps.onPickScene(op, name, item.label ?? name)
       return true
     },
-    // 提示栏：输入的名字是否已存在 → 「Enter 进入」/「Enter 新建场景 xxx」。
-    prompt(line: string) {
-      const name = line.slice(1).trim()
-      if (!name) return '输入场景名，Enter 进入；不存在则新建'
-      return known.has(name)
-        ? `Enter 进入场景 ${name}`
-        : `没有这个场景，Enter 新建并进入 ${name}`
+    prompt(args: string) {
+      const n = args.trim()
+      if (!n) return `输入场景名，Enter ${verb}`
+      return known.has(n) ? `Enter ${verb} ${n}` : `没有这个场景：${n}`
     },
-    // 手打名字 + Enter：严格匹配（scene 名全等）→ 进；不存在 → 新建空 scene 再进。
-    validate(line: string) {
-      const name = line.slice(1).trim()
-      if (!name) return '请输入场景名'
+    validate(args: string) {
+      const n = args.trim()
+      if (!n) return '请输入场景名'
+      if (!known.has(n)) return `没有这个场景：${n}`
       return null
     },
-    async onCommit(line: string) {
-      const name = line.slice(1).trim()
-      if (!name) return false
-      deps.onPickScene(name, name)
+    async onCommit(args: string) {
+      const n = args.trim()
+      if (!n || !known.has(n)) return false
+      deps.onPickScene(op, n, n)
       return true
     },
   }
 }
 
-export function slashProvider(deps: Deps): CompletionProvider {
+/** `/`：更多。 */
+export function slashCommand(deps: Deps): InputCommand {
   return {
-    trigger: '/',
+    prefix: '/',
+    zh: '更多',
     layer(): CompletionLayer {
       return {
         key: '更多',
-        load(q: string) {
-          const kw = q.trim().toLowerCase()
+        load(args: string) {
+          const kw = args.trim().toLowerCase()
           const list = kw
             ? SLASH_ITEMS.filter(s => s.label.toLowerCase().includes(kw))
             : SLASH_ITEMS
@@ -143,12 +162,42 @@ export function slashProvider(deps: Deps): CompletionProvider {
   }
 }
 
-/** `>` 专用：直接进「scene」二级补全。 */
-export function sceneProvider(deps: Deps): CompletionProvider {
+/** 场景栈四条命令：`>` replace / `>>` push / `>|` reset / `<<` pop。 */
+export function sceneCommands(deps: Deps): InputCommand[] {
+  return (['replace', 'push', 'reset'] as SceneOp[]).map(op => ({
+    prefix: op === 'push' ? '>>' : op === 'reset' ? '>|' : '>',
+    zh: SCENE_VERB[op],
+    layer: (): CompletionLayer => sceneLayer(deps, op),
+  }))
+}
+
+/**
+ * `<<`：弹出栈顶，回到上一层。
+ *
+ * 不需要选场景 —— 目标就是栈里下一层。所以它是**纯动作槽**：没有候选、
+ * 没有 `load`（面板不弹列表，只显示提示栏），Enter 直接执行。
+ * 栈只剩一层时 `validate` 拦住，提示已到栈底。
+ */
+export function popCommand(deps: Deps): InputCommand {
+  const depth = (): number => deps.sceneStack().length
   return {
-    trigger: '>',
+    prefix: '<<',
+    zh: '弹出场景',
     layer(): CompletionLayer {
-      return sceneLayer(deps)
+      return {
+        key: '弹出场景',
+        prompt: () => {
+          const st = deps.sceneStack()
+          if (st.length <= 1) return '已在栈底，没有可弹出的场景'
+          return `Enter 弹出 ${st[st.length - 1]}，回到 ${st[st.length - 2]}`
+        },
+        validate: () => (depth() <= 1 ? '已在栈底' : null),
+        async onCommit() {
+          if (depth() <= 1) return false
+          deps.onPopScene()
+          return true
+        },
+      }
     },
   }
 }

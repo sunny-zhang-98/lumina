@@ -317,10 +317,7 @@ async fn main() {
             "/api/flows/input",
             axum::routing::post(api::flows::submit_input),
         )
-        .route(
-            "/api/flows/enter",
-            axum::routing::post(api::flows::enter_scene),
-        )
+        .route("/api/flows/scene", axum::routing::post(api::flows::scene_op))
         .route("/api/flows/state/{session_id}", get(api::flows::flow_state))
         .route("/api/ws", get(api::ws::agent_ws))
         .route("/api/preview", get(api::chat::tool_preview))

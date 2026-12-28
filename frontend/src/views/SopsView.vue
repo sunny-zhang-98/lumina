@@ -55,6 +55,12 @@ async function loadItems(): Promise<void> {
       activeTool.value = null
     if (activePolicy.value && !pl.some((p) => p.name === activePolicy.value!.name))
       activePolicy.value = null
+    // URL 带 `policy=`（从场景策略面板的新页面跳来）：定位到那条策略
+    const qp = typeof route.query.policy === 'string' ? route.query.policy : ''
+    if (qp) {
+      const hit = pl.find((p) => p.name === qp)
+      if (hit) activePolicy.value = hit
+    }
   } finally {
     loading.value = false
   }
@@ -67,6 +73,16 @@ watch(tab, () => {
   activeTool.value = null
   activePolicy.value = null
 })
+
+// `policy` query 变化（同页内跳转）也要重新定位
+watch(
+  () => route.query.policy,
+  (qp) => {
+    if (typeof qp !== 'string' || !qp) return
+    const hit = policies.value.find((p) => p.name === qp)
+    if (hit) activePolicy.value = hit
+  },
+)
 
 async function createSop(): Promise<void> {
   let name = ''
@@ -131,10 +147,13 @@ async function openSop(): Promise<void> {
   }
 }
 
-async function removeSop(s: SceneSopMeta): Promise<void> {
+/** 删一个 SOP：确认 → 调接口 → 刷新列表。`s` 给名字串也行（弹窗那边只有名字）。 */
+async function removeSop(s: SceneSopMeta | string): Promise<void> {
+  const name = typeof s === 'string' ? s : s.name
+  const title = typeof s === 'string' ? null : s.title
   try {
     await ElMessageBox.confirm(
-      `删除 SOP「${s.title || s.name}」？目录 ${s.name}/ 下的场景、工具、策略会一起删掉，无法恢复。`,
+      `删除 SOP「${title || name}」？目录 ${name}/ 下的场景、工具、策略会一起删掉，无法恢复。`,
       '删除 SOP',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     )
@@ -142,8 +161,8 @@ async function removeSop(s: SceneSopMeta): Promise<void> {
     return
   }
   try {
-    await deleteSop(s.name)
-    ElMessage.success(`已删除 \`${s.name}\``)
+    await deleteSop(name)
+    ElMessage.success(`已删除 \`${name}\``)
     await loadSops()
     await loadItems()
   } catch (e) {
@@ -222,24 +241,15 @@ onMounted(async () => {
         <div
           v-for="s in sops"
           :key="s.name"
-          class="sop-item"
+          class="ds-item"
           :class="{ active: s.name === sopName, bad: s.errors.length > 0 }"
           @click="sopName = s.name"
         >
-          <div class="sop-name">
-            <span class="sop-title">{{ s.title || s.name }}</span>
-            <el-tag v-if="s.errors.length" size="small" type="danger" effect="plain">有问题</el-tag>
-            <el-button
-              class="sop-del"
-              size="small"
-              link
-              type="danger"
-              title="删除"
-              @click.stop="removeSop(s)"
-              >删</el-button
-            >
+          <div class="ds-item__title">
+            <span class="ds-item__name">{{ s.title || s.name }}</span>
+            <span v-if="s.errors.length" class="ds-tag ds-tag--danger">有问题</span>
           </div>
-          <div class="sop-sub">{{ s.name }} · {{ s.scene_count ?? 0 }} 个场景</div>
+          <div class="ds-item__sub">{{ s.name }} · {{ s.scene_count ?? 0 }} 个场景</div>
         </div>
         <div v-if="!sops.length" class="empty">还没有 SOP。</div>
       </div>
@@ -269,6 +279,7 @@ onMounted(async () => {
           :key="`sop-${sopName}`"
           :session-sop-name="sopName"
           @saved="onSopSaved"
+          @deleted="s => removeSop(s)"
         />
 
         <SopSceneEditor
@@ -285,12 +296,12 @@ onMounted(async () => {
               <div
                 v-for="t in tools"
                 :key="t.name"
-                class="row-item"
+                class="ds-item"
                 :class="{ active: activeTool?.name === t.name }"
                 @click="activeTool = t"
               >
-                <span class="r-name">{{ t.chinese_name || t.name }}</span>
-                <span class="r-sub">{{ t.name }}</span>
+                <span class="ds-item__name">{{ t.chinese_name || t.name }}</span>
+                <span class="ds-item__sub">{{ t.name }}</span>
               </div>
             </div>
             <div class="detail">
@@ -318,12 +329,12 @@ onMounted(async () => {
               <div
                 v-for="p in filteredPolicies"
                 :key="p.name"
-                class="row-item"
+                class="ds-item"
                 :class="{ active: activePolicy?.name === p.name }"
                 @click="activePolicy = p"
               >
-                <span class="r-name">{{ p.chinese_name || p.name }}</span>
-                <span class="r-sub">{{ p.name }} · {{ p.tool }}</span>
+                <span class="ds-item__name">{{ p.chinese_name || p.name }}</span>
+                <span class="ds-item__sub">{{ p.name }} · {{ p.tool }}</span>
               </div>
             </div>
             <div class="detail">
@@ -372,43 +383,6 @@ onMounted(async () => {
   flex-direction: column;
   gap: 4px;
 }
-.sop-item {
-  padding: 8px 10px;
-  border-radius: var(--ds-r-sm, 6px);
-  cursor: pointer;
-  border: 1px solid transparent;
-}
-.sop-item:hover {
-  background: var(--ds-hover, #f5f5f5);
-}
-.sop-item.active {
-  border-color: var(--ds-primary, #4f8cff);
-  background: var(--ds-primary-bg, #e8f0fe);
-}
-.sop-item.bad {
-  border-color: var(--ds-danger, #e5484d);
-}
-.sop-name {
-  font-size: 0.9rem;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.sop-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sop-del {
-  flex: none;
-  padding: 0;
-}
-.sop-sub {
-  font-size: 0.72rem;
-  color: var(--ds-text-dim, #999);
-}
 .main {
   flex: 1;
   min-width: 0;
@@ -455,31 +429,8 @@ onMounted(async () => {
   gap: 4px;
   overflow-y: auto;
 }
-.row-item {
-  display: flex;
-  flex-direction: column;
-  padding: 6px 8px;
-  border-radius: var(--ds-r-sm);
-  cursor: pointer;
-  border: 1px solid transparent;
-}
-.row-item:hover {
-  background: var(--ds-hover, #f5f5f5);
-}
 .kind-filter {
   flex-wrap: wrap;
-}
-.row-item.active {
-  border-color: var(--ds-primary, #4f8cff);
-  background: var(--ds-primary-bg, #e8f0fe);
-}
-.r-name {
-  font-size: 0.85rem;
-}
-.r-sub {
-  font-size: 0.7rem;
-  color: var(--ds-text-dim, #999);
-  font-family: var(--ds-font-mono);
 }
 .detail {
   flex: 1;

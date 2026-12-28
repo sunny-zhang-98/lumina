@@ -38,7 +38,7 @@ import { useVoiceInput } from '@/composables/useVoiceInput'
 import { createInstruction, touchInstruction } from '@/api/instructions'
 import { applyAfter } from '@/api/quickActions'
 import { nextStep } from '@/api/flow'
-import { getFlowEditor } from '@/composables/useFlowEditor'
+import { useFlowStore } from '@/stores/flow'
 import type { Instruction, SlashItem, ToolSuggestion } from '@/composables/quickSelectTypes'
 import type { StepType } from '@/api/flow'
 
@@ -125,12 +125,22 @@ function onPickSlash(s: SlashItem): void {
   quickForm.init({ slash: { item: s } })
 }
 
-/** `>` 选中一个 scene：进确认态，Enter 才跳。 */
-function onPickScene(sceneName: string, label: string): void {
-  const s: SlashItem = { kind: 'enter_scene', label: '场景跳转', zh: '跳到某个情景模式' }
+/**
+ * 场景栈命令（`>` replace / `>>` push / `>|` reset）选中一个 scene：
+ * 进确认态，Enter 才跳。
+ */
+function onPickScene(op: 'push' | 'replace' | 'reset', sceneName: string, label: string): void {
+  const zh = op === 'push' ? '压入场景栈' : op === 'reset' ? '重置场景栈' : '替换栈顶场景'
+  const s: SlashItem = { kind: 'enter_scene', label: '场景跳转', zh }
   inputMode.pickSlash(s)
-  inputMode.pickScene(sceneName, label)
-  quickForm.init({ slash: { item: s, sceneName, sceneLabel: label } })
+  inputMode.pickScene(sceneName, label, op)
+  quickForm.init({ slash: { item: s, sceneName, sceneLabel: label, sceneOp: op } })
+}
+
+/** `<<`：弹出栈顶，回到上一层。不需要选场景，Enter 直接执行。 */
+function onPopScene(): void {
+  const flow = useFlowStore()
+  void flow.sceneStackOp('pop', null, session.id)
 }
 
 /** `/send_command` 选中一条已存指令：进确认态，Enter 才发。 */
@@ -277,8 +287,7 @@ async function enterTalkAndSend(text: string, pending: PendingImage[]): Promise<
   )
   emit('refreshFlow')
   await nextStep(sid, node_id)
-  const flow = getFlowEditor()
-  if (flow) await flow.waitForNode(node_id)
+  await useFlowStore().waitForNode(node_id)
   await sendMessage({ text, images: pending })
 }
 
@@ -359,10 +368,13 @@ defineExpose({
 
 const { register: registerCommands } = useCommands()
 
+// 对话页被 KeepAlive 保留后，切到别的页面这些命令还挂在全局上 —— 得看页面在不在台上。
+const flow = useFlowStore()
+
 registerCommands(
   cmd('chat.focusInput', ['i'], 'chat', '聚焦输入框')(
     // 流式中输入框是 disabled 的，聚焦了也打不了字，不如不响
-    () => inputBox.value?.canFocus() ?? false,
+    () => flow.pageActive && (inputBox.value?.canFocus() ?? false),
     () => inputBox.value?.focus(),
   ),
   {
@@ -375,7 +387,7 @@ registerCommands(
        * 同时触发「取消拒绝」和「输入框失焦」—— 一次退两层。`activeElement` 是
        * 唯一能分清这两个框的东西。
        */
-      () => inputBox.value?.isFocused() ?? false,
+      () => flow.pageActive && (inputBox.value?.isFocused() ?? false),
       () => inputBox.value?.blur(),
     ),
     allowInInput: true,
@@ -389,7 +401,7 @@ registerCommands(
      * 转写中再按 v 什么都不会发生（`toggle` 自己忽略），这是对的：
      * 上传已经在跑，反悔没有意义。
      */
-    () => !session.isStreaming,
+    () => flow.pageActive && !session.isStreaming,
     () => voice.toggle(),
   ),
 )
@@ -421,6 +433,7 @@ const instructionData = computed(() => inputMode.instruction())
         :kind="slashItem.item.kind"
         :scene-name="slashItem.sceneName"
         :scene-label="slashItem.sceneLabel"
+        :scene-op="slashItem.sceneOp"
         :title="String(quickForm.values.value.__title ?? '')"
         :busy="quickForm.busy.value"
         @update:title="v => quickForm.setField('__title', v)"
@@ -481,6 +494,7 @@ const instructionData = computed(() => inputMode.instruction())
         @pick-tool="onPickTool"
         @pick-slash="onPickSlash"
         @pick-scene="onPickScene"
+        @pop-scene="onPopScene"
         @pick-send="onPickSend"
         @set-input="onSetInput"
       />

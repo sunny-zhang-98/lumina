@@ -338,7 +338,7 @@ const detailRequired = computed(() => detailParams.value.filter((p) => p.require
         <div class="header-text">
           <!-- 详情态用面包屑，不换标题 —— 让人知道这只是同一件事的下一层，不是另一个弹窗 -->
           <h2 v-if="detail" class="header-crumb">
-            <button class="btn btn-ghost" title="返回列表" @click="backToList">‹</button>
+            <button class="ds-btn ds-btn--ghost" title="返回列表" @click="backToList">‹</button>
             <span class="crumb-root">添加工具</span>
             <span class="crumb-sep">›</span>
             <span class="crumb-leaf">{{ detail.chinese_name }}</span>
@@ -524,13 +524,13 @@ const detailRequired = computed(() => detailParams.value.filter((p) => p.require
         <template v-if="detail">
           <span class="footer-hint">加入后回到列表，可继续挑</span>
           <div class="footer-actions">
-            <button class="btn-ghost" @click="backToList">返回列表</button>
-            <button class="btn btn-primary" @click="addFromDetail">＋ 添加此工具</button>
+            <button class="ds-btn ds-btn--ghost" @click="backToList">返回列表</button>
+            <button class="ds-btn ds-btn--primary" @click="addFromDetail">＋ 添加此工具</button>
           </div>
         </template>
         <template v-else>
           <span class="footer-hint">点击工具即可加入，可连续添加</span>
-          <button class="btn btn-primary" @click="close">完成</button>
+          <button class="ds-btn ds-btn--primary" @click="close">完成</button>
         </template>
       </div>
     </template>

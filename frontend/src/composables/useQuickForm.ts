@@ -3,13 +3,12 @@
 // 分支：
 //   - `:` 工具：Enter 只执行；Ctrl+Enter 存 `tool_call` 节点再执行
 //   - `/send_command`：发一条已存指令（正文在 `__title`）
-//   - `>` 场景跳转：调 `/api/flows/enter` 进入 scene
+//   - `>` 场景跳转：调 `POST /api/flows/scene`（replace / push / reset）
 
 import { ref } from 'vue'
 import { applyAfter, runTool, type NewNode, type ToolSuggestion } from '../api/quickActions'
-import { enterScene, nextStep } from '../api/flow'
+import { nextStep, sceneOp } from '../api/flow'
 import { listScenes } from '../api/sop'
-import { createEmptyScene } from './sceneCreate'
 import type { SlashItem } from './slashProvider'
 
 interface Options {
@@ -30,6 +29,8 @@ export interface QuickSelection {
     item: SlashItem
     sceneName?: string
     sceneLabel?: string
+    /** `>>` push / `>|` reset / `>` replace（缺省 push，保持旧行为）。 */
+    sceneOp?: 'push' | 'replace' | 'reset'
   } | null
 }
 
@@ -79,13 +80,17 @@ export function useQuickForm(opts: Options) {
           if (!s.sceneName) return false
           const sop = opts.sopName()
           if (!sop) throw new Error('当前会话没有绑 SOP')
-          // 严格按名字匹配：已存在 → 进；不存在 → 建空 scene 再进。
+          // 只认已存在的 scene：不存在就报错，不自动新建。
           const scenes = await listScenes(sop)
-          if (!scenes.some(x => x.name === s.sceneName)) {
-            await createEmptyScene(sop, s.sceneName, s.sceneLabel ?? s.sceneName)
-            opts.onNodeInserted?.()
+          const target = scenes.find(x => x.name === s.sceneName)
+          if (!target) {
+            throw new Error(`场景不存在：${s.sceneName}`)
           }
-          await enterScene(sid, s.sceneName)
+          if (target.inherit_only) {
+            throw new Error(`场景「${s.sceneName}」只允许用于继承，不能入栈`)
+          }
+          // `>>` push / `>|` reset / `>` replace（缺省 push）
+          await sceneOp(sid, s.sceneOp ?? 'push', s.sceneName)
         } else if (item.kind === 'send_command') {
           const content = String(titleText ?? '').trim()
           if (!content) throw new Error('指令内容不能为空')

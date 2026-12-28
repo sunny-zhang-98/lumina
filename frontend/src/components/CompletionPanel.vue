@@ -33,15 +33,23 @@ const pathTitle = computed(() => props.completion.path.value.join(' › '))
       :class="{ active: i === completion.highlightRow.value }"
       @mousedown.prevent="emit('pick', completion.offset.value + i)"
     >
-      <span class="ds-cand__main">
-        <span class="ds-cand__name">{{ c.label }}</span>
-        <span v-if="c.sub" class="ds-cand__sub">{{ c.sub }}</span>
-      </span>
-      <span class="ds-cand__meta">
-        <span v-if="c.tag" class="ds-cand__tag">{{ c.tag }}</span>
-        <span v-if="c.note" class="ds-cand__note">{{ c.note }}</span>
-        <span v-if="c.count" class="ds-cand__count">×{{ c.count }}</span>
-      </span>
+      <component
+        v-if="c.render"
+        :is="c.render"
+        v-bind="c.renderProps"
+        class="ds-cand__custom"
+      />
+      <template v-else>
+        <span class="ds-cand__main">
+          <span class="ds-cand__name">{{ c.label }}</span>
+          <span v-if="c.sub" class="ds-cand__sub">{{ c.sub }}</span>
+        </span>
+        <span class="ds-cand__meta">
+          <span v-if="c.tag" class="ds-cand__tag">{{ c.tag }}</span>
+          <span v-if="c.note" class="ds-cand__note">{{ c.note }}</span>
+          <span v-if="c.count" class="ds-cand__count">×{{ c.count }}</span>
+        </span>
+      </template>
     </div>
   </div>
 </template>

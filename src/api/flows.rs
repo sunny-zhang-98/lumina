@@ -75,24 +75,36 @@ pub async fn submit_input(
 }
 
 #[derive(Deserialize)]
-pub struct EnterBody {
+pub struct SceneOpBody {
     pub session_id: String,
-    pub scene: String,
+    /// push / pop / replace / reset
+    pub op: crate::flow::SceneOp,
+    /// `pop` 不需要；其余三种必填
+    #[serde(default)]
+    pub scene: Option<String>,
 }
 
-/// POST /api/flows/enter —— 人从导航选择进入某个 scene。
-pub async fn enter_scene(
+/// POST /api/flows/scene —— 场景栈操作。
+///
+/// 请求体 `{ session_id, op: push|pop|replace|reset, scene? }`。
+/// `scene` 只有 `pop` 不需要。返回改完后的栈（栈顶 = 当前场景）。
+pub async fn scene_op(
     State(state): State<Arc<AppState>>,
-    Json(body): Json<EnterBody>,
+    Json(body): Json<SceneOpBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let session_id = Uuid::parse_str(&body.session_id).map_err(|_| bad("invalid session_id"))?;
-    let engine = state.flow_engine.clone();
-    tokio::spawn(async move {
-        if let Err(e) = engine.enter_scene(&state, session_id, &body.scene).await {
-            eprintln!("⚠️ [flow] 进入 scene {session_id}/{} 失败: {e}", body.scene);
-        }
-    });
-    Ok(Json(serde_json::json!({ "ok": true })))
+    state
+        .flow_engine
+        .scene_op(&state, session_id, body.op, body.scene.as_deref())
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+
+    let stack = state.runs.live(&session_id, &state).await.scene_stack();
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "scene_stack": stack,
+        "scene": stack.last(),
+    })))
 }
 
 /// GET /api/flows/state/{session_id} —— 当前 scene + 节点 + 出口卡片。
@@ -197,8 +209,15 @@ pub async fn flow_state(
             }));
         }
     }
+    let scene_stack = state
+        .runs
+        .sessions
+        .get(session_id)
+        .map(|l| l.scene_stack())
+        .unwrap_or_else(|| vec![scene.clone()]);
     Ok(Json(serde_json::json!({
         "scene": scene,
+        "scene_stack": scene_stack,
         "current_step": step,
         "choices": choices,
         "history": history,

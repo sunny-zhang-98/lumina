@@ -200,9 +200,14 @@ pub struct ToolContext {
 }
 
 impl ToolContext {
-    /// 当前所在场景名。没定位到返回 `None`。
+    /// 当前所在场景名（栈顶）。没定位到返回 `None`。
     pub fn scene(&self) -> Option<String> {
         self.live.scene()
+    }
+
+    /// 场景栈（底 → 顶）。空 = 没定位到场景。
+    pub fn scene_stack(&self) -> Vec<String> {
+        self.live.scene_stack()
     }
 }
 

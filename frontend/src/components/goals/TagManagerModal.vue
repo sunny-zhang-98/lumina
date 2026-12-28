@@ -83,7 +83,7 @@ defineExpose({ open })
         <button
           v-if="unusedCount"
           type="button"
-          class="btn btn-sm btn-ghost"
+          class="ds-btn ds-btn--sm ds-btn--ghost"
           @click="removeAllUnused"
         >清空未使用</button>
       </div>
@@ -111,7 +111,7 @@ defineExpose({ open })
 
     <template #footer>
       <div class="modal-footer">
-        <button type="button" class="btn btn-ghost" @click="visible = false">关闭</button>
+        <button type="button" class="ds-btn ds-btn--ghost" @click="visible = false">关闭</button>
       </div>
     </template>
   </ElDialog>

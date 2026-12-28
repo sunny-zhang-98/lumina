@@ -157,7 +157,7 @@ const dialogVisible = computed({
       <div class="modal-header">
         <h2><Icon name="plugin" :size="16" /> 外部插件</h2>
         <div class="modal-header-actions">
-          <button class="btn" :disabled="pluginsLoading" @click="emit('refresh')">
+          <button class="ds-btn" :disabled="pluginsLoading" @click="emit('refresh')">
             {{ pluginsLoading ? '刷新中…' : '刷新' }}
           </button>
         </div>

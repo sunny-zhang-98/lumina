@@ -10,6 +10,7 @@ import CapitalsView from '../views/experience/CapitalsView.vue'
 import InstructionsView from '../views/InstructionsView.vue'
 import ProvidersView from '../views/ProvidersView.vue'
 import SopsView from '../views/SopsView.vue'
+import UIKitView from '../views/UIKitView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -28,6 +29,12 @@ const router = createRouter({
       path: '/sops',
       name: 'sops',
       component: SopsView,
+    },
+    {
+      // UI 规范演示页：刻意不加入导航，只能手输 URL 访问。
+      path: '/dev/ui-kit',
+      name: 'dev-ui-kit',
+      component: UIKitView,
     },
     {
       path: '/settings/providers',

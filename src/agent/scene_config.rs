@@ -19,20 +19,38 @@ use crate::sop::PolicyKind;
 use crate::AppState;
 use std::collections::HashMap;
 
-/// 从 SOP 的某个 scene 构造运行时配置。
+/// 从 SOP 的某个场景构造运行时配置。
 ///
 /// scene 的能力 = 继承展开后的工具引用 + 策略引用。
 /// system_prompt 只含 SOP 自身的人格，不含场景 persona。
-pub(crate) fn build(state: &AppState, name: &str, scene_name: &str) -> Option<crate::models::agent_types::SopConfig> {
+///
+/// 等价于把「栈」当作一次隐式的 `extends` 展开：栈底先，栈顶后。
+pub(crate) fn build(
+    state: &AppState,
+    name: &str,
+    scene: &str,
+) -> Option<crate::models::agent_types::SopConfig> {
+    build_stack(state, name, &[scene.to_string()])
+}
+
+/// 场景栈版本：栈上每个场景的能力叠加（底 → 顶，同名工具上层覆盖）。
+///
+/// `stack` 为空 = 没有场景能力（只剩 SOP 级的东西）。
+pub(crate) fn build_stack(
+    state: &AppState,
+    name: &str,
+    stack: &[String],
+) -> Option<crate::models::agent_types::SopConfig> {
     use crate::models::agent_types::SopConfig;
 
     let sop = state.sops.get(name)?;
-    let scene = sop.scene(scene_name)?;
+    let scenes = sop.scenes_map();
+    let cap = crate::sop::scene_stack::merge_scene_stack(stack, &scenes);
 
     let system_prompt = sop.spec.prompt.layout.clone();
 
     let mut tool_auto_run: HashMap<String, bool> = HashMap::new();
-    for (tool, grant) in &scene.capability.tools {
+    for (tool, grant) in &cap.tools {
         tool_auto_run.insert(tool.clone(), grant.auto_run);
     }
 
@@ -95,13 +113,13 @@ pub(crate) fn build(state: &AppState, name: &str, scene_name: &str) -> Option<cr
     }
 
     // 场景直接引用的策略（blacklist / whitelist）
-    for pname in &scene.capability.policies {
+    for pname in &cap.policies {
         if let Some(def) = sop.policies.get(pname) {
             policy_to_chain(pname, def, &mut tool_policies);
         }
     }
     // 工具绑定的策略（blacklist / whitelist）
-    for grant in scene.capability.tools.values() {
+    for grant in cap.tools.values() {
         for pname in &grant.policies {
             if let Some(def) = sop.policies.get(pname) {
                 policy_to_chain(pname, def, &mut tool_policies);

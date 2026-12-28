@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, provide, ref, watch,  } from 'vue'
+import {computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, watch,  } from 'vue'
+
+// KeepAlive 靠组件 name 匹配（App.vue 里 `<KeepAlive include="ChatView">`）。
+defineOptions({ name: 'ChatView' })
 import {useRoute, useRouter} from 'vue-router'
 import {
   fetchProviders,
@@ -10,7 +13,7 @@ import {
   type SopItem,
 } from '@/api/chat'
 import { toUiMessages } from '@/utils/messageShape'
-import { useFlowEditor } from '@/composables/useFlowEditor'
+import { useFlowStore } from '@/stores/flow'
 import { useChatSession } from '@/stores/session'
 import { startAgentLink, stopAgentLink } from '@/composables/agentLink'
 import { usePlugins } from '@/composables/usePlugins'
@@ -277,6 +280,18 @@ onMounted(async () => {
   await restoreFromUrl()
 })
 
+/**
+ * 被 KeepAlive 保留后，切回来时 `onMounted` 不会再跑。
+ *
+ * 但 URL 可能已经变了（别处点了个会话链接跳回来），所以要按 URL 再对齐一次。
+ * 只有 URL 里的 session 和当前不同才动作 —— 否则每次切回来都重拉一遍，
+ * 白闪一下。
+ */
+onActivated(async () => {
+  const sid = queryValue('session')
+  if (sid && sid !== session.id) await restoreFromUrl()
+})
+
 // ── 会话级开关：改完立刻 PATCH ──
 
 // 会话 id 变了就同步 URL —— 同上，必须在解构出 `session.id` 之后再 watch。
@@ -317,8 +332,9 @@ function handleSessionDeleted(sid: string): void {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-/** 流程：弹窗与运行态都在 useFlowEditor 里，这里只接线。 */
-const flow = useFlowEditor({
+/** 流程：弹窗与运行态都在 flow store 里，这里只把依赖接上。 */
+const flow = useFlowStore()
+flow.init({
   sessionId: () => session.id,
   syncLiveMode: sid => { void session.syncLiveMode(sid) },
 })
@@ -326,22 +342,36 @@ const flow = useFlowEditor({
 /** 全局快捷键：判定规则在 useCommands 里，裸字母只在非输入框时生效。 */
 const { register: registerCommands, holdScope, available: availableCommands } = useCommands()
 
+/**
+ * 本页是否「当前在台上」。KeepAlive 保留了组件，`onScopeDispose` 不会触发，
+ * 注册的命令（`s` / `y` / `n` …）不判这一条就会在别的页面里照样响应。
+ */
+const activated = ref(true)
+onActivated(() => {
+  activated.value = true
+  flow.pageActive = true
+})
+onDeactivated(() => {
+  activated.value = false
+  flow.pageActive = false
+})
+
 registerCommands(
   cmd('chat.approve', ['y'], 'chat', '批准这次工具调用')(
-    () => firstPending.value !== null,
+    () => activated.value && firstPending.value !== null,
     () => {
       const pending = firstPending.value
       if (pending) handleApprove(pending.toolId, pending.messageId)
     },
   ),
   cmd('chat.deny', ['n'], 'chat', '拒绝这次工具调用')(
-    () => firstPending.value !== null,
+    () => activated.value && firstPending.value !== null,
     () => {
       const pending = firstPending.value
       if (pending) denyTool(pending.messageId, pending.toolId)
     },
   ),
-  cmd('chat.sessions', ['s'], 'chat', '会话列表')(() => true, () => {
+  cmd('chat.sessions', ['s'], 'chat', '会话列表')(() => activated.value, () => {
     showSessions.value = true
   }),
   {
@@ -374,7 +404,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  // 关连接退订阅：否则组件销毁后事件还会投给失效闭包（flow_state 在 useFlowEditor 里）。
+  // 关连接退订阅：否则组件销毁后事件还会投给失效闭包（flow_state 在 flow store 里）。
   stopAgentLink()
 })
 

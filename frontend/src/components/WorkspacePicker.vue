@@ -189,7 +189,7 @@ watch(open, (v) => { if (!v) error.value = '' })
 
         <div class="ws-foot">
           <span class="ws-current" :title="listing?.path">{{ listing?.path }}</span>
-          <button class="btn btn-primary" :disabled="!listing" @click="listing && choose(listing.path)">
+          <button class="ds-btn ds-btn--primary" :disabled="!listing" @click="listing && choose(listing.path)">
             用这个目录
           </button>
         </div>

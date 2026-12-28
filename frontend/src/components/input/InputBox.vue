@@ -17,6 +17,7 @@ import type {
   ToolSuggestion,
 } from '@/composables/quickSelectTypes'
 import { useCompletionStack } from '@/composables/useCompletionStack'
+import { useFlowStore } from '@/stores/flow'
 
 const props = defineProps<{
   /** 当前文本（受控） */
@@ -68,20 +69,27 @@ const emit = defineEmits<{
   pickInstruction: [x: Instruction]
   pickTool: [t: ToolSuggestion]
   pickSlash: [s: SlashItem]
-  pickScene: [sceneName: string, label: string]
+  pickScene: [op: 'push' | 'replace' | 'reset', sceneName: string, label: string]
+  /** 场景栈弹出（`<<`） */
+  popScene: []
   pickSend: [content: string]
   setInput: [text: string]
 }>()
 
 // ── 补全（输入模式的一部分，归输入框管）──────────────────────────────────────
 
+// 场景栈直接读 flow store，不走 props 透传。
+const flow = useFlowStore()
+
 const { completion } = useCompletionStack({
   currentStepId: () => props.currentStepId,
   sopName: () => props.sopName,
+  sceneStack: () => flow.flowState?.scene_stack ?? [],
   onPickInstruction: x => emit('pickInstruction', x),
   onPickTool: t => emit('pickTool', t),
   onPickSlash: s => emit('pickSlash', s),
-  onPickScene: (sceneName, label) => emit('pickScene', sceneName, label),
+  onPickScene: (op, sceneName, label) => emit('pickScene', op, sceneName, label),
+  onPopScene: () => emit('popScene'),
   onPickSend: content => emit('pickSend', content),
   setInput: text => emit('setInput', text),
   onLine: text => emit('setInput', text),

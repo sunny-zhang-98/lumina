@@ -25,6 +25,8 @@ const providers = computed(() => session.providers)
 
 const emit = defineEmits<{
   saved: [sopName: string]
+  /** 点了「删除」并确认 —— 真删由外层做（列表、tab、选中项都归它管）。 */
+  deleted: [sopName: string]
 }>()
 
 const mode = ref<'edit' | 'create'>(props.mode ?? 'edit')
@@ -107,6 +109,12 @@ const canSave = computed(() => {
   if (isCreate.value) return name.value.trim().length > 0
   return !!baseDetail.value
 })
+
+/** 删除：确认后只 emit，真删（调接口 + 刷新列表）由外层做。 */
+function askDelete(): void {
+  if (!sopName.value) return
+  emit('deleted', sopName.value)
+}
 
 async function save(): Promise<void> {
   saving.value = true
@@ -257,7 +265,13 @@ async function save(): Promise<void> {
     </div>
 
     <div class="rs-foot">
-      <button class="btn btn-primary" :disabled="!canSave" @click="save">
+      <button
+        v-if="!isCreate"
+        class="ds-btn ds-btn--danger"
+        :disabled="!sopName"
+        @click="askDelete"
+      >删除</button>
+      <button class="ds-btn ds-btn--primary" :disabled="!canSave" @click="save">
         {{ saving ? (isCreate ? '创建中…' : '保存中…') : isCreate ? '创建' : '保存' }}
       </button>
     </div>

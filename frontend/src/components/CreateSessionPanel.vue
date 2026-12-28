@@ -181,7 +181,7 @@ async function remove(s: SopItem): Promise<void> {
       <span class="cp-picked">
         {{ picked ? `已选：${label(picked)}` : '请先选一个 SOP' }}
       </span>
-      <button class="btn btn-primary" :disabled="!canCreate" @click="submit">
+      <button class="ds-btn ds-btn--primary" :disabled="!canCreate" @click="submit">
         {{ creating ? '创建中…' : '创建会话' }}
       </button>
     </footer>

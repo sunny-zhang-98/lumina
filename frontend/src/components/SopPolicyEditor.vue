@@ -168,8 +168,8 @@ async function remove(): Promise<void> {
     <LuaEditor v-model="form.script" />
 
     <div class="ops">
-      <button type="button" class="btn primary" @click="save">保存脚本</button>
-      <button v-if="!isNew" type="button" class="btn danger" @click="remove">删除策略</button>
+      <button type="button" class="ds-btn ds-btn--primary ds-btn--sm" @click="save">保存脚本</button>
+      <button v-if="!isNew" type="button" class="ds-btn ds-btn--danger ds-btn--sm" @click="remove">删除策略</button>
     </div>
 
     <div class="sec-title">
@@ -184,8 +184,8 @@ async function remove(): Promise<void> {
       @add="addCase"
     />
     <div class="case-actions">
-      <button type="button" class="btn" @click="picking = true">＋ 从历史挑</button>
-      <button type="button" class="btn" @click="addCase">＋ 加一条</button>
+      <button type="button" class="ds-btn ds-btn--sm" @click="picking = true">＋ 从历史挑</button>
+      <button type="button" class="ds-btn ds-btn--sm" @click="addCase">＋ 加一条</button>
     </div>
     <PolicyCasePicker
       v-model="picking"
@@ -255,25 +255,6 @@ async function remove(): Promise<void> {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-}
-.btn {
-  padding: 6px 12px;
-  border: 1px solid var(--ds-border-strong);
-  border-radius: var(--ds-r-sm);
-  background: var(--ds-surface);
-  color: var(--ds-text);
-  font-size: 0.8rem;
-  font-family: inherit;
-  cursor: pointer;
-}
-.btn.primary {
-  border-color: var(--ds-primary);
-  background: var(--ds-primary);
-  color: #fff;
-}
-.btn.danger {
-  border-color: var(--ds-danger-border, var(--ds-danger));
-  color: var(--ds-danger);
 }
 .sec-title {
   font-size: 12px;

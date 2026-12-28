@@ -15,7 +15,7 @@
  * 有两件事发生在「会话加载完之后」，但它们的实现不在这个文件里：
  * 滚动位置（`useChatScroll`）、工具预览兜底（`ChatView` 的 `refetchPreviews`）。
  * 所以它们以回调的形式从外面传进来（`init(deps)`，由 `ChatView` 挂载时调一次），
- * 而不是在这里 import —— 那样会绕成环（`useFlowEditor` 又依赖 id）。
+ * 而不是在这里 import —— 那样会绕成环（`useFlowStore` 又依赖 id）。
  *
  * ## 谁写什么
  *

@@ -29,7 +29,14 @@ register(
   <div class="app-shell">
     <GlobalNav />
     <div class="app-content">
-      <RouterView />
+      <!-- 对话页切走不销毁（KeepAlive）：来回跳 /sops、/instructions 不重连 WS、
+           不重新拉工具和 SOP 列表、滚动位置和输入框内容都留着。
+           名单只含 ChatView，别的页面照旧销毁。 -->
+      <RouterView v-slot="{ Component }">
+        <KeepAlive include="ChatView">
+          <component :is="Component" />
+        </KeepAlive>
+      </RouterView>
     </div>
   </div>
 

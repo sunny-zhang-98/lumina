@@ -43,9 +43,9 @@ const oneLine = (v: unknown): string => JSON.stringify(v)
       >
         <option v-for="o in options" :key="o" :value="o">{{ o }}</option>
       </select>
-      <button class="btn btn-ghost del" title="删除用例" @click="emit('remove', i)">✕</button>
+      <button class="ds-btn ds-btn--ghost ds-btn--xs del" title="删除用例" @click="emit('remove', i)">✕</button>
     </div>
-    <button type="button" class="btn add" @click="emit('add')">＋ 加一条用例</button>
+    <button type="button" class="ds-btn ds-btn--xs add" @click="emit('add')">＋ 加一条用例</button>
   </div>
 </template>
 
@@ -83,19 +83,6 @@ const oneLine = (v: unknown): string => JSON.stringify(v)
   border-radius: var(--ds-r-sm);
   background: var(--ds-surface);
   color: var(--ds-text);
-}
-.btn {
-  padding: 3px 8px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-sm);
-  background: var(--ds-surface);
-  color: var(--ds-text);
-  font-size: 12px;
-  cursor: pointer;
-}
-.btn-ghost {
-  border-color: transparent;
-  background: transparent;
 }
 .del {
   color: var(--ds-danger);

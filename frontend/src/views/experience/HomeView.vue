@@ -68,9 +68,9 @@ onMounted(reload)
   </div>
 
   <div class="quick-actions">
-    <RouterLink to="/experience/ideas" class="btn btn-primary">＋ 新灵感</RouterLink>
-    <button class="btn btn-primary" @click="goalModal?.open()">＋ 新目标</button>
-    <button class="btn btn-primary" @click="conclusionModal?.open()">＋ 添加结论</button>
+    <RouterLink to="/experience/ideas" class="ds-btn ds-btn--primary">＋ 新灵感</RouterLink>
+    <button class="ds-btn ds-btn--primary" @click="goalModal?.open()">＋ 新目标</button>
+    <button class="ds-btn ds-btn--primary" @click="conclusionModal?.open()">＋ 添加结论</button>
   </div>
 
   <div class="two-col">

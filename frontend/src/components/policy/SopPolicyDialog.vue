@@ -234,7 +234,7 @@ function confirmAll(): void {
           危险检测全局生效；黑名单 / 白名单按工具绑定。策略存在 <code>policies/</code> 里，用名字标识。
         </p>
       </div>
-      <button type="button" class="btn" @click="emit('close')">收起</button>
+      <button type="button" class="ds-btn ds-btn--sm" @click="emit('close')">收起</button>
     </div>
 
     <div class="body">
@@ -290,8 +290,8 @@ function confirmAll(): void {
           <input v-model="newName" class="ipt" placeholder="策略名（也是唯一标识，不能重复）" />
           <LuaEditor v-model="draft" />
           <div class="ops">
-            <button type="button" class="btn primary" @click="createOne">＋ 创建</button>
-            <button type="button" class="btn" @click="creating = false">取消</button>
+            <button type="button" class="ds-btn ds-btn--primary ds-btn--sm" @click="createOne">＋ 创建</button>
+            <button type="button" class="ds-btn ds-btn--sm" @click="creating = false">取消</button>
           </div>
         </template>
 
@@ -306,14 +306,14 @@ function confirmAll(): void {
           </div>
           <LuaEditor v-model="draft" />
           <div class="ops">
-            <button type="button" class="btn primary" @click="applyScript">写入草稿</button>
+            <button type="button" class="ds-btn ds-btn--primary ds-btn--sm" @click="applyScript">写入草稿</button>
             <button
               v-if="bindable"
               type="button"
-              class="btn"
+              class="ds-btn ds-btn--sm"
               @click="isBound(selName!) ? unlink(selName!) : link(selName!)"
             >{{ isBound(selName!) ? '从链里摘掉' : '挂到这个工具' }}</button>
-            <button type="button" class="btn danger" @click="remove">删除策略</button>
+            <button type="button" class="ds-btn ds-btn--danger ds-btn--sm" @click="remove">删除策略</button>
           </div>
         </template>
       </div>
@@ -322,8 +322,8 @@ function confirmAll(): void {
     <div class="ft">
       <span class="ft-hint">脚本改动即时落盘；绑定关系点「确定」生效</span>
       <div class="ft-ops">
-        <button type="button" class="btn" @click="emit('close')">取消</button>
-        <button type="button" class="btn primary" @click="confirmAll">确定</button>
+        <button type="button" class="ds-btn ds-btn--sm" @click="emit('close')">取消</button>
+        <button type="button" class="ds-btn ds-btn--primary ds-btn--sm" @click="confirmAll">确定</button>
       </div>
     </div>
   </div>
@@ -585,26 +585,7 @@ function confirmAll(): void {
   color: var(--ds-text-dim);
 }
 
-/* ── 按钮 / 底栏 ── */
-.btn {
-  padding: 6px 12px;
-  border: 1px solid var(--ds-border-strong);
-  border-radius: var(--ds-r-sm);
-  background: var(--ds-surface);
-  color: var(--ds-text);
-  font-size: 0.8rem;
-  font-family: inherit;
-  cursor: pointer;
-}
-.btn.primary {
-  border-color: var(--ds-primary);
-  background: var(--ds-primary);
-  color: #fff;
-}
-.btn.danger {
-  border-color: var(--ds-danger-border, var(--ds-danger));
-  color: var(--ds-danger);
-}
+/* ── 底栏 ── */
 .ft {
   display: flex;
   align-items: center;

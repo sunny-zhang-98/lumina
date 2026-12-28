@@ -95,7 +95,7 @@ const trustLabel = computed(
       <button
         @click="emit('send')"
         :disabled="session.isStreaming || !props.canSend"
-        class="btn btn-primary"
+        class="ds-btn ds-btn--primary"
         :title="props.sendLabel && props.sendLabel !== '发送'
           ? '当前节点不能对话：新建一个对话节点并进入'
           : '发送（Enter）'"
@@ -103,16 +103,16 @@ const trustLabel = computed(
       <button
         @click="emit('saveAsInstruction')"
         :disabled="session.isStreaming || !props.canSaveInstruction"
-        class="btn"
+        class="ds-btn"
         title="发送并把这个内容存为指令（Ctrl+Enter 是另一件事：接一个指令节点）"
       >存指令</button>
       <button
         @click="emit('resume')"
         :disabled="session.isStreaming || !session.id"
-        class="btn btn-accent"
+        class="ds-btn ds-btn--accent"
         title="不新增消息，让模型接着往下说"
       >继续</button>
-      <button v-if="session.isStreaming" @click="emit('stop')" class="btn btn-danger">停止</button>
+      <button v-if="session.isStreaming" @click="emit('stop')" class="ds-btn ds-btn--danger">停止</button>
     </div>
   </div>
 </template>

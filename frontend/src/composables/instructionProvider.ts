@@ -1,8 +1,8 @@
-// Provider：`#`（指令）。选中只**进入指令模式**，不填输入框、不计次 ——
+// 命令：`#`（指令）。选中只**进入指令模式**，不填输入框、不计次 ——
 // 真正的「发」在指令模式里按 Enter（见 `useInputMode` / `ControlPanel`）。
 
 import { suggestInstructions, type Instruction } from '../api/instructions'
-import type { Candidate, CompletionLayer, CompletionProvider } from './useCompletion'
+import type { Candidate, CompletionLayer, InputCommand } from './useCompletion'
 
 const MAX_CANDIDATES = 50
 
@@ -22,14 +22,15 @@ function toCandidate(x: Instruction, i: number): Candidate {
   }
 }
 
-export function instructionProvider(deps: Deps): CompletionProvider {
+export function instructionCommand(deps: Deps): InputCommand {
   return {
-    trigger: '#',
+    prefix: '#',
+    zh: '指令',
     layer(): CompletionLayer {
       return {
         key: '指令',
-        load: async (q: string) => {
-          const list = await suggestInstructions(q, MAX_CANDIDATES)
+        load: async (args: string) => {
+          const list = await suggestInstructions(args, MAX_CANDIDATES)
           return list.map(toCandidate)
         },
         onPick(item) {

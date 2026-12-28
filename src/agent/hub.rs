@@ -225,11 +225,11 @@ pub struct SessionLive {
     /// 与 `model_id` 同一套写法：loop 里每次用到时现读，绝不缓存到入口。
     /// 这样用户在界面上改完目录，下一次工具调用立即就在新目录里干活。
     pub workspace_root: std::sync::RwLock<Option<String>>,
-    /// 当前所在 scene 名（按最后一次进入/推进反查得到）。`None` = 没定位到。
+    /// 当前所在场景栈（底 → 顶）。栈顶 = 当前场景。空 = 没定位到。
     ///
-    /// 只是为了让 `flow.get_scene` 报得出「我在哪个场景」，能力表本身仍由
-    /// 每轮的 `sop_config` 现算（不在这里缓存）。
-    pub scene: std::sync::RwLock<Option<String>>,
+    /// 只是为了让 `flow.get_scene` 报得出「我在哪几层场景里」，能力表本身仍由
+    /// 每轮的 `sop_config` 现算（不在这里缓存）—— 按整个栈叠加。
+    pub scene_stack: std::sync::RwLock<Vec<String>>,
     /// 进行中的对话，同会话最多一个。
     pub run: Mutex<Option<Arc<Run>>>,
     /// 流程推进锁：`next` 的「读位置 → 校验 → 写位置」必须串行。
@@ -248,7 +248,7 @@ impl SessionLive {
             model_id: std::sync::RwLock::new(None),
             sop_name: std::sync::RwLock::new(None),
             workspace_root: std::sync::RwLock::new(None),
-            scene: std::sync::RwLock::new(None),
+            scene_stack: std::sync::RwLock::new(Vec::new()),
             run: Mutex::new(None),
             flow_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -277,8 +277,8 @@ impl SessionLive {
         *self.sop_name.write().unwrap() = sop_name.clone();
         *self.workspace_root.write().unwrap() = workspace_root;
 
-        // 当前场景：按 `step_id` 反查。空场景没有节点 → 留在 `None`，
-        // 等 `broadcast` / `enter_scene` 写进去（那时才知道 scene）。
+        // 当前场景：按 `step_id` 反查。空场景没有节点 → 栈留空，
+        // 等 `broadcast` / 进场景操作写进去（那时才知道 scene）。
         let scene = match (&sop_name, &row) {
             (Some(name), Some(r)) => r.step_id.and_then(|id| {
                 state
@@ -288,7 +288,7 @@ impl SessionLive {
             }),
             _ => None,
         };
-        *self.scene.write().unwrap() = scene;
+        *self.scene_stack.write().unwrap() = scene.into_iter().collect();
     }
 
     pub fn thinking(&self) -> bool {
@@ -300,14 +300,24 @@ impl SessionLive {
         self.workspace_root.read().unwrap().clone()
     }
 
-    /// 当前所在 scene 名。没定位到返回 `None`。
+    /// 当前所在 scene 名（栈顶）。没定位到返回 `None`。
     pub fn scene(&self) -> Option<String> {
-        self.scene.read().unwrap().clone()
+        self.scene_stack.read().unwrap().last().cloned()
     }
 
-    /// 记下当前 scene 名。**唯一写入口**。
+    /// 场景栈（底 → 顶）。
+    pub fn scene_stack(&self) -> Vec<String> {
+        self.scene_stack.read().unwrap().clone()
+    }
+
+    /// 重设场景栈（底 → 顶）。**唯一写入口**。
+    pub fn set_scene_stack(&self, stack: Vec<String>) {
+        *self.scene_stack.write().unwrap() = stack;
+    }
+
+    /// 单场景版本：把栈重置成 `[scene]`（旧语义：切到某场景）。
     pub fn set_scene(&self, scene: Option<String>) {
-        *self.scene.write().unwrap() = scene;
+        *self.scene_stack.write().unwrap() = scene.into_iter().collect();
     }
 }
 

@@ -257,8 +257,8 @@ defineExpose({ open })
     </div>
 
     <template #footer>
-      <button type="button" class="btn btn-ghost" @click="visible = false">取消</button>
-      <button type="button" class="btn btn-primary" :disabled="saving" @click="save">
+      <button type="button" class="ds-btn ds-btn--ghost" @click="visible = false">取消</button>
+      <button type="button" class="ds-btn ds-btn--primary" :disabled="saving" @click="save">
         {{ saving ? '保存中…' : '保存' }}
       </button>
     </template>

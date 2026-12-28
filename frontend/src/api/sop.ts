@@ -33,6 +33,8 @@ export interface SceneSpec {
   persona?: { layout: string } | null
   /** 继承的其他场景名。 */
   extends: string[]
+  /** 只作父场景用：能被继承，不能入栈。 */
+  inherit_only?: boolean
   /** 从继承结果里删掉的名字。 */
   remove: string[]
   tools: Record<string, ToolGrant>
@@ -42,11 +44,21 @@ export interface SceneSpec {
   steps: SceneStep[]
 }
 
+export interface SceneStepMeta {
+  id: string
+  title: string
+  type: StepType
+}
+
 export interface SceneMeta {
   name: string
   title: string | null
   node_count: number
   is_entry: boolean
+  /** 只作父场景用：能被 extends 继承，但不能入栈。 */
+  inherit_only: boolean
+  /** 场景里的流链（按 steps 顺序）。 */
+  chain: SceneStepMeta[]
 }
 
 

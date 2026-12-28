@@ -81,7 +81,7 @@ watch(filterTag, load)
 <template>
   <div class="page-header">
     <h1>结论</h1>
-    <button class="btn btn-primary" @click="openNew">＋ 添加结论</button>
+    <button class="ds-btn ds-btn--primary" @click="openNew">＋ 添加结论</button>
   </div>
 
   <form class="filter-bar" @submit.prevent="load">
@@ -95,8 +95,8 @@ watch(filterTag, load)
       <el-option label="全部标签" value="" />
       <el-option v-for="t in tags" :key="t" :label="t" :value="t" />
     </el-select>
-    <button type="button" class="btn btn-sm" @click="load">筛选</button>
-    <button v-if="hasFilter" type="button" class="btn btn-sm btn-ghost" @click="clearFilter">
+    <button type="button" class="ds-btn ds-btn--sm" @click="load">筛选</button>
+    <button v-if="hasFilter" type="button" class="ds-btn ds-btn--sm ds-btn--ghost" @click="clearFilter">
       清除
     </button>
   </form>

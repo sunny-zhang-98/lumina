@@ -128,12 +128,12 @@ defineExpose({ onKeydown })
                 placeholder="拒绝理由（可选）..."
                 @keydown.enter="submitDeny"
               />
-              <button class="btn btn-danger" @click="submitDeny">确认拒绝</button>
-              <button class="btn" @click="denying = false; reason = ''">取消</button>
+              <button class="ds-btn ds-btn--danger" @click="submitDeny">确认拒绝</button>
+              <button class="ds-btn" @click="denying = false; reason = ''">取消</button>
             </template>
             <template v-else>
-              <button class="btn btn-success" @click="emit('approve')"><Icon name="checkCircle" :size="13" /> 确认执行</button>
-              <button class="btn btn-warning" @click="denying = true"><Icon name="closeCircle" :size="13" /> 拒绝</button>
+              <button class="ds-btn ds-btn--success" @click="emit('approve')"><Icon name="checkCircle" :size="13" /> 确认执行</button>
+              <button class="ds-btn ds-btn--warning" @click="denying = true"><Icon name="closeCircle" :size="13" /> 拒绝</button>
             </template>
           </div>
         </div>

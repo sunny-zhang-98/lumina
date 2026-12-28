@@ -11,6 +11,8 @@ defineProps<{
   /** `>`：已选的 scene */
   sceneName?: string
   sceneLabel?: string
+  /** 栈操作种类：push / replace / reset（缺省 push） */
+  sceneOp?: 'push' | 'replace' | 'reset'
   /** send_command：要发的指令正文 */
   title?: string
   busy: boolean
@@ -29,7 +31,11 @@ const emit = defineEmits<{
   </div>
 
   <div v-if="kind === 'enter_scene'" class="mode-line">
-    {{ sceneName ? `跳转到：${sceneLabel ?? sceneName}` : '请选择情景模式' }}
+    <template v-if="sceneName">
+      {{ sceneOp === 'reset' ? '重置栈并进入：' : sceneOp === 'replace' ? '替换栈顶：' : '压入栈：' }}
+      {{ sceneLabel ?? sceneName }}
+    </template>
+    <template v-else>请选择情景模式</template>
   </div>
 
   <div v-if="kind === 'send_command'" class="title-line">

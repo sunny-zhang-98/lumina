@@ -5,7 +5,7 @@
 //! 反过来「以为是免确认，直接就把危险操作发出去了」。
 //!
 //! 两种触发方式：
-//! - 流程 `enter_scene` 切完场景后，主动播一条调用对（见 `FlowEngine::enter_scene`）；
+//! - 流程 `scene_op` 切完场景后，主动播一条调用对（见 `FlowEngine::scene_op`）；
 //! - 模型自己随时调。
 //!
 //! 数据来自 `ToolContext`：场景名取 `SessionLive.scene`，能力表取本轮裁决用的
@@ -47,7 +47,8 @@ impl Tool for FlowGetScene {
     }
 
     async fn execute_with(&self, _input: Value, ctx: &ToolContext) -> Result<ToolOutcome, String> {
-        let Some(scene) = ctx.scene() else {
+        let stack = ctx.scene_stack();
+        let Some(scene) = stack.last().cloned() else {
             return Ok(ToolOutcome::text(
                 "当前会话没有所在场景：除直接授权的工具外，其余工具一律不可用。".to_string(),
             ));
@@ -70,6 +71,9 @@ impl Tool for FlowGetScene {
         ask.sort_unstable();
 
         let mut out = format!("当前场景：{scene}\n");
+        if stack.len() > 1 {
+            out.push_str(&format!("场景栈（底 → 顶）：{}\n", stack.join(" ← ")));
+        }
         out.push_str(&format!(
             "免确认（{} 个）：{}\n",
             auto.len(),

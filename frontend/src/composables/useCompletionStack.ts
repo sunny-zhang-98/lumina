@@ -1,24 +1,28 @@
-// 补全的装配点：状态机 + 三个 Provider，一起建好返回。
+// 补全的装配点：状态机 + 全部命令，一起建好返回。
 //
-// 现在 Provider 的 `onPick` 只**进模式**（`useInputMode`），不再自己执行 ——
+// 命令的 `onPick` 只**进模式**（`useInputMode`），不自己执行 ——
 // 「发」在 `ControlPanel` 里按 Enter，走 `useQuickForm.submit`。
 
 import { useCompletion } from './useCompletion'
-import { instructionProvider } from './instructionProvider'
-import { toolProvider } from './toolProvider'
-import { slashProvider, sceneProvider } from './slashProvider'
+import { instructionCommand } from './instructionProvider'
+import { toolCommand } from './toolProvider'
+import { slashCommand, sceneCommands, popCommand } from './slashProvider'
 import type { Instruction } from '@/api/instructions'
 import type { ToolSuggestion } from '@/api/quickActions'
-import type { SlashItem } from './slashProvider'
+import type { SceneOp, SlashItem } from './slashProvider'
 
 export interface CompletionStackDeps {
   currentStepId: () => string | null
   sopName: () => string | null
+  /** 场景栈（底 → 顶）。`<<` 判断能不能弹、弹到哪。 */
+  sceneStack: () => string[]
   onPickInstruction: (x: Instruction) => void
   onPickTool: (t: ToolSuggestion) => void
   onPickSlash: (s: SlashItem) => void
-  /** `>` 选中一个 scene */
-  onPickScene: (sceneName: string, label: string) => void
+  /** 场景栈：`>` replace / `>>` push / `>|` reset */
+  onPickScene: (op: SceneOp, sceneName: string, label: string) => void
+  /** `<<`：直接弹出栈顶 */
+  onPopScene: () => void
   /** `/send_command` 选中一条已存指令 */
   onPickSend?: (content: string) => void
   /** 选中后把整行写回输入框 */
@@ -30,24 +34,26 @@ export interface CompletionStackDeps {
 export function useCompletionStack(deps: CompletionStackDeps) {
   const completion = useCompletion({ onLine: deps.onLine })
 
-  completion.register(instructionProvider({ onPickInstruction: deps.onPickInstruction }))
-  completion.register(toolProvider({
-    currentStepId: deps.currentStepId,
-    onPickTool: deps.onPickTool,
-  }))
-  completion.register(slashProvider({
+  const sceneDeps = {
     sopName: deps.sopName,
+    sceneStack: deps.sceneStack,
     onPickNode: deps.onPickSlash,
     onPickScene: deps.onPickScene,
+    onPopScene: deps.onPopScene,
     onPickSend: deps.onPickSend,
     pushLayer: completion.pushLayer,
-  }))
-  completion.register(sceneProvider({
-    sopName: deps.sopName,
-    onPickNode: deps.onPickSlash,
-    onPickScene: deps.onPickScene,
-    pushLayer: completion.pushLayer,
-  }))
+  }
+
+  completion.register(instructionCommand({ onPickInstruction: deps.onPickInstruction }))
+  completion.register(
+    toolCommand({
+      currentStepId: deps.currentStepId,
+      onPickTool: deps.onPickTool,
+    }),
+  )
+  completion.register(slashCommand(sceneDeps))
+  for (const c of sceneCommands(sceneDeps)) completion.register(c)
+  completion.register(popCommand(sceneDeps))
 
   return { completion }
 }

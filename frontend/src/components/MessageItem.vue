@@ -617,7 +617,7 @@ function toggleAction(key: MessageAction): void {
           </template>
           <!-- 点按钮不该冒泡到卡的展开逻辑：否则「确认」一按就把卡设成展开了 -->
           <div v-if="block.approvalStatus === 'pending'" class="approval-actions" @click.stop>
-            <button class="btn btn-success" @click="emit('approve', block.id)">确认执行</button>
+            <button class="ds-btn ds-btn--success" @click="emit('approve', block.id)">确认执行</button>
             <template v-if="denyingToolId === block.id">
               <input
                 v-model="denyReason"
@@ -626,10 +626,10 @@ function toggleAction(key: MessageAction): void {
                 @keydown.enter="confirmDeny"
                 @keydown.escape="cancelDeny"
               />
-              <button class="btn btn-danger" @click="confirmDeny">确认拒绝</button>
-              <button class="btn" @click="cancelDeny">取消</button>
+              <button class="ds-btn ds-btn--danger" @click="confirmDeny">确认拒绝</button>
+              <button class="ds-btn" @click="cancelDeny">取消</button>
             </template>
-            <button v-else class="btn btn-warning" @click="startDeny(block.id)">拒绝</button>
+            <button v-else class="ds-btn ds-btn--warning" @click="startDeny(block.id)">拒绝</button>
           </div>
         </div>
 
@@ -704,7 +704,7 @@ function toggleAction(key: MessageAction): void {
                 : '本轮回复在没有任何结束标记的情况下中断了，已停下。'
             }}
           </span>
-          <button class="btn btn-accent" :disabled="session.isStreaming" @click="emit('continue')">
+          <button class="ds-btn ds-btn--accent" :disabled="session.isStreaming" @click="emit('continue')">
             继续
           </button>
         </div>

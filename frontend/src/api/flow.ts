@@ -291,8 +291,10 @@ export interface FlowChainNode {
 }
 
 export interface FlowRuntimeState {
-  /** 当前所在 scene 名。 */
+  /** 当前所在 scene 名（栈顶）。 */
   scene?: string
+  /** 场景栈（底 → 顶）。栈顶 = 当前场景。空的 = 没定位到。 */
+  scene_stack?: string[]
   /** 当前所在节点。没有 = 会话没绑 SOP 或 SOP 没有起点。 */
   current_step?: {
     id: string
@@ -358,11 +360,31 @@ export function submitFlowInput(sessionId: string, text: string): Promise<{ ok: 
   })
 }
 
-/** 主动进入某个 scene（顶栏 / 节点清单里跳场景）。 */
-export function enterScene(sessionId: string, scene: string): Promise<{ ok: boolean }> {
-  return req<{ ok: boolean }>('/api/flows/enter', {
+// ── 场景栈操作 ────────────────────────────────────────────────────────────
+//
+// 栈底 → 栈顶，栈顶 = 当前场景。能力 = 栈上各场景叠加。
+// 四种操作一个接口，只差 `op`；`pop` 不需要 `scene`。
+
+/** 场景栈操作种类。`>` replace / `>>` push / `>|` reset / `<<` pop。 */
+export type SceneOp = 'push' | 'pop' | 'replace' | 'reset'
+
+export interface SceneOpResult {
+  ok: boolean
+  /** 操作后的整条栈（底 → 顶） */
+  scene_stack?: string[]
+  /** 栈顶 = 当前场景 */
+  scene?: string | null
+}
+
+/** 场景栈操作。`scene` 只有 `pop` 可省。 */
+export function sceneOp(
+  sessionId: string,
+  op: SceneOp,
+  scene?: string,
+): Promise<SceneOpResult> {
+  return req<SceneOpResult>('/api/flows/scene', {
     method: 'POST',
-    body: JSON.stringify({ session_id: sessionId, scene }),
+    body: JSON.stringify({ session_id: sessionId, op, scene }),
   })
 }
 

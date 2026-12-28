@@ -82,8 +82,8 @@ function submit(): void {
         <select v-model="expect" class="sel">
           <option v-for="o in options" :key="o" :value="o">{{ o }}</option>
         </select>
-        <button type="button" class="btn" @click="visible = false">取消</button>
-        <button type="button" class="btn primary" :disabled="picked === null" @click="submit">
+        <button type="button" class="ds-btn ds-btn--sm" @click="visible = false">取消</button>
+        <button type="button" class="ds-btn ds-btn--primary ds-btn--sm" :disabled="picked === null" @click="submit">
           加入用例
         </button>
       </div>
@@ -144,23 +144,5 @@ function submit(): void {
   border-radius: var(--ds-r-sm);
   background: var(--ds-surface);
   color: var(--ds-text);
-}
-.btn {
-  padding: 5px 10px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-sm);
-  background: var(--ds-surface);
-  color: var(--ds-text);
-  font-size: 12px;
-  cursor: pointer;
-}
-.btn.primary {
-  border-color: var(--ds-primary, #4f8cff);
-  background: var(--ds-primary, #4f8cff);
-  color: #fff;
-}
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 </style>

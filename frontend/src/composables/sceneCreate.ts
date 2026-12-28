@@ -18,6 +18,8 @@ export interface NewSceneInput {
   policies?: string[]
   /** 继承的场景名 */
   extends?: string[]
+  /** 只作父场景用：能被继承，不能入栈 */
+  inherit_only?: boolean
 }
 
 /** 按输入 PUT 一份空场景。`expectHash` 传 null（新建）。 */
@@ -29,6 +31,7 @@ export async function confirmSceneCreate(sop: string, input: NewSceneInput): Pro
     title: input.title ?? null,
     persona: prompt ? { layout: prompt } : null,
     extends: input.extends ?? [],
+    inherit_only: input.inherit_only ?? false,
     remove: [],
     tools: input.tools ?? {},
     policies: input.policies ?? [],

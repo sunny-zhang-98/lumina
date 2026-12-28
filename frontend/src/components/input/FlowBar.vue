@@ -3,22 +3,21 @@
  * 流程条：运行时头顶一行显示「进行中 + 当前节点」，后面紧跟下游卡片（流待选）；
  * 否则只留入口（编辑流程）。属于输入模式的一部分。
  *
- * 流程状态不用 props 传 —— 直接读 `useFlowEditor()` 的单例（ChatView 建的），
- * 少一层透传。
+ * 流程状态不用 props 传 —— 直接读 `useFlowStore()`，少一层透传。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { getFlowEditor } from '@/composables/useFlowEditor'
+import { useFlowStore } from '@/stores/flow'
 import { useChatSession } from '@/stores/session'
 import SceneDialog from '@/components/flow/SceneDialog.vue'
-import type { FlowChainNode, StepType } from '@/api/flow'
+import FlowChain from '@/components/flow/FlowChain.vue'
 
 defineProps<{
   /** 当前会话 id（null = 还没建，整条不渲染） */
   sessionId: string | null
 }>()
 
-// 单例由上层（ChatView）创建，这里只读。
-const flow = getFlowEditor()!
+// 流程状态在 store 里，任何组件直接读。
+const flow = useFlowStore()
 const session = useChatSession()
 
 /** 链：后端排好序的「走过 + 当前 + 待选」。空链时不画。 */
@@ -31,7 +30,8 @@ const chain = computed(() => flow.flowState?.chain ?? [])
  */
 const editing = ref(false)
 const draft = ref('')
-const inputRef = ref<HTMLInputElement | null>(null)
+/** 链组件（滚动到最右端、改名时聚焦输入框都靠它）。 */
+const chainRef = ref<InstanceType<typeof FlowChain> | null>(null)
 /** 场景弹窗：新建 / 编辑共用。`dialogScene` 非空 = 编辑该场景，空 = 新建。 */
 const showSceneDialog = ref(false)
 const dialogScene = ref<string | null>(null)
@@ -41,29 +41,10 @@ function isCurrent(n: { step_id: string }): boolean {
   return n.step_id === flow.flowState?.current_step?.id
 }
 
-/** 链节点上的文字：`类型：标题`。 */
-// 只在显示层用，不写进 sop.yaml —— 新建节点的默认标题是 `useSopDraft` 的 `DEFAULT_TITLE`，用途不同。
-const TYPE_LABEL: Record<StepType, string> = {
-  user_talk: '用户对话',
-  send_command: '发指令',
-  switch_mode: '切模式',
-  scene: '场景',
-  prune: '清理',
-  tool_call: '调用工具',
-}
-
-function typeText(n: FlowChainNode): string {
-  const label = TYPE_LABEL[n.type] ?? n.type
-  return `${label}：${n.title || '未命名节点'}`
-}
-
 async function startEdit(): Promise<void> {
   if (!flow.flowState?.current_step) return
   draft.value = flow.flowState.current_step.title ?? ''
   editing.value = true
-  await nextTick()
-  inputRef.value?.focus()
-  inputRef.value?.select()
 }
 
 function cancelEdit(): void {
@@ -81,24 +62,27 @@ async function commitEdit(): Promise<void> {
   await flow.renameNode(session.sopName, step.id, t)
 }
 
-/** Esc 取消 —— 挂到 `keydown.esc` 上（Element 的 input 会冒泡）。 */
-function onKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape') {
-    e.stopPropagation()
-    cancelEdit()
-  }
-}
+/** Esc 取消 —— Esc / Enter / 失焦都归 `FlowChain` 自己处理，这里只接事件。 */
+
+/** 场景栈（底 → 顶），栈顶 = 当前场景。没拉到就退回单场景。 */
+const sceneStack = computed<string[]>(() => {
+  const st = flow.flowState?.scene_stack
+  if (st?.length) return st
+  return flow.flowState?.scene ? [flow.flowState.scene] : []
+})
+
+/** 栈底再往下没有东西 → `<<` 置灰。 */
+const canPop = computed(() => sceneStack.value.length > 1)
 
 /**
  * 链默认滚到最右端（最新/待选的节点那边）。
  * 用 scrollLeft 而不是 justify-content: flex-end —— 后者在溢出时会吃掉左侧滚动。
  */
-const chainEl = ref<HTMLDivElement | null>(null)
 watch(
   () => chain.value.length,
   async () => {
     await nextTick()
-    const el = chainEl.value
+    const el = chainRef.value?.$el as HTMLElement | undefined
     if (el) el.scrollLeft = el.scrollWidth
   },
   { immediate: true },
@@ -127,8 +111,23 @@ watch(
        待选的「点哪个」在上面那行；这里只给「我现在在哪、下一步有哪些」一个
        一眼看完的图。 -->
   <div v-if="sessionId" class="flow-chain-row">
-    <span v-if="flow.flowState?.scene" class="scene-chip">
-      {{ flow.flowState.scene }}
+    <span v-if="sceneStack.length" class="scene-stack" title="场景栈（左 → 右，最右 = 当前）。点名字 = 替换栈顶">
+      <template v-for="(s, i) in sceneStack" :key="`${s}-${i}`">
+        <span v-if="i > 0" class="stack-sep" aria-hidden="true">›</span>
+        <button
+          type="button"
+          class="stack-chip"
+          :class="{ 'is-top': i === sceneStack.length - 1 }"
+          @click="flow.sceneStackOp('replace', s, sessionId)"
+        >{{ s }}</button>
+      </template>
+      <button
+        type="button"
+        class="stack-op"
+        :disabled="!canPop"
+        title="弹出栈顶，回到上一层（<<）"
+        @click="flow.sceneStackOp('pop', null, sessionId)"
+      >&lt;&lt;</button>
     </span>
     <button
       type="button"
@@ -142,32 +141,19 @@ watch(
       title="新建场景"
       @click="dialogScene = null; showSceneDialog = true"
     ><Icon name="plus" :size="12" /></button>
-    <div v-if="chain.length" ref="chainEl" class="flow-chain">
-      <template v-for="(n, i) in chain" :key="`${n.step_id}-${i}`">
-        <span v-if="i > 0" class="chain-link" aria-hidden="true" />
-        <!-- 当前节点：就地改名（点名字变输入框，Enter / 失焦提交，Esc 取消） -->
-        <input
-          v-if="editing && isCurrent(n)"
-          ref="inputRef"
-          v-model="draft"
-          class="chain-node-input"
-          type="text"
-          @keydown.enter.prevent="commitEdit"
-          @keydown="onKeydown"
-          @blur="commitEdit"
-        />
-        <span
-          v-else
-          class="chain-node"
-          :class="[
-            `t-${n.type}`,
-            { 'is-current': isCurrent(n), 'is-pending': n.pending },
-          ]"
-          :title="isCurrent(n) ? '点击改名' : typeText(n)"
-          @click="isCurrent(n) && startEdit()"
-        >{{ typeText(n) }}</span>
-      </template>
-    </div>
+    <FlowChain
+      v-if="chain.length"
+      ref="chainRef"
+      :nodes="chain"
+      :current-id="flow.flowState?.current_step?.id ?? null"
+      :editing-id="editing ? (flow.flowState?.current_step?.id ?? null) : null"
+      :draft="draft"
+      clickable
+      @pick="n => isCurrent(n) && startEdit()"
+      @update:draft="v => (draft = v)"
+      @commit="commitEdit"
+      @cancel="cancelEdit"
+    />
     <span v-if="flow.awaitingInput" class="flow-hint">在等你的输入，回车继续</span>
     <span v-else-if="flow.flowHint" class="flow-hint flow-hint-warn">{{ flow.flowHint }}</span>
   </div>
@@ -191,114 +177,62 @@ watch(
   min-width: 0;
 }
 
-/* 当前 scene：钉在链最左的小标签 */
-.scene-chip {
+/* 场景栈：底 → 顶，栈顶高亮 */
+.scene-stack {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   flex-shrink: 0;
+}
+
+.stack-sep {
+  color: var(--ds-text-dim);
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.stack-chip {
   padding: 2px 6px;
   border: 1px solid #12897F;
   border-radius: var(--ds-r-sm);
-  background: color-mix(in srgb, #12897F 10%, var(--ds-surface));
+  background: color-mix(in srgb, #12897F 8%, var(--ds-surface));
   color: #12897F;
-  font-weight: 600;
-}
-
-.flow-chain {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 0;
   font-size: 12px;
-  overflow-x: auto;
-  min-width: 0;
-  scrollbar-width: none; /* 保留滚动，只是不显示滚动条 */
-  -ms-overflow-style: none;
-}
-.flow-chain::-webkit-scrollbar {
-  display: none;
-}
-
-.chain-node {
-  flex-shrink: 0;
-  /* 加了「类型：」前缀后变长，160px 会把标题挤没 —— 放宽到 220px */
-  max-width: 220px;
-  padding: 2px 6px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-sm);
-  background: var(--ds-surface);
-  color: var(--ds-text-dim);
+  cursor: pointer;
+  max-width: 120px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* 走过的：颜色压暗，它是历史、不是现在 */
-.chain-node.t-scene { border-color: #12897F; }
-.chain-node.t-send_command { border-color: var(--ds-success); }
-.chain-node.t-switch_mode { border-color: var(--ds-accent); }
-.chain-node.t-prune { border-color: var(--ds-danger); }
-
-/* 当前：主角，实心 + 高亮 */
-.chain-node.is-current {
-  background: color-mix(in srgb, var(--ds-primary, #4f8cff) 16%, var(--ds-surface));
-  border-color: var(--ds-primary, #4f8cff);
-  color: var(--ds-text);
+.stack-chip.is-top {
+  background: color-mix(in srgb, #12897F 22%, var(--ds-surface));
   font-weight: 600;
 }
 
-/* 即将执行：虚线框，还没走到 */
-.chain-node.is-pending {
-  border-style: dashed;
-  color: var(--ds-text-dim);
+.stack-chip:hover {
+  border-color: var(--ds-primary, #4f8cff);
 }
 
-/* 连线：短横 + 箭头，把节点串成一串 */
-.chain-link {
-  flex: 0 0 40px;
-  height: 1px;
-  background: var(--ds-text-dim);
-  position: relative;
+.stack-op {
+  margin-left: 2px;
+  padding: 2px 5px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-sm);
+  background: transparent;
+  color: var(--ds-text-dim);
+  font-size: 12px;
+  cursor: pointer;
 }
-.chain-link::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  top: 50%;
-  width: 0;
-  height: 0;
-  border-left: 4px solid var(--ds-text-dim);
-  border-top: 3px solid transparent;
-  border-bottom: 3px solid transparent;
-  transform: translateY(-50%);
+
+.stack-op:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
+
+/* 流程链的样式在 `components/flow/FlowChain.vue`（和场景候选共用一份）。 */
 
 /* 流程条（流待选）──────────────────────────────────────────────────────── */
-
-/* 当前节点改名：链上的字直接变输入框，跟着 `.chain-node` 那套尺寸走。
-   只用下划线 —— 有框会让人以为是「另一个节点」而不是「正在改的这个」。 */
-.chain-node-input {
-  font: inherit;
-  font-weight: 600;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--ds-text);
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--ds-primary, #4f8cff);
-  border-radius: 0;
-  padding: 1px 2px;
-  min-width: 80px;
-  max-width: 220px;
-  outline: none;
-}
-.chain-node.is-current {
-  cursor: text;
-}
-.chain-node.is-current:hover {
-  background: color-mix(in srgb, var(--ds-primary, #4f8cff) 26%, var(--ds-surface));
-}
 
 .flow-bar {
   display: flex;
@@ -329,7 +263,7 @@ watch(
   color: inherit;
   font-size: 12px;
   cursor: pointer;
-  /* 每次「新一次待选」都重播（见 useFlowEditor 的 choiceEpoch） */
+  /* 每次「新一次待选」都重播（见 flow store 的 choiceEpoch） */
   animation: flow-choice-in 240ms ease-out both;
 }
 

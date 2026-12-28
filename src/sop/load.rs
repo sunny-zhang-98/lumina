@@ -69,6 +69,13 @@ impl LoadedSop {
         self.step_index.get(&step_id).map(String::as_str)
     }
 
+    pub fn scenes_map(&self) -> HashMap<String, crate::sop::SceneSpec> {
+        self.scenes
+            .iter()
+            .map(|(k, v)| (k.clone(), v.spec.clone()))
+            .collect()
+    }
+
     /// 某个 scene 的入口节点。
     pub fn scene_entry(&self, scene_name: &str) -> Option<Uuid> {
         self.scenes.get(scene_name).map(|s| s.spec.entry)

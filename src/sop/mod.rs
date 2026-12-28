@@ -11,6 +11,7 @@
 pub mod builtin;
 pub mod load;
 pub mod scene;
+pub mod scene_stack;
 pub mod spec;
 pub mod store;
 pub mod validate;

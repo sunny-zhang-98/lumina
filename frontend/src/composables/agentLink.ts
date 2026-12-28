@@ -4,7 +4,7 @@
  * 从 `ChatView` 抽出来的：连接是**连接级**的东西（一条 WS 收所有会话的帧），
  * 不是会话状态，所以不进 `stores/session.ts`（store 换会话要整份替换，连接不能
  * 跟着被清掉）；但它要用 store 的 `chatSessions` / `id` / `select`，
- * 所以做成模块级单例，写法和 `useFlowEditor` 一致。
+ * 所以做成模块级单例（`stores/flow.ts` 用 Pinia store，写法一致）。
  *
  * 职责只有三件：
  * - 建连、连一次（`connect()` 内部幂等，重连它自己管）

@@ -62,16 +62,16 @@ onMounted(load)
       <div class="header-actions">
         <button
           v-if="conclusion.status === 'unverified'"
-          class="btn btn-sm btn-success"
+          class="ds-btn ds-btn--sm ds-btn--success"
           @click="toggleVerified"
         >
           <Icon name="checkCircle" :size="13" /> 标记已验证
         </button>
-        <button v-else class="btn btn-sm btn-ghost" @click="toggleVerified">
+        <button v-else class="ds-btn ds-btn--sm ds-btn--ghost" @click="toggleVerified">
           <i class="status-dot status-unverified" /> 标记未验证
         </button>
-        <button class="btn btn-sm" @click="conclusionModal?.open({ id })"><Icon name="edit" :size="13" /> 编辑</button>
-        <button class="btn btn-sm btn-danger" @click="doDelete"><Icon name="delete" :size="13" /> 删除</button>
+        <button class="ds-btn ds-btn--sm" @click="conclusionModal?.open({ id })"><Icon name="edit" :size="13" /> 编辑</button>
+        <button class="ds-btn ds-btn--sm ds-btn--danger" @click="doDelete"><Icon name="delete" :size="13" /> 删除</button>
       </div>
     </div>
 

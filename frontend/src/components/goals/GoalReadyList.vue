@@ -163,10 +163,10 @@ defineExpose({ reload: load })
       <el-select :model-value="sortMode" class="sort-select" @change="applyPreset">
         <el-option v-for="p in PRESETS" :key="p.key" :label="p.label" :value="p.key" />
       </el-select>
-      <button type="button" class="btn btn-ghost" @click="showWeights = !showWeights">
+      <button type="button" class="ds-btn ds-btn--ghost" @click="showWeights = !showWeights">
         权重
       </button>
-      <button type="button" class="btn btn-ghost" :disabled="loading" @click="load">
+      <button type="button" class="ds-btn ds-btn--ghost" :disabled="loading" @click="load">
         {{ loading ? '刷新中…' : '刷新' }}
       </button>
     </form>

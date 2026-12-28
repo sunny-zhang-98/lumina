@@ -44,7 +44,7 @@ watch(visible, open => {
     <template #header="{ titleId, titleClass }">
       <div class="session-dialog__head">
         <span :id="titleId" :class="titleClass">会话</span>
-        <button class="btn btn-primary" @click="visible = false; emit('create')">＋ 新建</button>
+        <button class="ds-btn ds-btn--primary" @click="visible = false; emit('create')">＋ 新建</button>
       </div>
     </template>
 

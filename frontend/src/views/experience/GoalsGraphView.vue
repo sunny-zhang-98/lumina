@@ -644,28 +644,28 @@ registerCommands(
 
   <div v-if="ready" class="graph-wrap">
     <div class="graph-tools">
-      <button class="btn btn-ghost search-btn" @click="searchOpen = true">
+      <button class="ds-btn ds-btn--ghost search-btn" @click="searchOpen = true">
         <Icon name="search" :size="13" /> 搜索目标 <kbd>/</kbd>
       </button>
       <label class="toggle"><el-checkbox v-model="hideDoneGoals" @change="relayout" /> 隐藏已完成目标 <kbd>d</kbd></label>
-      <button class="btn btn-ghost" @click="relayout"><Icon name="magic" :size="13" /> 自动布局 <kbd>a</kbd></button>
+      <button class="ds-btn ds-btn--ghost" @click="relayout"><Icon name="magic" :size="13" /> 自动布局 <kbd>a</kbd></button>
       <div class="view-switch">
         <button
           v-for="m in VIEW_MODES"
           :key="m"
-          class="btn btn-sm"
-          :class="viewMode === m ? 'btn-primary' : 'btn-ghost'"
+          class="ds-btn ds-btn--sm"
+          :class="viewMode === m ? 'ds-btn--primary' : 'ds-btn--ghost'"
           @click="setViewMode(m)"
         >{{ VIEW_LABEL[m] }}</button>
       </div>
       <template v-if="selectedDep">
-        <button class="btn btn-primary" @click="depToParent">↳ 改为子目标</button>
-        <button class="btn btn-ghost" @click="selectedDep = null">取消</button>
+        <button class="ds-btn ds-btn--primary" @click="depToParent">↳ 改为子目标</button>
+        <button class="ds-btn ds-btn--ghost" @click="selectedDep = null">取消</button>
       </template>
       <template v-else-if="selectedGoalId !== null">
-        <button class="btn btn-primary" @click="promoteSibling"><Icon name="up" :size="13" /> 提到同级并反转依赖</button>
+        <button class="ds-btn ds-btn--primary" @click="promoteSibling"><Icon name="up" :size="13" /> 提到同级并反转依赖</button>
       </template>
-      <button class="btn btn-primary" @click="openGoalModal()">＋ 新目标</button>
+      <button class="ds-btn ds-btn--primary" @click="openGoalModal()">＋ 新目标</button>
     </div>
     <div v-if="viewMode === 'graph'" class="graph-canvas">
       <VueFlow

@@ -34,11 +34,23 @@ fn map_err(e: StoreError) -> ApiErr {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct SceneStepMeta {
+    pub id: Uuid,
+    pub title: String,
+    #[serde(rename = "type")]
+    pub r#type: StepType,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct SceneMeta {
     pub name: String,
     pub title: Option<String>,
     pub node_count: usize,
     pub is_entry: bool,
+    /// 只作父场景用，不能入栈。
+    pub inherit_only: bool,
+    /// 场景里的流链（按 steps 顺序）。
+    pub chain: Vec<SceneStepMeta>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,6 +90,17 @@ pub async fn list_scenes(
                 title: scene.spec.title.clone(),
                 node_count: scene.spec.steps.len(),
                 is_entry: s.spec.entry_scene == *name,
+                inherit_only: scene.spec.inherit_only,
+                chain: scene
+                    .spec
+                    .steps
+                    .iter()
+                    .map(|n| SceneStepMeta {
+                        id: n.id,
+                        title: n.title.clone(),
+                        r#type: n.r#type,
+                    })
+                    .collect(),
             });
         }
     }

@@ -105,7 +105,7 @@ onMounted(load)
   <form class="filter-bar" @submit.prevent="save">
     <el-input v-model="draftTitle" placeholder="一份资本，例如「能独立落地系统」" />
     <el-input v-model="draftDesc" placeholder="说明（可选）" />
-    <button type="submit" class="btn btn-primary" :disabled="!draftTitle.trim()">存</button>
+    <button type="submit" class="ds-btn ds-btn--primary" :disabled="!draftTitle.trim()">存</button>
   </form>
 
   <div v-if="error" class="alert alert-error">{{ error }}</div>
@@ -125,11 +125,11 @@ onMounted(load)
         </div>
       </div>
       <div class="value-actions">
-        <button type="button" class="btn btn-sm" @click="toggleStatus(c)">
+        <button type="button" class="ds-btn ds-btn--sm" @click="toggleStatus(c)">
           {{ c.status === 'acquired' ? '已获得' : '未获得' }}
         </button>
-        <button type="button" class="btn btn-sm btn-ghost" @click="startEdit(c)">编辑</button>
-        <button type="button" class="btn btn-sm btn-ghost" @click="remove(c)">删除</button>
+        <button type="button" class="ds-btn ds-btn--sm ds-btn--ghost" @click="startEdit(c)">编辑</button>
+        <button type="button" class="ds-btn ds-btn--sm ds-btn--ghost" @click="remove(c)">删除</button>
       </div>
     </div>
   </div>
@@ -154,8 +154,8 @@ onMounted(load)
 
     <template #footer>
       <div class="modal-actions">
-        <button type="button" class="btn" @click="editing = null">取消</button>
-        <button type="button" class="btn btn-primary" @click="confirmEdit">保存</button>
+        <button type="button" class="ds-btn" @click="editing = null">取消</button>
+        <button type="button" class="ds-btn ds-btn--primary" @click="confirmEdit">保存</button>
       </div>
     </template>
   </ElDialog>

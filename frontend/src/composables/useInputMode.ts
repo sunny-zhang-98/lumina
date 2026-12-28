@@ -21,6 +21,8 @@ export type Selection =
       /** `>` 选中要跳去的 scene */
       sceneName?: string
       sceneLabel?: string
+      /** `>>` / `>|` / `>` 栈操作种类 */
+      sceneOp?: 'push' | 'replace' | 'reset'
     }
 
 export function useInputMode() {
@@ -42,10 +44,14 @@ export function useInputMode() {
     mode.value = 'tool'
   }
 
-  /** `>` 选中一个 scene：仍停在工具模式，补上 sceneName。 */
-  function pickScene(sceneName: string, sceneLabel: string): void {
+  /** 场景栈命令选中一个 scene：仍停在工具模式，补上 sceneName + 操作种类。 */
+  function pickScene(
+    sceneName: string,
+    sceneLabel: string,
+    sceneOp: 'push' | 'replace' | 'reset',
+  ): void {
     if (selected.value?.kind !== 'slash') return
-    selected.value = { ...selected.value, sceneName, sceneLabel }
+    selected.value = { ...selected.value, sceneName, sceneLabel, sceneOp }
   }
 
   function backToInput(): void {
@@ -65,10 +71,11 @@ export function useInputMode() {
     item: SlashItem
     sceneName?: string
     sceneLabel?: string
+    sceneOp?: 'push' | 'replace' | 'reset'
   } | null {
     if (selected.value?.kind !== 'slash') return null
-    const { data, sceneName, sceneLabel } = selected.value
-    return { item: data, sceneName, sceneLabel }
+    const { data, sceneName, sceneLabel, sceneOp } = selected.value
+    return { item: data, sceneName, sceneLabel, sceneOp }
   }
 
   return {
