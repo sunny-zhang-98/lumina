@@ -1,30 +1,36 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
-import { fetchSessionTurns, setMessageActions, type Message, type MessageAction, type TurnSummary } from '@/api/chat'
+import { fetchSessionTurns, setMessageActions, type Message, type MessageAction, type SceneSummary, type TurnSummary } from '@/api/chat'
 import { useChatSession } from '@/stores/session'
 
 const props = defineProps<{
   messages: Message[]
   /** 只显示会进上下文的消息。 */
   onlyInContext: boolean
+  /** 目录里是否显示用户轮（关了只显示场景行）。 */
+  showUserMessages: boolean
+  /** 当前视口顶部那条消息的 id，用于高亮导航里对应项。 */
+  activeMessageId: string
 }>()
 
 const emit = defineEmits<{
   scrollTo: [messageId: string]
   /** 切换「只看未排除」。 */
   toggleOnlyInContext: []
+  /** 切换「仅场景 / 用户消息」。 */
+  toggleShowUserMessages: []
 }>()
 
 // 会话 store（`useChatSession` = Pinia store）
 const session = useChatSession()
 
-/** 导航项：场景与用户输入混排，后端给的。 */
-const navItems = ref<TurnSummary[]>([])
+/** 场景列表（二级结构，后端给的）：一层场景、一层它名下的用户轮。 */
+const scenes = ref<SceneSummary[]>([])
 
-/** 拉导航项。会话变了、消息变了都重拉。 */
+/** 拉场景列表。会话变了、消息变了都重拉。 */
 async function refreshNav(): Promise<void> {
   try {
-    navItems.value = await fetchSessionTurns(session.id!)
+    scenes.value = await fetchSessionTurns(session.id!)
   } catch (e) {
     console.error('Failed to fetch session turns:', e)
   }
@@ -39,8 +45,11 @@ watch(
 /** 面板里拖选中的消息 id。 */
 const selectedIds = ref<Set<string>>(new Set())
 
-/** 场景 / 用户开关：关着只显示场景行。 */
-const showUserMessages = ref(false)
+/** 场景 / 用户开关：关着只显示场景行。绑到 props，改动时通知父级（走 URL）。 */
+const usersOn = computed<boolean>({
+  get: () => props.showUserMessages,
+  set: () => emit('toggleShowUserMessages'),
+})
 
 /** 渲染视图开关：绑定到 props.onlyInContext，改动时通知父级。 */
 const ctxOnly = computed<boolean>({
@@ -48,13 +57,34 @@ const ctxOnly = computed<boolean>({
   set: () => emit('toggleOnlyInContext'),
 })
 
-/** 列表里显示的项：先按「只看场景」开关，再按「只看未排除」开关。 */
-const visibleItems = computed(() => {
-  const list = showUserMessages.value ? navItems.value : navItems.value.filter(t => t.kind === 'scene')
-  return props.onlyInContext ? list.filter(t => statusOf(t) !== 'exclude') : list
+/** 列表里显示的场景：先按「只看未排除」开关（按场景判，整棵子树一起藏），
+ *  再按「仅场景 / 用户消息」开关裁剪各自名下的用户轮。 */
+const visibleScenes = computed<SceneSummary[]>(() => {
+  const list = ctxOnly.value ? scenes.value.filter(s => statusOf(s) !== 'exclude') : scenes.value
+  if (usersOn.value) return list
+  return list.map(s => ({ ...s, turns: [] }))
 })
 
-watch(showUserMessages, () => { selectedIds.value = new Set() })
+/** 列表里显示的行（场景 + 展开的用户轮），拖选 / 逐行渲染都用它。 */
+const visibleRows = computed<{ kind: 'scene' | 'user'; item: SceneSummary | TurnSummary; scene: SceneSummary }[]>(() => {
+  const rows: { kind: 'scene' | 'user'; item: SceneSummary | TurnSummary; scene: SceneSummary }[] = []
+  for (const s of visibleScenes.value) {
+    rows.push({ kind: 'scene', item: s, scene: s })
+    for (const t of s.turns) rows.push({ kind: 'user', item: t, scene: s })
+  }
+  return rows
+})
+
+watch(usersOn, () => { selectedIds.value = new Set() })
+
+// 选中的行被排除掉（从列表里消失）后，选区要跟着清掉 → 卡片自动消失，
+// 但面板本身仍在（鼠标还停在那儿，不该整个收起来）。
+watch(visibleRows, rows => {
+  if (!selectedIds.value.size) return
+  const alive = new Set(rows.map(r => r.item.message_id))
+  const next = new Set([...selectedIds.value].filter(id => alive.has(id)))
+  if (next.size !== selectedIds.value.size) selectedIds.value = next
+})
 
 /** 目录列表的滚动容器：轮次一多就撑出滚动条，要贴到最新那一轮。 */
 const listEl = ref<HTMLElement | null>(null)
@@ -107,14 +137,29 @@ watch(expanded, open => {
 onBeforeUnmount(clearHoverTimer)
 
 /** 每项的当前状态：后端算好的（手动标记优先，否则按窗口边界）。 */
-function statusOf(t: TurnSummary): string {
+function statusOf(t: SceneSummary | TurnSummary): string {
   return t.action ?? 'original'
+}
+
+/** 一个场景下的所有行：场景自己 + 它的用户轮。模板里要渲染两遍（中列、右列）。 */
+type NavRow = { kind: 'scene' | 'user'; item: SceneSummary | TurnSummary }
+
+function groupRows(s: SceneSummary): NavRow[] {
+  return [
+    { kind: 'scene', item: s },
+    ...s.turns.map(t => ({ kind: 'user' as const, item: t })),
+  ]
+}
+
+/** 这一行是不是当前视口正在显示的那条消息（消息列表里的当前条是这条，或其所属的轮）。 */
+function isActive(row: NavRow): boolean {
+  return !!props.activeMessageId && row.item.message_id === props.activeMessageId
 }
 
 // 条数一变就把目录贴到底：从上往下是旧→新，最新那一项在最下面，
 // 停在顶部看到的是最早的话。刷新灌入历史、发新消息、切「只看未排除」都走这里。
 watch(
-  () => visibleItems.value.length,
+  () => visibleRows.value.length,
   async () => {
     await nextTick()
     if (listEl.value) listEl.value.scrollTop = listEl.value.scrollHeight
@@ -144,17 +189,17 @@ function formatTokens(n: number): string {
 // 真去选文本会和点击打架。
 const anchorIdx = ref<number | null>(null)
 
-function idxOf(t: TurnSummary): number {
-  return visibleItems.value.indexOf(t)
+function idxOf(t: SceneSummary | TurnSummary): number {
+  return visibleRows.value.findIndex(r => r.item.message_id === t.message_id)
 }
 
 async function applyDrag(from: number, to: number): Promise<void> {
   const a = Math.min(from, to)
   const b = Math.max(from, to)
-  selectedIds.value = new Set(visibleItems.value.slice(a, b + 1).map(t => t.message_id))
+  selectedIds.value = new Set(visibleRows.value.slice(a, b + 1).map(r => r.item.message_id))
 }
 
-function onItemDown(e: MouseEvent, t: TurnSummary): void {
+function onItemDown(e: MouseEvent, t: SceneSummary | TurnSummary): void {
   if (e.button !== 0 || e.shiftKey) return
   e.preventDefault()
   const startX = e.clientX
@@ -171,7 +216,7 @@ function onItemDown(e: MouseEvent, t: TurnSummary): void {
     moved = true
     const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null
     const id = el?.closest('[data-msg-id]')?.getAttribute('data-msg-id')
-    const idx = id ? visibleItems.value.findIndex(x => x.message_id === id) : -1
+    const idx = id ? visibleRows.value.findIndex(x => x.item.message_id === id) : -1
     if (idx >= 0) applyDrag(startIdx, idx)
   }
   const onUp = () => {
@@ -196,26 +241,32 @@ async function applyBulk(action: MessageAction | null): Promise<void> {
   }
 }
 
-/** 浮动操作窗的位置：贴在选区首行左侧。fixed 定位，不受列表 overflow 裁剪。 */
-const actionsPos = ref<{ top: number; left: number } | null>(null)
+/** 卡片贴着选中的那一行：算它相对面板顶部的偏移（中心对齐该行中心）。 */
+const cardTop = ref(0)
 
-/** 依据选区首行算浮窗坐标。已选中的行可能在滚动后不可见，那就用第一个还在列表里的。 */
-function measureActions(): void {
+function measureCard(): void {
   const ids = selectedIds.value
-  if (!ids.size) { actionsPos.value = null; return }
+  if (!ids.size) { cardTop.value = 0; return }
   const rows = listEl.value?.querySelectorAll('.nav-item') ?? []
   for (const el of rows) {
     const id = el.getAttribute('data-msg-id')
     if (!id || !ids.has(id)) continue
     const rect = el.getBoundingClientRect()
-    actionsPos.value = { top: rect.top + rect.height / 2, left: rect.left }
-    return
+    const panelRect = el.closest('.nav-panel')?.getBoundingClientRect()
+    if (panelRect) {
+      cardTop.value = rect.top + rect.height / 2 - panelRect.top
+      return
+    }
   }
-  actionsPos.value = null
+  cardTop.value = 0
 }
 
-watch(selectedIds, () => nextTick(measureActions))
-watch(visibleItems, () => nextTick(measureActions))
+watch(selectedIds, () => nextTick(measureCard))
+watch(visibleRows, () => nextTick(measureCard))
+// 列表滚动时卡片也要跟着行走
+watch(listEl, el => {
+  if (el) el.addEventListener('scroll', measureCard, { passive: true })
+})
 
 const bulkLabel: Record<MessageAction, string> = {
   keep: '保留',
@@ -223,16 +274,28 @@ const bulkLabel: Record<MessageAction, string> = {
   exclude: '排除',
 }
 
-/** 选中项全是 user 时不显示窗口操作（窗口按场景边界，行是用户输入时点它没有意义）。 */
-const hasSceneSelection = computed(() =>
-  [...selectedIds.value].some(id => visibleItems.value.find(t => t.message_id === id)?.kind === 'scene'),
+// ── 跟随滚动：当前视口那条消息在导航里高亮，并把它滚进导航的可见范围 ──
+watch(
+  () => props.activeMessageId,
+  id => {
+    if (!id) return
+    nextTick(() => {
+      const el = listEl.value?.querySelector<HTMLElement>(`.nav-item[data-msg-id="${id}"]`)
+      el?.scrollIntoView({ block: 'nearest' })
+    })
+  },
 )
 
-/** 选中项里最小的场景号。 */
+/** 选中项里有没有场景行（窗口按场景边界，只选了用户轮时点它没有意义）。 */
+const hasSceneSelection = computed(() =>
+  visibleRows.value.some(r => r.kind === 'scene' && selectedIds.value.has(r.item.message_id)),
+)
+
+/** 选中项里最小的场景号（用户轮取它所属场景的号）。 */
 function selectedFirstNumber(): number {
-  const nums = [...selectedIds.value]
-    .map(id => visibleItems.value.find(t => t.message_id === id)?.number)
-    .filter((n): n is number => n !== undefined)
+  const nums = visibleRows.value
+    .filter(r => selectedIds.value.has(r.item.message_id))
+    .map(r => r.scene.number)
   return nums.length ? Math.min(...nums) : 0
 }
 
@@ -265,75 +328,100 @@ async function summarizeToHere(): Promise<void> {
     @mouseenter="onEnter"
     @mouseleave="onLeave"
   >
-    <div class="nav-list" v-if="visibleItems.length" ref="listEl">
-      <div
-        v-for="t in visibleItems"
-        :key="t.message_id"
-        class="nav-item"
-        :class="{ selected: selectedIds.has(t.message_id) }"
-        :data-msg-id="t.message_id"
-        :title="expanded
-          ? '单击选中（再点取消）；按住拖到另一行 = 区间多选'
-          : `${statusLabel(statusOf(t))}`"
-        @mousedown="expanded && onItemDown($event, t)"
-      >
-        <!-- 左列：序号 / 文字 / token / 状态，折叠时整块隐藏 -->
-        <span class="nav-main">
-          <span
-            v-if="t.kind === 'scene'"
-            class="nav-index"
-            :class="{ 'idx-exclude': statusOf(t) === 'exclude', 'idx-summary': statusOf(t) === 'summarize' }"
-          >{{ t.number }}</span>
-          <span class="nav-preview">{{ t.text }}</span>
-          <span v-if="t.tokens" class="nav-tokens" title="这一项自身内容的 token 估算">{{ formatTokens(t.tokens) }}</span>
-          <span class="nav-status" :class="statusOf(t)">{{ statusLabel(statusOf(t)) }}</span>
+    <!-- 左列：选中时的操作卡片。平时宽 0 不显示，选中才撑开 ——
+         跟着选中的行垂直居中，高度随内容不撑满；
+         它在面板里，所以鼠标停在上面不会掉出面板导致整块收起 -->
+    <div class="nav-actions" :class="{ show: !!selectedIds.size }" @mousedown.stop>
+      <div class="nav-actions-card" v-if="selectedIds.size" :style="{ top: `${cardTop}px` }">
+        <span class="bulk-count">已选 {{ selectedIds.size }} 项</span>
+        <div class="bulk-btns">
+          <button
+            v-for="(label, key) in bulkLabel"
+            :key="key"
+            class="action-chip"
+            :class="{ 'chip-warn': key === 'summarize', 'chip-danger': key === 'exclude' }"
+            @click="applyBulk(key)"
+          >{{ label }}</button>
+          <button class="action-chip" title="清除标记" @click="applyBulk(null)">清除</button>
+          <button class="action-chip" @click="selectedIds = new Set()">取消选择</button>
+        </div>
+        <span class="ctrl-total">
+          <b>{{ session.winFrom }}</b> 前排除 ／ 简写止 <b>{{ session.winSummarize }}</b> ／ 共 <b>{{ scenes.length }}</b> 个场景
         </span>
-        <!-- 右列：横条。永远在这一列，位置不随状态变 -->
-        <span class="nav-bar" :class="statusOf(t)"></span>
+        <div v-if="hasSceneSelection" class="bulk-btns">
+          <button
+            class="action-chip chip-danger"
+            title="选中项的最早场景及更早的整段排除"
+            @click="excludeFromHere"
+          >排除至此</button>
+          <button
+            class="action-chip chip-warn"
+            title="选中范围的第一轮及更早的简写，再往后保留原文"
+            @click="summarizeToHere"
+          >简写至此</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右列：导航本体 -->
+    <div class="nav-body">
+    <div class="nav-list" v-if="visibleRows.length" ref="listEl">
+      <!-- 每个场景是一行「三列」：
+           左列 = 序号圆 + 竖线（占固定宽度）
+           中列 = 场景行 + 它名下所有用户行，用同一个类 `nav-item`
+           右列 = 每行的小横条，独立一列 -->
+      <div v-for="s in visibleScenes" :key="s.message_id" class="nav-group">
+        <div class="nav-group-row">
+          <!-- 左列：上面序号圆，下面竖线 -->
+          <div class="nav-gutter">
+            <span
+              class="nav-index"
+              :class="{ 'idx-exclude': statusOf(s) === 'exclude', 'idx-summary': statusOf(s) === 'summarize' }"
+            >{{ s.number }}</span>
+            <span v-if="s.turns.length" class="nav-thread" :class="statusOf(s)"></span>
+          </div>
+
+          <!-- 中列：场景行 + 用户行，同一个模板、同一个类 -->
+          <div class="nav-cols">
+            <div
+              v-for="row in groupRows(s)"
+              :key="row.item.message_id"
+              class="nav-item"
+              :class="{
+                selected: selectedIds.has(row.item.message_id),
+              }"
+              :data-msg-id="row.item.message_id"
+              :title="expanded
+                ? '单击选中（再点取消）；按住拖到另一行 = 区间多选'
+                : `${statusLabel(statusOf(row.item))}`"
+              @mousedown="expanded && onItemDown($event, row.item)"
+            >
+              <span class="nav-main">
+                <span class="nav-preview">{{ row.item.text }}</span>
+                <span v-if="row.item.tokens" class="nav-tokens" :title="row.kind === 'scene' ? '整个场景的 token 合计' : '这一项自身内容的 token 估算'">{{ formatTokens(row.item.tokens) }}</span>
+                <span class="nav-status" :class="statusOf(row.item)">{{ statusLabel(statusOf(row.item)) }}</span>
+              </span>
+            </div>
+          </div>
+
+          <!-- 右列：每行一根小横条，独立一列，位置不随状态变 -->
+          <div class="nav-bars">
+            <span
+              v-for="row in groupRows(s)"
+              :key="row.item.message_id"
+              class="nav-bar"
+              :class="[statusOf(row.item), { 'bar-current': isActive(row) }]"
+            ></span>
+          </div>
+        </div>
       </div>
     </div>
     <div v-else class="nav-empty">暂无消息</div>
 
-    <!-- 浮窗：选中任意行时在该行左侧浮出。fixed 定位，不受 .nav-list 的 overflow 裁剪 -->
-    <div
-      v-if="actionsPos"
-      class="nav-actions"
-      :style="{ top: `${actionsPos.top}px`, left: `${actionsPos.left}px` }"
-      @mousedown.stop
-    >
-      <span class="bulk-count">已选 {{ selectedIds.size }} 项</span>
-      <div class="bulk-btns">
-        <button
-          v-for="(label, key) in bulkLabel"
-          :key="key"
-          class="action-chip"
-          :class="{ 'chip-warn': key === 'summarize', 'chip-danger': key === 'exclude' }"
-          @click="applyBulk(key)"
-        >{{ label }}</button>
-        <button class="action-chip" title="清除标记" @click="applyBulk(null)">清除</button>
-        <button class="action-chip" @click="selectedIds = new Set()">取消选择</button>
-      </div>
-      <span class="ctrl-total">
-        <b>{{ session.winFrom }}</b> 前排除 ／ 简写止 <b>{{ session.winSummarize }}</b> ／ 共 <b>{{ navItems.length }}</b> 项
-      </span>
-      <div v-if="hasSceneSelection" class="bulk-btns">
-        <button
-          class="action-chip chip-danger"
-          title="选中项的最早场景及更早的整段排除"
-          @click="excludeFromHere"
-        >排除至此</button>
-        <button
-          class="action-chip chip-warn"
-          title="选中范围的第一轮及更早的简写，再往后保留原文"
-          @click="summarizeToHere"
-        >简写至此</button>
-      </div>
-    </div>
-
     <!-- 上下文窗口控制器 -->
     <div class="nav-controls">
       <div style="display:flex;width: 100%;gap: 12px">
-        <el-switch v-model="showUserMessages" size="small" title="显示用户消息"
+        <el-switch v-model="usersOn" size="small" title="显示用户消息"
             active-text="用户消息"
             inactive-text="仅场景"
          />
@@ -342,6 +430,7 @@ async function summarizeToHere(): Promise<void> {
             inactive-text="全部"
         />
       </div>
+    </div>
     </div>
   </aside>
 </template>
@@ -355,16 +444,70 @@ async function summarizeToHere(): Promise<void> {
   bottom: 0;
   z-index: 30;
   display: flex;
-  flex-direction: column;
+  /* 左卡片 + 右导航：卡片那一列占了宽，鼠标停在那里不会掉出面板 → 面板不会自己收起 */
   width: max-content;
-  max-width: min(640px, 60vw);
+  max-width: min(900px, 80vw);
 }
 
+/* 一层「底板」只在导航那一列，卡片列下面留空（透明） */
 .nav-panel.expanded {
+  background: transparent;
+  box-shadow: none;
+}
+
+.nav-panel.expanded .nav-body {
   background: var(--ds-surface);
   border-left: 1px solid var(--ds-border);
   border-radius: var(--ds-r-md) 0 0 var(--ds-r-md);
   box-shadow: var(--ds-shadow-float);
+}
+
+/* 左列：选中时的操作卡片。平时不显示（宽度 0），选中后撑开，把导航整个往左推。
+   高度不撑满：卡片是跟随选中的行走的，靠 `align-self: center` + 下面算出的 top 定位。 */
+.nav-actions {
+  flex-shrink: 0;
+  width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: width 0.12s;
+  position: relative;
+  /* 不设 align-self: stretch 以外的值 —— 卡片是 absolute，top 是按「相对面板的偏移」
+     算的，所以 .nav-actions 必须铺满面板高度，否则定位基准对不上 */
+  align-self: stretch;
+}
+
+.nav-actions.show {
+  /* flex-basis 撑到 240px：父级 .nav-panel 是 width: max-content，
+     子项的 flex-basis 才参与「内容宽度」的计算，光写 width 不算 */
+  flex: 0 0 240px;
+  border-right: 1px solid var(--ds-border);
+  /* 卡片不背景、不加底 —— 就是要透明，鼠标下面透出导航的底色 */
+  background: transparent;
+}
+
+/* 卡片本体：高度随内容（不撑满），垂直居中贴着选中的那一行。
+   底色在卡片自己身上（面板已透明）。 */
+.nav-actions-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  transform: translateY(-50%);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-md);
+  box-shadow: var(--ds-shadow-float);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 右列：导航本体（列表 + 底部开关） */
+.nav-body {
+  display: flex;
+  flex-direction: column;
+  width: max-content;
 }
 
 .nav-rail-head {
@@ -397,6 +540,79 @@ async function summarizeToHere(): Promise<void> {
   gap: 4px;
   /* 这些行是目录项，点/拖用来选轮次，不能让浏览器顺手选中文字 */
   user-select: none;
+}
+
+/* 一个场景：一行两列（左 gutter / 右内容） */
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.nav-group-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+/* 左列：上面是序号圆（第一行），下面是贯穿所有用户行的竖线 */
+.nav-gutter {
+  flex-shrink: 0;
+  width: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* 竖线：撑满 gutter 剩余高度（= 场景行以下的所有用户行），颜色跟场景 */
+.nav-thread {
+  flex: 1;
+  width: 2px;
+  margin: 2px 0;
+  background: var(--ds-border-strong);
+}
+
+.nav-thread.exclude { background: var(--ds-danger); }
+.nav-thread.summarize { background: var(--ds-warning); }
+.nav-thread.keep { background: var(--ds-success); }
+
+/* 右列：每行一根小横条，独立一列。行距与 .nav-cols 一致（gap 4px + 行高 38px） */
+.nav-bars {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: flex-start;
+  padding-right: 4px;
+}
+
+.nav-bars > .nav-bar {
+  height: 38px;
+  width: 24px;
+  display: flex;
+  align-items: center;
+}
+
+.nav-bars > .nav-bar::after {
+  content: '';
+  display: block;
+  width: 24px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ds-border-strong);
+}
+
+.nav-bars > .nav-bar.exclude::after { background: var(--ds-danger); }
+.nav-bars > .nav-bar.summarize::after { background: var(--ds-warning); }
+.nav-bars > .nav-bar.keep::after { background: var(--ds-success); }
+
+/* 中列：场景行 + 用户行，同一个类、同一个宽度 */
+.nav-cols {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 /* ── 行 ──────────────────────────────────────────────────────────────────
@@ -462,43 +678,18 @@ async function summarizeToHere(): Promise<void> {
   cursor: pointer;
 }
 
-/* 横条：靠右。`margin-left: auto` 把它顶到行尾 */
-.nav-bar {
-  width: 24px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--ds-border-strong);
-}
-
-.nav-bar.exclude { background: var(--ds-danger); }
-.nav-bar.summarize { background: var(--ds-warning); }
-.nav-bar.keep { background: var(--ds-success); }
-
 .nav-item:hover,
 .nav-item.selected {
   background: var(--ds-primary-bg);
   border-color: var(--ds-primary);
 }
 
-/* 浮动操作窗：贴着选区首行左侧。fixed 脱离 .nav-list 的 overflow 裁剪。
-   translate(-100%) 把自身推到行左边缘之外；margin-left 再往左让出一点距离。 */
-.nav-actions {
-  position: fixed;
-  z-index: 40;
-  transform: translate(-100%, -50%);
-  margin-left: -100px;
-  background: var(--ds-surface);
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-md);
-  box-shadow: var(--ds-shadow-float);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-width: 320px;
-  min-width: 0;
-  overflow-wrap: break-word;
+/* 当前视口正在显示的那条：只加粗最右侧的小横条，行本身不做任何样式 */
+.nav-bars > .nav-bar.bar-current::after {
+  height: 6px;
+  width: 30px;
 }
+
 .bulk-count {
   font-size: 0.72rem;
   color: var(--ds-text-soft);
@@ -547,10 +738,12 @@ async function summarizeToHere(): Promise<void> {
   background: var(--ds-primary-bg);
 }
 
+/* 场景序号圆：在左列（gutter）第一行，和第一行 nav-item 垂直居中 */
 .nav-index {
   flex-shrink: 0;
   width: 20px;
   height: 20px;
+  margin: 9px 0;
   display: flex;
   align-items: center;
   justify-content: center;

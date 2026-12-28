@@ -15,25 +15,44 @@ fn is_user_input(m: &Message) -> bool {
     m.role == "user" && m.content.iter().any(|b| b["type"] == "text")
 }
 
-/// 轮概览：给「上下文视图」弹窗的轮列表做参考信息。
-/// 每轮给轮次编号 + anchor_id + 文本预览 + 工具调用数 + token 合计。
+/// 一条用户轮概览（场景下的子项）。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TurnOverview {
-    /// 场景消息 / 用户输入，导航栏项（标记按 message_id 写）。
-    pub kind: &'static str,
+    /// 用户输入消息的 id（标记按 message_id 写）。
     pub message_id: Uuid,
-    /// 一行要显示的文字：scene 是场景名，user 是输入前 50 字。
+    /// 输入前 50 字。
     pub text: String,
+    /// 未手动标记时按窗口边界补状态（跟所属场景）。
     pub action: Option<String>,
-    /// 导航栏序号。只有 scene 项有（场景序号，与窗口边界同一套）。
-    pub number: Option<i32>,
     pub tokens: i64,
     pub tool_count: usize,
 }
 
-/// 场景轮和用户轮概览获取
-pub fn turn_overviews(msgs: &[Message], win_from: i32, win_summarize: i32) -> Vec<TurnOverview> {
-    // 没手动标记的项按窗口边界补状态（user 跟所属场景）。
+/// 一个场景及其名下的所有用户轮 —— 导航栏的**二级结构**：
+/// 一层是场景，一层是用户轮。窗口边界、排除、简写都按场景判，
+/// 所以场景被排除时整棵子树一起过滤，前端不用自己回溯父节点。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SceneOverview {
+    /// 场景消息的 id。
+    pub message_id: Uuid,
+    /// 场景名。
+    pub text: String,
+    pub action: Option<String>,
+    /// 场景序号（1-based，与窗口边界同一套）。
+    pub number: i32,
+    /// 整个场景的合计（自身 + 名下所有用户轮；场景消息本身不进上下文）。
+    pub tokens: i64,
+    pub tool_count: usize,
+    /// 名下用户轮。
+    pub turns: Vec<TurnOverview>,
+}
+
+/// 场景 → 用户轮 二级概览。
+///
+/// 第一条 scene 消息之前的消息属于「第 1 场景」（`number: 1`），
+/// 它的 `message_id` 用第一条消息的 id 兜底，`text` 为空。
+pub fn turn_overviews(msgs: &[Message], win_from: i32, win_summarize: i32) -> Vec<SceneOverview> {
+    // 没手动标记的项按窗口边界补状态。
     let window_action = |n: i32| -> Option<String> {
         Some(
             if n <= win_from {
@@ -47,12 +66,21 @@ pub fn turn_overviews(msgs: &[Message], win_from: i32, win_summarize: i32) -> Ve
         )
     };
 
-    let mut out: Vec<TurnOverview> = Vec::new();
+    let mut out: Vec<SceneOverview> = Vec::new();
     let mut scene_no: i32 = 1;
-    let mut turn_no: i32 = 0;
+
+    let new_scene = |id: Uuid, text: String, action: Option<String>, no: i32| SceneOverview {
+        message_id: id,
+        text,
+        action,
+        number: no,
+        tokens: 0,
+        tool_count: 0,
+        turns: Vec::new(),
+    };
 
     for m in msgs {
-        // ── 场景消息：自己的导航项，推进场景序号 ──
+        // ── 场景消息：开一个新场景 ──
         if m.role == "scene" {
             let title = m
                 .content
@@ -61,22 +89,24 @@ pub fn turn_overviews(msgs: &[Message], win_from: i32, win_summarize: i32) -> Ve
                 .and_then(|b| b["step_name"].as_str())
                 .map(str::to_string)
                 .unwrap_or_default();
-            out.push(TurnOverview {
-                kind: "scene",
-                message_id: m.id,
-                text: title,
-                action: m.action.clone().or_else(|| window_action(scene_no)),
-                number: Some(scene_no),
-                tokens: 0,
-                tool_count: 0,
-            });
+            out.push(new_scene(
+                m.id,
+                title,
+                m.action.clone().or_else(|| window_action(scene_no)),
+                scene_no,
+            ));
             scene_no += 1;
             continue;
         }
 
-        // ── 用户输入 → 开新轮 ──
+        // 第一条 scene 之前就有消息 → 补一个「第 1 场景」容器
+        if out.is_empty() {
+            out.push(new_scene(m.id, String::new(), window_action(scene_no), scene_no));
+        }
+        let scene = out.last_mut().expect("上面刚保证非空");
+
+        // ── 用户输入 → 场景下的一个新用户轮 ──
         if is_user_input(m) {
-            turn_no += 1;
             let preview = m
                 .content
                 .iter()
@@ -84,25 +114,34 @@ pub fn turn_overviews(msgs: &[Message], win_from: i32, win_summarize: i32) -> Ve
                 .and_then(|b| b["text"].as_str())
                 .map(|s| s.chars().take(50).collect())
                 .unwrap_or_default();
-            out.push(TurnOverview {
-                kind: "user",
+            scene.turns.push(TurnOverview {
                 message_id: m.id,
                 text: preview,
                 action: m.action.clone().or_else(|| window_action(scene_no)),
-                number: None,
                 tokens: 0,
                 tool_count: 0,
             });
         }
 
-        // ── 累加到当前轮 ──
-        let Some(t) = out.last_mut() else { continue };
-        t.tokens += estimate_message_tokens(m) + estimate_image_tokens(m);
-        for b in &m.content {
-            if b["type"] == "tool_use" {
-                t.tool_count += 1;
+        // ── 累加到当前用户轮（还没开用户轮时，先累到场景上）──
+        let tokens = estimate_message_tokens(m) + estimate_image_tokens(m);
+        let tool_uses = m.content.iter().filter(|b| b["type"] == "tool_use").count();
+        match scene.turns.last_mut() {
+            Some(t) => {
+                t.tokens += tokens;
+                t.tool_count += tool_uses;
+            }
+            None => {
+                scene.tokens += tokens;
+                scene.tool_count += tool_uses;
             }
         }
+    }
+
+    // 场景合计 = 自身 + 名下所有用户轮
+    for s in &mut out {
+        s.tokens += s.turns.iter().map(|t| t.tokens).sum::<i64>();
+        s.tool_count += s.turns.iter().map(|t| t.tool_count).sum::<usize>();
     }
 
     out
@@ -727,8 +766,13 @@ pub async fn context_token_estimate(
         .await
         .map_err(|e| format!("db: {e}"))?
         .ok_or_else(|| "session not found".to_string())?;
-    // 这里算的是喂 LLM 的上下文量，不带 scene（它不进上下文）。
-    let msgs = MessageRepository::find_path(db, session_id, session.active_branch_id, false)
+    // **必须带上 scene / mode**（`include_scene = true`）：
+    // `render_messages` 靠 `scene` 消息推进 `scene_action` 和 `scene_no`，窗口边界
+    // `win_from` / `win_summarize` 按场景序号判。先过滤掉 scene 再调它，`scene_no`
+    // 会恒为 1，窗口裁剪整个失效 —— 估算出来的数就与实际发出去的不一致。
+    //
+    // scene 自己不会进上下文：`render_messages` 扫描到它只更新状态就 `continue`。
+    let msgs = MessageRepository::find_path(db, session_id, session.active_branch_id, true)
         .await
         .map_err(|e| format!("db: {e}"))?;
     let rendered = render_messages(&msgs, session.win_from, session.win_summarize, registry);

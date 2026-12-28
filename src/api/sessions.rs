@@ -256,7 +256,7 @@ pub(crate) async fn set_trust_level(
 pub(crate) async fn list_session_turns(
     State(state): State<Arc<AppState>>,
     Path(id): Path<Uuid>,
-) -> Result<Json<Vec<agent::TurnOverview>>, String> {
+) -> Result<Json<Vec<agent::SceneOverview>>, String> {
     let branch = SessionRepository::active_branch(&state.sea_db, id)
         .await
         .map_err(|e| format!("db: {e}"))?;

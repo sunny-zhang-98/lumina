@@ -59,6 +59,33 @@ preloadSounds()
 // ── 滚动位置：吸底与锚点的互斥规则在 useChatScroll 里 ──
 const scroll = useChatScroll(messagesContainer)
 
+/** 当前视口顶部的那条消息 id：右侧导航据此高亮 + 加粗横条。 */
+const activeMessageId = ref<string>('')
+
+let activeRaf = 0
+/** 量「当前看到哪条」：第一条下沿越过容器顶部的就是。滚动时每帧最多算一次。 */
+function measureActiveMessage(): void {
+  cancelAnimationFrame(activeRaf)
+  activeRaf = requestAnimationFrame(() => {
+    const el = messagesContainer.value
+    if (!el) { activeMessageId.value = ''; return }
+    const top = el.getBoundingClientRect().top
+    for (const node of el.querySelectorAll<HTMLElement>('[data-message-id]')) {
+      if (node.getBoundingClientRect().bottom > top + 1) {
+        activeMessageId.value = node.dataset.messageId ?? ''
+        return
+      }
+    }
+    activeMessageId.value = ''
+  })
+}
+
+/** 消息滚动 = 先走 scroll.onScroll（吸底），再更新当前可见条。 */
+function onMessagesScroll(): void {
+  scroll.onScroll()
+  measureActiveMessage()
+}
+
 /** 可选 SOP 列表（只收 ok===true 的，加载失败的建不出来）。 */
 const sops = ref<SopItem[]>([])
 
@@ -71,6 +98,15 @@ const showSessions = ref(false)
 
 /** 只显示会进上下文的消息（主列表 + 右侧目录都过滤）。初值从 URL 的 `?view=context` 读。 */
 const onlyInContext = ref(useRoute().query.view === 'context')
+
+/** 目录里是否显示用户轮（关了只显示场景行）。初值从 URL 的 `?nav=users` 读。 */
+const showUserMessages = ref(useRoute().query.nav === 'users')
+
+/** 切「仅场景 / 用户消息」：状态走 URL，刷新不丢。 */
+function setShowUserMessages(v: boolean): void {
+  showUserMessages.value = v
+  syncUrl()
+}
 
 /** 一条列表项。上下文视图现在也是完整 Message，所以只有一种形态。 */
 type DisplayItem = { key: string; msg: Message }
@@ -95,7 +131,7 @@ session.init({
     if (m) m.action = action
   },
   captureAnchor: scroll.captureAnchor,
-  restoreScroll: scroll.restoreScroll,
+  restoreScroll: () => { scroll.restoreScroll(); measureActiveMessage() },
   scrollToBottom: scroll.scrollToBottom,
   refetchPreviews: () => refetchPreviews(),
   onFlowChanged: sid => { void flow.refreshFlowState(sid); void session.syncLiveMode(sid) },
@@ -203,6 +239,7 @@ function syncUrl(): void {
   const next: Record<string, string> = {}
   if (session.id) next.session = session.id
   if (onlyInContext.value) next.view = 'context'
+  if (showUserMessages.value) next.nav = 'users'
 
   // 没变就别动 history。否则每个 watch 触发都是一次真实的导航。
   const same = Object.entries(next).every(([k, v]) => queryValue(k) === v)
@@ -405,8 +442,11 @@ provide(
         <MessageNav
           :messages="session.messages"
           :onlyInContext="onlyInContext"
+          :showUserMessages="showUserMessages"
+          :activeMessageId="activeMessageId"
           @scrollTo="scroll.scrollToMessage"
           @toggleOnlyInContext="setOnlyInContext(!onlyInContext)"
+          @toggleShowUserMessages="setShowUserMessages(!showUserMessages)"
         />
 
         <!-- 本轮报错：错误事件在这里显形。以前只进 `run.error`，界面无一处读取。 -->
@@ -417,7 +457,7 @@ provide(
             {{ session.errorAction.label }}
           </el-button>
         </div>
-        <div class="messages" ref="messagesContainer" @scroll="scroll.onScroll">
+        <div class="messages" ref="messagesContainer" @scroll="onMessagesScroll">
         <div v-if="session.messages.length === 0" class="empty-hint">
           <p v-if="!session.sopName">这个会话没有绑定 SOP，没有流程可走。</p>
           <p v-else>向「{{ session.sopTitle || session.sopName }}」发送消息</p>

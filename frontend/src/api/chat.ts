@@ -760,15 +760,28 @@ export async function deleteSession(id: string): Promise<void> {
 /** 一条消息的处理动作。NULL = 没标记（用户消息走窗口默认；助手跟随同轮）。 */
 export type MessageAction = 'keep' | 'exclude' | 'summarize'
 
-/** 会话导航项：场景与用户输入混排。 */
-export interface TurnSummary {
-  kind: 'scene' | 'user'
+/** 会话导航项 · 第一层（场景）。第二层是它的 `turns`。 */
+export interface SceneSummary {
   message_id: string
-  /** 要显示的文字：scene 是场景名，user 是输入前 50 字。 */
+  /** 场景名。 */
   text: string
   action: MessageAction | null
-  /** 导航序号。只有 scene 项有（场景序号，与窗口边界同一套）。 */
-  number?: number
+  /** 场景序号（1-based，与窗口边界同一套）。 */
+  number: number
+  /** 整个场景的合计（自身 + 名下所有用户轮）。 */
+  tokens: number
+  tool_count: number
+  /** 名下的用户轮。 */
+  turns: TurnSummary[]
+}
+
+/** 会话导航项 · 第二层（用户轮）。 */
+export interface TurnSummary {
+  message_id: string
+  /** 输入前 50 字。 */
+  text: string
+  /** 未手动标记时后端按窗口边界补上（跟所属场景）。 */
+  action: MessageAction | null
   tokens: number
   tool_count: number
 }
@@ -802,7 +815,7 @@ export async function setMessageActions(
   return resp.json()
 }
 
-export async function fetchSessionTurns(sessionId: string): Promise<TurnSummary[]> {
+export async function fetchSessionTurns(sessionId: string): Promise<SceneSummary[]> {
   const resp = await httpFetch(`/api/sessions/${sessionId}/turns`)
   if (!resp.ok) throw new Error(`Failed to fetch session turns: ${resp.status}`)
   return resp.json()
