@@ -76,7 +76,7 @@ pub(crate) async fn call_tool_once(
                 .get(session_id)
                 .and_then(|live| live.scene()),
         )
-        .and_then(|(sop, scene)| crate::sop_config(state, &sop, &scene))
+        .and_then(|(sop, scene)| crate::agent::scene_config::build(state, &sop, &scene))
         .map(|c| c.tool_auto_run)
         .unwrap_or_default();
     let tctx =

@@ -1,5 +1,6 @@
 pub mod hub;
 pub mod policy;
+pub(crate) mod scene_config;
 mod stream;
 mod turn;
 

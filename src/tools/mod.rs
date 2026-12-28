@@ -140,8 +140,15 @@ impl ToolContext {
             staging,
             registry,
             whitelist,
+            sops: None,
             vision,
         }
+    }
+
+    /// 注入 SOP 表（给 `flow.get_scene` 查场景 persona）。
+    pub fn with_sops(mut self, sops: std::sync::Arc<crate::sop::SopRegistry>) -> Self {
+        self.sops = Some(sops);
+        self
     }
 }
 
@@ -177,6 +184,11 @@ pub struct ToolContext {
     /// `tool.list` 靠它过滤，让模型只看到本角色真正被授权的工具。
     /// 与 `registry` 一样只服务元工具；业务工具不读它。
     pub whitelist: std::collections::HashMap<String, bool>,
+    /// 已加载的 SOP 表。给 `flow.get_scene` 查场景 persona 用。
+    ///
+    /// 与 `registry` 一样只服务元工具；业务工具不读它。
+    /// `None` = 没注入（测试 / 不需要元工具的场合）。
+    pub sops: Option<std::sync::Arc<crate::sop::SopRegistry>>,
     /// 本轮所用模型是否接受图片输入。
     ///
     /// 工具靠它决定「该不该把图回给模型」：`fs.read_image` 在不支持视觉的模型上

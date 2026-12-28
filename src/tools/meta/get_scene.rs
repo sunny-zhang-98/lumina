@@ -84,6 +84,27 @@ impl Tool for FlowGetScene {
             "说明：不在上面两张表里的工具，本场景未授权，调用会被拒绝。\
 免确认只表示不用用户点头，命中危险策略仍会转人工。",
         );
+
+        // 场景 persona（人物设定）不拼进系统提示词，由这里交给模型。
+        let persona: Option<String> = ctx
+            .live
+            .sop_name
+            .read()
+            .unwrap()
+            .clone()
+            .and_then(|n| ctx.sops.as_ref()?.get(&n))
+            .and_then(|sop| {
+                sop.scene(&scene)
+                    .and_then(|s| s.spec.persona.clone())
+                    .map(|p| p.layout)
+            })
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty());
+        if let Some(persona) = persona {
+            out.push_str("\n\n【本场景人格】\n");
+            out.push_str(&persona);
+        }
+
         Ok(ToolOutcome::text(out))
     }
 }

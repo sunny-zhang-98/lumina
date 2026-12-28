@@ -10,7 +10,6 @@ import CapitalsView from '../views/experience/CapitalsView.vue'
 import InstructionsView from '../views/InstructionsView.vue'
 import ProvidersView from '../views/ProvidersView.vue'
 import SopsView from '../views/SopsView.vue'
-import ToolFormDebugView from '../views/ToolFormDebugView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -29,11 +28,6 @@ const router = createRouter({
       path: '/sops',
       name: 'sops',
       component: SopsView,
-    },
-    {
-      path: '/debug/toolform',
-      name: 'debug-toolform',
-      component: ToolFormDebugView,
     },
     {
       path: '/settings/providers',

@@ -77,6 +77,7 @@ impl RunEnv {
             whitelist,
             self.vision(),
         )
+        .with_sops(Arc::clone(&self.state.sops))
     }
 
     /// 本轮所用模型是否接受图片。
