@@ -277,8 +277,19 @@ impl SessionLive {
         *self.sop_name.write().unwrap() = sop_name.clone();
         *self.workspace_root.write().unwrap() = workspace_root;
 
-        // 当前场景：按 `step_id` 反查。空场景没有节点 → 栈留空，
-        // 等 `broadcast` / 进场景操作写进去（那时才知道 scene）。
+        // 优先用 scene 记录的栈快照；无快照则按 step_id 反查单层栈；都没有则留空。
+        let branch = crate::repositories::session::SessionRepository::active_branch(
+            &state.sea_db,
+            self.session_id,
+        )
+        .await
+        .ok()
+        .flatten();
+        let snapshot =
+            crate::repositories::message::last_scene_stack(&state.sea_db, self.session_id, branch)
+                .await
+                .ok()
+                .flatten();
         let scene = match (&sop_name, &row) {
             (Some(name), Some(r)) => r.step_id.and_then(|id| {
                 state
@@ -288,7 +299,8 @@ impl SessionLive {
             }),
             _ => None,
         };
-        *self.scene_stack.write().unwrap() = scene.into_iter().collect();
+        let stack = snapshot.unwrap_or_else(|| scene.into_iter().collect());
+        *self.scene_stack.write().unwrap() = stack;
     }
 
     pub fn thinking(&self) -> bool {

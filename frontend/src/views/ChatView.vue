@@ -18,7 +18,6 @@ import { useChatSession } from '@/stores/session'
 import { startAgentLink, stopAgentLink } from '@/composables/agentLink'
 import { usePlugins } from '@/composables/usePlugins'
 import { useToolApproval } from '@/composables/useToolApproval'
-import SceneNodesDialog from '@/components/flow/SceneNodesDialog.vue'
 import { useCommands, cmd } from '@/composables/useCommands'
 import SessionDialog from '@/components/SessionDialog.vue'
 import CreateSessionPanel from '@/components/CreateSessionPanel.vue'
@@ -563,13 +562,6 @@ provide(
       @close="closePreview"
       @approve="handleApprove(previewBlock.block.id, previewBlock.messageId)"
       @deny="denyTool(previewBlock.messageId, previewBlock.block.id, $event)"
-    />
-
-    <!-- ═══ 节点清单弹窗（f） ═══ -->
-    <SceneNodesDialog
-      v-model="flow.showDialog"
-      :sop-name="session.sopName"
-      :current-scene="flow.flowState?.scene ?? null"
     />
   </div>
 </template>

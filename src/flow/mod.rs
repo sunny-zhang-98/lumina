@@ -179,6 +179,7 @@ impl FlowEngine {
         op: SceneOp,
         scene: Option<&str>,
     ) -> Result<(), String> {
+        self.ensure_scene_stack(state, session_id).await;
         let mut stack = self.scene_stack_of(state, session_id).await;
         let scene = match op {
             SceneOp::Pop => {
@@ -215,7 +216,8 @@ impl FlowEngine {
                 s.to_string()
             }
         };
-        self.enter_with_stack(state, session_id, &scene, stack).await
+        self.enter_with_stack(state, session_id, &scene, stack, op.name())
+            .await
     }
 
     /// 当前会话的场景栈（底 → 顶）。
@@ -227,6 +229,45 @@ impl FlowEngine {
             .scene_stack()
     }
 
+    /// 栈为空时从最后一条 scene 记录的快照重建；场景已删则过滤，空则用入口场景。
+    async fn ensure_scene_stack(&self, state: &Arc<AppState>, session_id: Uuid) {
+        let live = state.runs.live(&session_id, state).await;
+        if !live.scene_stack().is_empty() {
+            return;
+        }
+        let Some(sop) = self.sop_of_session(state, session_id).await else {
+            return;
+        };
+        let branch = crate::repositories::session::SessionRepository::active_branch(
+            &state.sea_db,
+            session_id,
+        )
+        .await
+        .ok()
+        .flatten();
+        let restored =
+            match crate::repositories::message::last_scene_stack(&state.sea_db, session_id, branch)
+                .await
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("⚠️ 读 scene 栈快照失败（退回入口场景）: {e}");
+                    None
+                }
+            };
+        let stack: Vec<String> = restored
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| sop.scene(s).is_some())
+            .collect();
+        let stack = if stack.is_empty() {
+            vec![sop.spec.entry_scene.clone()]
+        } else {
+            stack
+        };
+        live.set_scene_stack(stack);
+    }
+
     /// 四个栈操作的公共部分：写 scene 记录、落位置、写栈、播报 `flow.get_scene`、推进。
     async fn enter_with_stack(
         &self,
@@ -234,6 +275,7 @@ impl FlowEngine {
         session_id: Uuid,
         scene: &str,
         stack: Vec<String>,
+        op: &str,
     ) -> Result<(), String> {
         let Some(sop) = self.sop_of_session(state, session_id).await else {
             return Err("当前会话没有绑定 SOP".to_string());
@@ -264,6 +306,8 @@ impl FlowEngine {
             entry,
             &title,
             scene,
+            op,
+            &stack,
         )
         .await
         .map_err(|e| format!("写 scene 记录失败: {e}"))?;
@@ -359,12 +403,9 @@ impl FlowEngine {
         sop: &crate::sop::LoadedSop,
     ) {
         let entry_map = Self::entry_by_scene(sop);
-        // 停下来了：记下当前场景名，`flow.get_scene` / `tool.list` 靠它报场景。
-        state
-            .runs
-            .live(&session_id, state)
-            .await
-            .set_scene(Some(scene.to_string()));
+        // 场景栈不在这里写：`enter_with_stack` 已经按 op 写好整条栈。
+        // （这里以前调 `set_scene` 把栈重置成 [scene] —— push 之后栈就塌成一层，
+        //  表现成「push 变成了 replace」。）
         let mut choices = Vec::new();
         if step.r#type == StepType::UserTalk {
             for next in &step.next {

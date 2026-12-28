@@ -5,6 +5,8 @@ import type { Provider } from '@/api/chat'
 const props = defineProps<{
   providers: Provider[]
   modelId: string
+  /** 没有值时按钮上显示的文字（缺省 = 空字符串）。 */
+  placeholder?: string
 }>()
 
 const emit = defineEmits<{
@@ -19,7 +21,7 @@ const currentModel = computed(() => {
       if (m.id === props.modelId) return { model: m.label }
     }
   }
-  return { model: props.modelId }
+  return { model: props.modelId || props.placeholder || '' }
 })
 
 function select(modelId: string) {

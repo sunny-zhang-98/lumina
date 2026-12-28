@@ -30,7 +30,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   /** 点了节点（调用方自己判断是不是当前节点）。 */
-  pick: [node: FlowChainNode]
+  pick: [node: FlowChainNode, event: MouseEvent]
   /** 改名输入框的内容变化（v-model:draft）。 */
   'update:draft': [value: string]
   /** 改名输入框回车 / 失焦 → 提交。 */
@@ -113,7 +113,7 @@ defineExpose({ inputRef })
           { 'is-current': isCurrent(n), 'is-pending': n.pending, 'is-clickable': clickableClass },
         ]"
         :title="nodeText(n)"
-        @click="clickableClass && emit('pick', n)"
+        @click="clickableClass && emit('pick', n, $event)"
       >{{ nodeText(n) }}</span>
     </template>
   </div>

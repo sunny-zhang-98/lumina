@@ -6,7 +6,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::sop::spec::{SceneSpec, StepNode, StepType};
+use crate::sop::spec::{Next, SceneSpec, StepNode, StepType};
 use crate::sop::StoreError;
 use crate::AppState;
 use uuid::Uuid;
@@ -149,6 +149,45 @@ pub async fn delete_scene(
     Path((sop, scene)): Path<(String, String)>,
 ) -> Result<Json<()>, ApiErr> {
     state.sops.remove_scene(&sop, &scene).map_err(map_err)?;
+    Ok(Json(()))
+}
+
+/// 一个待替换的节点内容（`patch_step` 用）。`id` / `position` 不从请求体取。
+#[derive(Debug, Deserialize)]
+pub struct StepPatchBody {
+    #[serde(rename = "type")]
+    pub r#type: StepType,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub config: serde_json::Value,
+    /// `null` / 缺省 = 沿用原出口。只改标题时才不用把整份 next 传上来。
+    #[serde(default)]
+    pub next: Option<Vec<Next>>,
+}
+
+/// PATCH /api/sops/{name}/steps/{step_id} —— 改一个节点的内容。
+///
+/// 只换 `type` / `title` / `config` / `next`，`id` / `position` 保留。
+/// `next` 缺省表示不动出口。节点所属 scene 由后端反查（前端不必传）。
+pub async fn patch_step(
+    State(state): State<Arc<AppState>>,
+    Path((sop, step_id)): Path<(String, Uuid)>,
+    Json(body): Json<StepPatchBody>,
+) -> Result<Json<()>, ApiErr> {
+    let replace_next = body.next.is_some();
+    let node = StepNode {
+        id: step_id,
+        r#type: body.r#type,
+        title: body.title,
+        config: body.config,
+        next: body.next.unwrap_or_default(),
+        position: None,
+    };
+    state
+        .sops
+        .patch_step(&sop, step_id, node, replace_next)
+        .map_err(map_err)?;
     Ok(Json(()))
 }
 

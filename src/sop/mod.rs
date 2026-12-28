@@ -125,6 +125,56 @@ impl SopRegistry {
         Ok(())
     }
 
+    /// 改一个节点：`id` 定位到所属 scene，只替换那一项的
+    /// `type` / `title` / `config` / `next`，其余（`position`、同场景其他节点、
+    /// scene 的其它字段）原样保留。
+    ///
+    /// 整个过程在同一把写锁里：读 scene → 改 → 写回 → reload。
+    /// 找不到节点或 scene 都返回 [`StoreError::NotFound`]。
+    pub fn patch_step(
+        &self,
+        sop_name: &str,
+        step_id: Uuid,
+        node: StepNode,
+        replace_next: bool,
+    ) -> Result<(), StoreError> {
+        let lock = self.write_lock(sop_name);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+        let sop = self
+            .get(sop_name)
+            .ok_or_else(|| StoreError::NotFound(sop_name.to_string()))?;
+        let scene_name = sop
+            .scene_of_step(step_id)
+            .ok_or_else(|| StoreError::NotFound(format!("节点不存在: {step_id}")))?
+            .to_string();
+
+        let mut spec = sop
+            .scene(&scene_name)
+            .ok_or_else(|| StoreError::NotFound(format!("scene 不存在: {scene_name}")))?
+            .spec
+            .clone();
+
+        let idx = spec
+            .steps
+            .iter()
+            .position(|s| s.id == step_id)
+            .ok_or_else(|| StoreError::NotFound(format!("节点不存在: {step_id}")))?;
+
+        // 只换内容字段，`id` / `position` 保留原样（位置是画布坐标，不属于编辑表单）。
+        let cur = &mut spec.steps[idx];
+        cur.r#type = node.r#type;
+        cur.title = node.title;
+        cur.config = node.config;
+        if replace_next {
+            cur.next = node.next;
+        }
+
+        store::save_scene(&self.root, sop_name, &spec, None)?;
+        self.reload();
+        Ok(())
+    }
+
     pub fn save_scene(
         &self,
         sop_name: &str,

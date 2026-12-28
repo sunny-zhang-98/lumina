@@ -18,6 +18,56 @@ fn bad(msg: &str) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, msg.to_string())
 }
 
+/// 栈合并后的工具清单：给前端面板展示用。
+///
+/// 语义和 `scene_config::build_stack` 完全一致（栈底先、栈顶后，同名工具上层覆盖），
+/// 这里只是把结果翻成 JSON 列表。工具名用内部名（带点），和授权表一致。
+fn scene_tools(state: &AppState, sop: &crate::sop::LoadedSop, stack: &[String]) -> Vec<serde_json::Value> {
+    let scenes = sop.scenes_map();
+    let cap = crate::sop::scene_stack::merge_scene_stack(stack, &scenes);
+
+    // 工具来自栈上哪个场景（顶层覆盖者胜）。栈顶优先，所以倒着找第一个。
+    let per_scene: Vec<(String, Vec<String>)> = stack
+        .iter()
+        .map(|n| {
+            (
+                n.clone(),
+                crate::sop::scene::resolve_scene(n, &scenes)
+                    .tools
+                    .into_keys()
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let source_of = |tool: &str| -> Option<String> {
+        per_scene
+            .iter()
+            .rev()
+            .find(|(_, tools)| tools.iter().any(|t| t == tool))
+            .map(|(name, _)| name.clone())
+    };
+
+    cap.tools
+        .iter()
+        .map(|(tool, grant)| {
+            let handle = state.registry.get(tool);
+            let def = handle.as_ref().map(|t| t.def());
+            let name = def
+                .map(|d| crate::tools::to_api_name(&d.name))
+                .unwrap_or_else(|| tool.clone());
+            serde_json::json!({
+                "name": name,
+                "chinese_name": def.map(|d| d.chinese_name.clone()).unwrap_or_default(),
+                "description": def
+                    .map(|d| d.description.lines().next().unwrap_or("").trim().to_string())
+                    .unwrap_or_default(),
+                "scene": source_of(tool),
+                "auto_run": grant.auto_run,
+            })
+        })
+        .collect()
+}
+
 #[derive(Deserialize)]
 pub struct NextBody {
     pub session_id: String,
@@ -135,8 +185,17 @@ pub async fn flow_state(
 
     // 空场景：没有当前节点，只有 scene。
     let Some(step) = step else {
+        let scene_stack = state
+            .runs
+            .sessions
+            .get(session_id)
+            .map(|l| l.scene_stack())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| vec![scene.clone()]);
         return Ok(Json(serde_json::json!({
             "scene": scene,
+            "scene_stack": scene_stack,
+            "scene_tools": scene_tools(&state, &sop, &scene_stack),
             "current_step": null,
             "choices": [],
             "history": [],
@@ -218,6 +277,7 @@ pub async fn flow_state(
     Ok(Json(serde_json::json!({
         "scene": scene,
         "scene_stack": scene_stack,
+        "scene_tools": scene_tools(&state, &sop, &scene_stack),
         "current_step": step,
         "choices": choices,
         "history": history,

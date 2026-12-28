@@ -6,10 +6,17 @@
  * 流程状态不用 props 传 —— 直接读 `useFlowStore()`，少一层透传。
  */
 import { computed, nextTick, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useFlowStore } from '@/stores/flow'
 import { useChatSession } from '@/stores/session'
 import SceneDialog from '@/components/flow/SceneDialog.vue'
+import SceneToolsDialog from '@/components/flow/SceneToolsDialog.vue'
 import FlowChain from '@/components/flow/FlowChain.vue'
+import StepEditPopover from '@/components/flow/StepEditPopover.vue'
+import type { FlowChainNode } from '@/api/flow'
+import * as flowApi from '@/api/flow'
+import { getScene, listScenes } from '@/api/sop'
+import type { StepDraft } from '@/components/flow/StepEditPopover.vue'
 
 defineProps<{
   /** 当前会话 id（null = 还没建，整条不渲染） */
@@ -35,10 +42,84 @@ const chainRef = ref<InstanceType<typeof FlowChain> | null>(null)
 /** 场景弹窗：新建 / 编辑共用。`dialogScene` 非空 = 编辑该场景，空 = 新建。 */
 const showSceneDialog = ref(false)
 const dialogScene = ref<string | null>(null)
+/** 工具清单面板：显示栈合并后的工具。 */
+const showToolsDialog = ref(false)
 
 /** 链上这一项是不是当前节点（改名的可点范围只在它上面）。 */
 function isCurrent(n: { step_id: string }): boolean {
   return n.step_id === flow.flowState?.current_step?.id
+}
+
+// ── 节点编辑 ──
+
+/** 正在编辑的节点。 */
+const editStep = ref<StepDraft | null>(null)
+const showStepPopover = ref(false)
+/** 面板锚点（节点元素的位置，面板出现在其上方）。 */
+const editAnchor = ref<{ x: number; y: number } | null>(null)
+
+/** 出口候选：场景名 → 该场景的节点。 */
+const nodesByScene = ref<Record<string, { id: string; title: string }[]>>({})
+
+/** 场景列表：出口第一级下拉的候选（含自己）。 */
+const sceneNames = ref<string[]>([])
+
+/** 拉一次场景 → 节点表（出口下拉用）。每次打开面板刷一遍。 */
+async function loadSceneNodes(): Promise<void> {
+  if (!session.sopName) return
+  const list = await listScenes(session.sopName)
+  sceneNames.value = list.map(s => s.name)
+  const out: Record<string, { id: string; title: string }[]> = {}
+  for (const s of list) {
+    out[s.name] = s.chain.map(c => ({ id: c.id, title: c.title }))
+  }
+  nodesByScene.value = out
+}
+
+/** 拉当前节点的完整 step（`flow_state.current_step` 不带 `next`）。 */
+async function loadStepDetail(stepId: string): Promise<StepDraft | null> {
+  const sop = session.sopName
+  if (!sop) return null
+  const list = await listScenes(sop)
+  const owner = list.find(s => s.chain.some(c => c.id === stepId))
+  if (!owner) return null
+  const spec = await getScene(sop, owner.name)
+  const s = spec.steps.find(x => x.id === stepId)
+  if (!s) return null
+  return { id: s.id, type: s.type, title: s.title, config: s.config ?? {}, next: s.next ?? [] }
+}
+
+function onPickNode(n: FlowChainNode, e?: MouseEvent): void {
+  const r = (e?.target as HTMLElement | null)?.getBoundingClientRect()
+  editAnchor.value = r ? { x: r.left + r.width / 2, y: r.top } : null
+  void (async () => {
+    const [detail] = await Promise.all([loadStepDetail(n.step_id), loadSceneNodes()])
+    if (!detail) {
+      ElMessage.error('读取节点失败')
+      return
+    }
+    editStep.value = detail
+    showStepPopover.value = true
+  })()
+}
+
+async function onSaveStep(d: StepDraft): Promise<void> {
+  const ok = await flow.saveStep(session.sopName, d.id, {
+    type: d.type,
+    title: d.title,
+    config: d.config,
+    next: d.next.map((n) => ({ scene: n.scene ?? null, node: n.node ?? null })),
+  })
+  if (!ok) return
+  ElMessage.success('已保存')
+  showStepPopover.value = false
+  editStep.value = null
+}
+
+function onDeleteStep(id: string): void {
+  console.log('[未接后端] 删除节点', id)
+  editStep.value = null
+  showStepPopover.value = false
 }
 
 async function startEdit(): Promise<void> {
@@ -59,7 +140,16 @@ async function commitEdit(): Promise<void> {
   editing.value = false
   // 没变 / 空 → 当作取消，不发请求
   if (!step || !t || t === (step.title ?? '')) return
-  await flow.renameNode(session.sopName, step.id, t)
+  // `flow_state.current_step.type` 是宽类型（含 scene / prune），
+  // 但 SOP 节点的 type 只有这三种。
+  if (step.type !== 'user_talk' && step.type !== 'send_command' && step.type !== 'tool_call') return
+  await flow.saveStep(session.sopName, step.id, {
+    type: step.type,
+    title: t,
+    config: step.config ?? {},
+    // 不传 next = 沿用原来的出口（`flow_state.current_step` 里也没有 next）。
+    next: null,
+  })
 }
 
 /** Esc 取消 —— Esc / Enter / 失焦都归 `FlowChain` 自己处理，这里只接事件。 */
@@ -141,6 +231,19 @@ watch(
       title="新建场景"
       @click="dialogScene = null; showSceneDialog = true"
     ><Icon name="plus" :size="12" /></button>
+    <SceneToolsDialog
+      v-model="showToolsDialog"
+      :stack="sceneStack"
+      :tools="flow.flowState?.scene_tools ?? []"
+    >
+      <template #reference>
+        <button
+          type="button"
+          class="flow-edit"
+          title="查看当前场景栈合并后的工具清单"
+        ><Icon name="tools" :size="12" /></button>
+      </template>
+    </SceneToolsDialog>
     <FlowChain
       v-if="chain.length"
       ref="chainRef"
@@ -149,7 +252,7 @@ watch(
       :editing-id="editing ? (flow.flowState?.current_step?.id ?? null) : null"
       :draft="draft"
       clickable
-      @pick="n => isCurrent(n) && startEdit()"
+      @pick="onPickNode"
       @update:draft="v => (draft = v)"
       @commit="commitEdit"
       @cancel="cancelEdit"
@@ -157,6 +260,18 @@ watch(
     <span v-if="flow.awaitingInput" class="flow-hint">在等你的输入，回车继续</span>
     <span v-else-if="flow.flowHint" class="flow-hint flow-hint-warn">{{ flow.flowHint }}</span>
   </div>
+
+  <!-- 节点编辑气泡（临时：mock 数据，未接后端） -->
+  <StepEditPopover
+    v-model="showStepPopover"
+    :step="editStep"
+    :scene="flow.flowState?.scene ?? null"
+    :scenes="sceneNames"
+    :nodes-by-scene="nodesByScene"
+    :anchor="editAnchor"
+    @save="onSaveStep"
+    @delete="onDeleteStep"
+  />
 
   <SceneDialog
     v-model="showSceneDialog"
@@ -192,12 +307,17 @@ watch(
 }
 
 .stack-chip {
-  padding: 2px 6px;
-  border: 1px solid #12897F;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--ds-primary);
   border-radius: var(--ds-r-sm);
-  background: color-mix(in srgb, #12897F 8%, var(--ds-surface));
-  color: #12897F;
+  background: color-mix(in srgb, var(--ds-primary) 8%, var(--ds-surface));
+  color: var(--ds-primary);
   font-size: 12px;
+  line-height: 1;
   cursor: pointer;
   max-width: 120px;
   white-space: nowrap;
@@ -206,7 +326,7 @@ watch(
 }
 
 .stack-chip.is-top {
-  background: color-mix(in srgb, #12897F 22%, var(--ds-surface));
+  background: color-mix(in srgb, var(--ds-primary) 22%, var(--ds-surface));
   font-weight: 600;
 }
 
@@ -267,9 +387,9 @@ watch(
   animation: flow-choice-in 240ms ease-out both;
 }
 
-/* 跨场景出口：scene 名用暗一点的绿色缀在按钮尾部 */
+/* 跨场景出口：scene 名用主色缀在按钮尾部 */
 .choice-scene {
-  color: #12897F;
+  color: var(--ds-primary);
   opacity: 0.85;
 }
 
@@ -294,7 +414,7 @@ watch(
 }
 /* 场景节点：和「切模式」的紫区分开 —— 两件事现在分开了，颜色也该分开 */
 .flow-choice.t-scene {
-  border-left-color: #12897F;
+  border-left-color: var(--ds-primary);
 }
 .flow-choice.t-send_command {
   border-left-color: var(--ds-success);

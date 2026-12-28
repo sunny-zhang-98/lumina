@@ -1,0 +1,160 @@
+<script setup lang="ts">
+/**
+ * 场景栈合并后的工具清单 —— 挂在按钮旁的弹出面板，只读展示。
+ *
+ * 数据来自 `flow_state.scene_tools`：后端已按「栈底 → 栈顶」叠好，同名工具上层覆盖。
+ * 这里不重新合并，只按来源场景的栈顺序排行。
+ *
+ * 触发器（按钮）由父组件通过 `#reference` 插槽给；本组件只管气泡里的表格。
+ */
+import { computed } from 'vue'
+import { ElPopover, ElTable, ElTableColumn } from 'element-plus'
+import type { SceneTool } from '@/api/flow'
+
+const visible = defineModel<boolean>('modelValue', { default: false })
+
+const props = defineProps<{
+  /** 栈数组（底 → 顶），只用来排行的先后。 */
+  stack?: string[]
+  tools?: SceneTool[]
+}>()
+
+/** 栈顺序（底 → 顶）用来排行的先后，没有来源的放最后。 */
+const orderOf = computed(() => {
+  const order = props.stack?.length ? [...props.stack] : []
+  for (const t of props.tools ?? []) {
+    const s = t.scene ?? ''
+    if (s && !order.includes(s)) order.push(s)
+  }
+  return order
+})
+
+/** 按来源场景的栈顺序排好的行。 */
+const rows = computed(() => {
+  const order = orderOf.value
+  const rank = (s?: string | null): number => {
+    const i = s ? order.indexOf(s) : -1
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i
+  }
+  return [...(props.tools ?? [])]
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => rank(a.t.scene) - rank(b.t.scene) || a.i - b.i)
+    .map((x) => x.t)
+})
+</script>
+
+<template>
+  <ElPopover
+    v-model:visible="visible"
+    placement="top-start"
+    trigger="hover"
+    :width="820"
+    :show-arrow="false"
+    :enterable="true"
+    :show-timeout="150"
+    :hide-timeout="200"
+  >
+    <template #reference>
+      <slot name="reference" />
+    </template>
+
+    <div class="st-root">
+      <div class="st-head">当前可用工具</div>
+      <div v-if="!tools?.length" class="st-empty">当前场景栈没有工具。</div>
+      <ElTable v-else :data="rows" class="st-table" max-height="50vh">
+        <ElTableColumn prop="scene" label="场景" width="110">
+          <template #default="{ row }">
+            <span class="st-scene">{{ row.scene || '未归属' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn prop="name" label="名称" width="190">
+          <template #default="{ row }">
+            <code class="st-name">{{ row.name }}</code>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn prop="chinese_name" label="中文名" width="150" show-overflow-tooltip />
+        <ElTableColumn label="授权" width="80">
+          <template #default="{ row }">
+            <span class="st-mode" :class="{ on: row.auto_run }">{{
+              row.auto_run ? '免确认' : '需确认'
+            }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn prop="description" label="说明" min-width="240" show-overflow-tooltip />
+      </ElTable>
+    </div>
+  </ElPopover>
+</template>
+
+<style scoped>
+.st-root {
+  min-height: 100px;
+}
+
+.st-head {
+  margin-bottom: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ds-text-strong);
+}
+
+.st-empty {
+  font-size: 13px;
+  color: var(--ds-text-dim);
+}
+
+/* el-table 只做容器，细节分给各个单元 */
+.st-table {
+  --el-table-border-color: var(--ds-border);
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-row-hover-bg-color: var(--ds-surface-2);
+  --el-table-header-bg-color: transparent;
+  --el-table-header-text-color: var(--ds-text-dim);
+  --el-table-text-color: var(--ds-text);
+  font-size: 0.9rem;
+}
+
+/* 行高放大一档，读得松一点 */
+.st-table :deep(.el-table__cell) {
+  padding: 12px 0;
+}
+
+/* 列宽都按内容给，不折行 */
+.st-table :deep(.cell) {
+  white-space: nowrap;
+}
+
+.st-table :deep(.el-table__header .el-table__cell) {
+  padding: 10px 0;
+  font-weight: 600;
+}
+
+.st-scene {
+  color: var(--ds-primary);
+  font-weight: 500;
+}
+
+.st-name {
+  font-family: var(--ds-font-mono);
+  font-size: 0.84rem;
+  padding: 3px 8px;
+  border-radius: var(--ds-r-sm);
+  background: var(--ds-surface-2);
+  color: var(--ds-text-strong);
+}
+
+.st-mode {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--ds-r-sm);
+  background: var(--ds-surface-2);
+  color: var(--ds-text-dim);
+  font-size: 0.8rem;
+}
+
+.st-mode.on {
+  color: var(--ds-success);
+  background: color-mix(in srgb, var(--ds-success) 12%, var(--ds-surface-2));
+}
+</style>

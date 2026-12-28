@@ -17,8 +17,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { useCommands, cmd } from '@/composables/useCommands'
-import { useModal } from '@/composables/useModalScope'
 import { bus } from '@/api/bus'
 import * as flowApi from '@/api/flow'
 import type { FlowChoice, FlowRuntimeState, SceneOp } from '@/api/flow'
@@ -46,13 +44,9 @@ export const useFlowStore = defineStore('flow', () => {
   /** 注册 / 副作用只做一次（store 只建一次，但 `init` 可能被调多次）。 */
   let started = false
 
-  /** 流程编排弹窗。 */
-  const showDialog = ref(false)
   /**
    * 对话页是不是「在台上」（KeepAlive 下切换路由不销毁）。
    *
-   * 本 store 注册的 `chat.openFlow` 是全局的，切到别的页面后组件还在、
-   * 注册没撤，不判这一条的话在 /sops 按 `f` 也会弹流程编排。
    * 由 `ChatView` 在 `onActivated` / `onDeactivated` 里同步。
    */
   const pageActive = ref(false)
@@ -214,26 +208,29 @@ export const useFlowStore = defineStore('flow', () => {
   }
 
   /**
-   * 改当前节点的显示名。
+   * 保存一个节点的完整内容：`type` / `title` / `config` / `next`。
    *
-   * 只写 `title`（后端 `PATCH /api/sops/{name}/nodes/{id}`），不动流程走向。
-   * 写完重拉 `flow_state` —— 链和待选卡片上显示的是同一份数据里的标题。
+   * 后端 `PATCH /api/sops/{name}/steps/{step_id}` 一个写锁里完成「读 scene → 改 → 写回」，
+   * 节点所属 scene 由后端反查，前端不用知道。写完重拉 `flow_state`。
+   *
+   * `next` 传 `null` = 不改出口（只改标题时用）。
    */
-  async function renameNode(
-    sopName: string | null,
-    nodeId: string,
-    title: string,
-  ): Promise<void> {
-    const t = title.trim()
-    if (!sopName || !nodeId || !t) return
+  async function saveStep(sopName: string | null, stepId: string, patch: {
+    type: import('@/api/sop').StepType
+    title: string
+    config: Record<string, unknown>
+    next: { scene: string | null; node: string | null }[] | null
+  }): Promise<boolean> {
+    if (!sopName || !stepId) return false
     try {
-      await flowApi.renameNode(sopName, nodeId, t)
+      await flowApi.patchStep(sopName, stepId, patch)
     } catch (e) {
-      console.error('Failed to rename node:', e)
-      ElMessage.error(`改名失败：${e instanceof Error ? e.message : String(e)}`)
-      return
+      console.error('Failed to save step:', e)
+      ElMessage.error(`保存节点失败：${e instanceof Error ? e.message : String(e)}`)
+      return false
     }
     await refreshFlowState(sessionId())
+    return true
   }
 
   /**
@@ -289,16 +286,6 @@ export const useFlowStore = defineStore('flow', () => {
       },
     )
 
-    useModal(showDialog, { id: 'flow.escape', desc: '关闭流程编排' })
-    const { register } = useCommands()
-    register(
-      cmd('chat.openFlow', ['f'], 'chat', '编辑当前 SOP 的流程')(
-        () => pageActive.value && !showDialog.value,
-        () => {
-          showDialog.value = true
-        },
-      ),
-    )
 
     /** 后端流程状态变了（走到新节点 / 结束）→ 重拉完整状态。 */
     const onFlowState = (f: { session_id: string; state: unknown }): void => {
@@ -324,7 +311,6 @@ export const useFlowStore = defineStore('flow', () => {
 
   return {
     // 状态
-    showDialog,
     pageActive,
     flowState,
     flowChoices,
@@ -337,7 +323,7 @@ export const useFlowStore = defineStore('flow', () => {
     pickChoice,
     submitInput,
     waitForNode,
-    renameNode,
+    saveStep,
     sceneStackOp,
   }
 })

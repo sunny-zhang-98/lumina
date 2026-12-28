@@ -228,22 +228,27 @@ export function patchSopPolicies(
  * 只是它们之后再加载就找不到 spec 了。
  */
 /**
- * 改一个节点的显示名。只动 `title`，其余字段原样保留。
+ * 改一个节点的完整内容：`type` / `title` / `config` / `next`。
  *
- * 和 `saveSop`（整份覆盖）不同：这里后端保证只改这一个字段，用来做
- * 「流程条上点当前节点直接改名」这类轻量编辑。
+ * 后端 `PATCH /api/sops/{name}/steps/{step_id}`：在同一把写锁里「读 scene → 改 → 写回」，
+ * 节点所属 scene 由后端反查。`id` / `position` 保留不变。
  */
-export function renameNode(
+export function patchStep(
   name: string,
-  nodeId: string,
-  title: string,
-  expectHash: string | null = null,
-): Promise<{ ok: boolean; title: string }> {
-  return req<{ ok: boolean; title: string }>(
-    `/api/sops/${encodeURIComponent(name)}/nodes/${encodeURIComponent(nodeId)}`,
+  stepId: string,
+  patch: {
+    type: import('./sop').StepType
+    title: string
+    config: Record<string, unknown>
+    /** `null` = 不改出口（只改标题时传）。 */
+    next: { scene: string | null; node: string | null }[] | null
+  },
+): Promise<void> {
+  return req<void>(
+    `/api/sops/${encodeURIComponent(name)}/steps/${encodeURIComponent(stepId)}`,
     {
       method: 'PATCH',
-      body: JSON.stringify({ title, expect_hash: expectHash }),
+      body: JSON.stringify(patch),
     },
   )
 }
@@ -290,11 +295,26 @@ export interface FlowChainNode {
   pending?: boolean
 }
 
+/** 栈合并后的一条工具（`flow_state.scene_tools` 的每一项）。 */
+export interface SceneTool {
+  /** API 名（带下划线），和 `tool_list` 里那套一致。 */
+  name: string
+  chinese_name?: string
+  /** 一句话说明（只取第一行）。 */
+  description?: string
+  /** 来自栈上哪个场景（同名工具取栈顶那个）。 */
+  scene?: string | null
+  /** 是否免确认直接执行。 */
+  auto_run?: boolean
+}
+
 export interface FlowRuntimeState {
   /** 当前所在 scene 名（栈顶）。 */
   scene?: string
   /** 场景栈（底 → 顶）。栈顶 = 当前场景。空的 = 没定位到。 */
   scene_stack?: string[]
+  /** 栈合并后的工具清单（后端已按栈底 → 栈顶叠好、同名覆盖）。 */
+  scene_tools?: SceneTool[]
   /** 当前所在节点。没有 = 会话没绑 SOP 或 SOP 没有起点。 */
   current_step?: {
     id: string

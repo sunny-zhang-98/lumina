@@ -92,6 +92,8 @@ export const useChatSession = defineStore('session', () => {
   const sopName = ref<string | null>(null)
   const sopTitle = ref<string | null>(null)
   const sopMetaTools = ref(false)
+  /** 绑定 SOP 的默认模型（`spec.default_model`）；null = 没设。 */
+  const sopDefaultModel = ref<string | null>(null)
   const workspaceRoot = ref<string | null>(null)
   const modeId = ref<string | null>(null)
   const isStreaming = computed<boolean>(() => {
@@ -327,11 +329,13 @@ export const useChatSession = defineStore('session', () => {
             if (sopName.value !== name) return
             sopTitle.value = d.spec?.title ?? null
             sopMetaTools.value = d.spec?.meta_tools ?? false
+            sopDefaultModel.value = d.spec?.default_model ?? null
           })
           .catch(e => console.warn('读取 SOP 详情失败:', e))
       } else {
         sopTitle.value = null
         sopMetaTools.value = false
+        sopDefaultModel.value = null
       }
       // 库里存的是**传输层行布局**（tool_result 单独成行、工具名是 API 名），
       // 不能直接当 UI 用 —— 归一后和实时流出的形状一致，审批状态也一并算好。
@@ -399,6 +403,7 @@ export const useChatSession = defineStore('session', () => {
     sopName.value = null
     sopTitle.value = null
     sopMetaTools.value = false
+    sopDefaultModel.value = null
     trustLevel.value = DEFAULT_TRUST_LEVEL
     modeId.value = null
     workspaceRoot.value = null
@@ -498,6 +503,7 @@ export const useChatSession = defineStore('session', () => {
     sopName,
     sopTitle,
     sopMetaTools,
+    sopDefaultModel,
     workspaceRoot,
     modeId,
     isStreaming,

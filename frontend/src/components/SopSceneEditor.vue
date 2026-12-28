@@ -3,7 +3,6 @@
  * 场景能力编辑：工具引用 + 策略引用 + extends / remove。
  *
  * 场景就是包 —— 直接选本 SOP 的工具和策略，并可继承其他场景。
- * 节点 / 出口仍走 SceneNodesDialog，这里不管图。
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -17,7 +16,6 @@ import {
   type SceneSpec,
 } from '@/api/sop'
 import { listTools, listPolicies, type ToolItem, type PolicyItem } from '@/api/items'
-import SceneNodesDialog from '@/components/flow/SceneNodesDialog.vue'
 import ScenePolicyBoard from '@/components/policy/ScenePolicyBoard.vue'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
 
@@ -30,7 +28,6 @@ const spec = ref<SceneSpec | null>(null)
 const tools = ref<ToolItem[]>([])
 const policies = ref<PolicyItem[]>([])
 const loading = ref(false)
-const nodesDialog = ref(false)
 const toolPicker = ref(false)
 
 /** 主体 tab：工具 / 策略。 */
@@ -199,7 +196,6 @@ async function save(): Promise<void> {
       <aside class="scene-side">
         <div class="side-head">
           <span>场景</span>
-          <el-button size="small" @click="nodesDialog = true">节点清单…</el-button>
         </div>
         <div class="scene-list">
           <div
@@ -319,8 +315,6 @@ async function save(): Promise<void> {
         </template>
       </div>
     </div>
-
-    <SceneNodesDialog v-model="nodesDialog" :sop-name="props.sop" :current-scene="sceneName" />
   </div>
 </template>
 

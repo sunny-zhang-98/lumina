@@ -367,6 +367,10 @@ async fn main() {
             axum::routing::post(api::scenes::apply_after),
         )
         .route(
+            "/api/sops/{name}/steps/{step_id}",
+            axum::routing::patch(api::scenes::patch_step),
+        )
+        .route(
             "/api/scenes",
             get(api::scenes::list_sops),
         )

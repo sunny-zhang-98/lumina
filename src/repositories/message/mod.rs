@@ -121,19 +121,15 @@ pub async fn create_tool_call_pair(
     Ok(vec![assistant, user])
 }
 
-/// 插入一条 `scene` 场景记录（流程走到 `scene` 节点时调）。
-///
-/// content 放 `{type:"scene", step_id, step_name, scene}` —— 节点 id + 节点名 + **场景名**。
-/// `scene` 是 scene 的键（文件名），空场景没有节点时靠它定位「当前在哪个 scene」。
-///
-/// 它不参与 LLM 对话：`split_turns` 只认 `role == "user"`，`scene` 天然进不去任何一轮。
-/// 它的作用是让消息列表能区分「连续两次进同一段」，并且**充当分段边界**。
+/// 插入一条 `scene` 场景记录：`{type, step_id, step_name, scene, op, stack}`，`stack` 是操作后的全量快照。
 pub async fn create_scene(
     db: &DatabaseConnection,
     session_id: Uuid,
     step_id: Uuid,
     step_name: &str,
     scene_key: &str,
+    op: &str,
+    stack: &[String],
 ) -> Result<MessageDto, sea_orm::DbErr> {
     let branch =
         crate::repositories::session::SessionRepository::active_branch(db, session_id).await?;
@@ -142,6 +138,8 @@ pub async fn create_scene(
         "step_id": step_id,
         "step_name": step_name,
         "scene": scene_key,
+        "op": op,
+        "stack": stack,
     })];
     create(
         db,
@@ -177,6 +175,37 @@ pub async fn last_scene_key(
             .and_then(|v| v.as_str())
         {
             return Ok(Some(k.to_string()));
+        }
+    }
+    Ok(None)
+}
+
+/// 最后一条 scene 记录的栈快照；旧记录无 `stack` 时退回 `[scene]`。
+pub async fn last_scene_stack(
+    db: &DatabaseConnection,
+    session_id: Uuid,
+    branch_id: Option<Uuid>,
+) -> Result<Option<Vec<String>>, sea_orm::DbErr> {
+    let path = find_path(db, session_id, branch_id, true).await?;
+    for m in path.iter().rev() {
+        if m.role != "scene" {
+            continue;
+        }
+        let Some(first) = m.content.first() else {
+            continue;
+        };
+        if let Some(arr) = first.get("stack").and_then(|v| v.as_array()) {
+            let stack: Vec<String> = arr
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            if !stack.is_empty() {
+                return Ok(Some(stack));
+            }
+        }
+        // 快照缺失（旧记录）→ 用 `scene` 字段兜底成单层栈。
+        if let Some(k) = first.get("scene").and_then(|v| v.as_str()) {
+            return Ok(Some(vec![k.to_string()]));
         }
     }
     Ok(None)
