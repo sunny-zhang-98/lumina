@@ -115,6 +115,7 @@ SOP 的核心不是流程化，而是四件事：**场景**（现在在做什么
 | 文档 | 内容 |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 架构与实现：数据约定、目录结构、API、工具系统、插件协议 |
+| [doc/standards/](doc/standards/README.md) | 规范：前端规范（Design Tokens / 组件样式 / Element Plus / WS 约定） |
 
 ### 开发
 

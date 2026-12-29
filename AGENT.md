@@ -181,6 +181,7 @@ cd frontend && pnpm type-check && pnpm test # 前端类型 + 单测
 | 策略包 | [doc/design/policy-packs.md](doc/design/policy-packs.md) |
 | 外部插件协议 | [plugin/README.md](plugin/README.md) |
 | 管理者清单（按域管文件、四区分级、统计行数） | [doc/managers/README.md](doc/managers/README.md) |
+| 规范（前端） | [doc/standards/README.md](doc/standards/README.md) |
 | 怎么提 PR | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## 9. 给 AI 代理的额外提醒

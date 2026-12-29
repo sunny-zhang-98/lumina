@@ -63,6 +63,17 @@ const loading = ref(false)
 
 const isCreate = computed(() => mode.value === 'create')
 
+/** 入口场景下拉项：继承专用（inherit_only）的场景不能当入口，过滤掉；当前值不在列表里也保留。 */
+const sceneOptions = computed<string[]>(() => {
+  const names = (baseDetail.value?.scenes ?? [])
+    .filter((s) => !s.inherit_only)
+    .map((s) => s.name)
+  const cur = entryScene.value.trim()
+  if (cur && !names.includes(cur)) names.unshift(cur)
+  if (!names.length) names.push('start')
+  return names
+})
+
 watch(
   sopName,
   async (n) => {
@@ -212,7 +223,14 @@ async function save(): Promise<void> {
           <textarea v-model="prompt" class="rs-prompt" rows="18" />
 
           <label class="rs-label">入口场景（scene）</label>
-          <input v-model="entryScene" class="rs-name" placeholder="start" />
+          <el-select
+            v-model="entryScene"
+            style="width: 100%"
+            size="large"
+            placeholder="选择入口场景"
+          >
+            <el-option v-for="s in sceneOptions" :key="s" :label="s" :value="s" />
+          </el-select>
         </div>
 
         <div class="rs-col">
