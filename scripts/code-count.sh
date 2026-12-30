@@ -19,4 +19,5 @@
     ':(exclude)Cargo.toml' \
     ':(exclude).*' \
     ':(exclude)*.md' \
+    ':(exclude)src/sop/builtin' \
     | xargs wc -l | sort -n
