@@ -30,6 +30,8 @@ fn def() -> ToolDef {
             "properties": {}
         }),
         tpl: Default::default(),
+        resources: Vec::new(),
+        write: false,
     }
 }
 

@@ -259,6 +259,10 @@ pub struct ToolDef {
     /// `args`、单行参数摘要 → `args_label`、结果模板 → `result`。字段语义见
     /// [`ToolTpl`]。空 = 没声明，前端 / 后端各有回落（JSON / 纯文本）。
     pub tpl: ToolTpl,
+    /// 资源声明：哪些参数是「资源」、是什么种类、什么操作（供场景资源规则匹配）。
+    pub resources: Vec<crate::sop::spec::ResourceDecl>,
+    /// 工具级粗粒度：这个工具是写操作。
+    pub write: bool,
 }
 
 // ── Tool trait ────────────────────────────────────────────────────────────────

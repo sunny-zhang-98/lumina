@@ -35,6 +35,8 @@ fn def() -> ToolDef {
             "required": ["name", "reason"]
         }),
         tpl: Default::default(),
+        resources: Vec::new(),
+        write: false,
     }
 }
 

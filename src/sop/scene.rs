@@ -47,6 +47,8 @@ fn resolve_rec(
             out.policies.push(p.clone());
         }
     }
+    // 资源规则：叠加，父在前、子在后（不覆盖、不去重）
+    out.resources.extend(scene.resources.iter().cloned());
 }
 
 /// 检查从 `name` 出发的继承是否成环；返回环路径（首尾同名）。

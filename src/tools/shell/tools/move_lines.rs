@@ -263,6 +263,19 @@ impl Tool for MoveLines {
                 args_label: Some("{{ from }} 第 {{ start_line }}-{{ end_line }} 行 → {{ to }} 第 {{ insert_after }} 行后".into()),
                 ..Default::default()
             },
+            resources: vec![
+                crate::sop::spec::ResourceDecl {
+                    param: "from".into(),
+                    kind: "path".into(),
+                    access: crate::sop::spec::ResourceAccess::Delete,
+                },
+                crate::sop::spec::ResourceDecl {
+                    param: "to".into(),
+                    kind: "path".into(),
+                    access: crate::sop::spec::ResourceAccess::Create,
+                },
+            ],
+            write: true,
         }
         });
         &D

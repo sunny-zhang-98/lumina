@@ -74,6 +74,8 @@ impl Tool for ReadImage {
                 args_label: Some("读取图片 {{ path }}".into()),
                 ..Default::default()
             },
+            resources: Vec::new(),
+            write: false,
         }
         });
         &D

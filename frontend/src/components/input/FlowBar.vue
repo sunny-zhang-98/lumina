@@ -235,12 +235,13 @@ watch(
       v-model="showToolsDialog"
       :stack="sceneStack"
       :tools="flow.flowState?.scene_tools ?? []"
+      :resources="flow.flowState?.scene_resources ?? []"
     >
       <template #reference>
         <button
           type="button"
           class="flow-edit"
-          title="查看当前场景栈合并后的工具清单"
+          title="查看当前场景栈合并后的工具与资源规则"
         ><Icon name="tools" :size="12" /></button>
       </template>
     </SceneToolsDialog>

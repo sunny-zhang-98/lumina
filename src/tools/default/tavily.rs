@@ -85,6 +85,8 @@ fn search_def() -> ToolDef {
             args_label: Some("搜索 {{ query }}".into()),
             ..Default::default()
         },
+        resources: Vec::new(),
+        write: false,
     }
 }
 
@@ -167,6 +169,8 @@ fn extract_def() -> ToolDef {
             args_label: Some("抓取 {{ urls }}".into()),
             ..Default::default()
         },
+        resources: Vec::new(),
+        write: false,
     }
 }
 
@@ -265,6 +269,8 @@ fn crawl_def() -> ToolDef {
             args_label: Some("爬取 {{ url }}".into()),
             ..Default::default()
         },
+        resources: Vec::new(),
+        write: false,
     }
 }
 
@@ -343,6 +349,8 @@ fn map_def() -> ToolDef {
             args_label: Some("获取 {{ url }} 的站点地图".into()),
             ..Default::default()
         },
+        resources: Vec::new(),
+        write: false,
     }
 }
 

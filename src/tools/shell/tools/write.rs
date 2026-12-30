@@ -121,6 +121,12 @@ impl Tool for WriteFile {
                 args_label: Some("写入 {{ path }}".into()),
                 ..Default::default()
             },
+            resources: vec![crate::sop::spec::ResourceDecl {
+                param: "path".into(),
+                kind: "path".into(),
+                access: crate::sop::spec::ResourceAccess::Update,
+            }],
+            write: true,
         }
         });
         &D
@@ -241,6 +247,12 @@ impl Tool for EditFile {
                 args_label: Some("编辑 {{ path }}".into()),
                 ..Default::default()
             },
+            resources: vec![crate::sop::spec::ResourceDecl {
+                param: "path".into(),
+                kind: "path".into(),
+                access: crate::sop::spec::ResourceAccess::Update,
+            }],
+            write: true,
         }
         });
         &D
@@ -316,6 +328,12 @@ impl Tool for CreateFile {
                 args_label: Some("新建 {{ path }}".into()),
                 ..Default::default()
             },
+            resources: vec![crate::sop::spec::ResourceDecl {
+                param: "path".into(),
+                kind: "path".into(),
+                access: crate::sop::spec::ResourceAccess::Create,
+            }],
+            write: true,
         }
         });
         &D
@@ -388,6 +406,12 @@ impl Tool for DeleteFile {
                 args_label: Some("删除 {{ path }}".into()),
                 ..Default::default()
             },
+            resources: vec![crate::sop::spec::ResourceDecl {
+                param: "path".into(),
+                kind: "path".into(),
+                access: crate::sop::spec::ResourceAccess::Delete,
+            }],
+            write: true,
         }
         });
         &D

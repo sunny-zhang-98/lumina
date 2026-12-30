@@ -37,6 +37,8 @@ tool 填内部名（如 fs.run_command）。用于参考真实参数长什么样
             args_label: Some("查询 {{ tool }} 的历史调用参数".into()),
             ..Default::default()
         },
+        resources: Vec::new(),
+        write: false,
     }
 }
 

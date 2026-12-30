@@ -162,7 +162,7 @@ impl<'a> InCall<'a> {
         // 正经路径：白名单 + 策略链。
         //
         // 白名单与策略链都来自 `sop_config`（按当前 scene 合并好了）。
-        let (auto_run, chains, danger) = (
+        let (auto_run, chains, danger, resources, decls) = (
             sop_config
                 .as_ref()
                 .and_then(|c| c.auto_run_for(&self.judged_name)),
@@ -174,6 +174,14 @@ impl<'a> InCall<'a> {
                 .as_ref()
                 .map(|c| c.global_danger.clone())
                 .unwrap_or_default(),
+            sop_config
+                .as_ref()
+                .map(|c| c.resources.clone())
+                .unwrap_or_default(),
+            sop_config
+                .as_ref()
+                .and_then(|c| c.tool_resources.get(&self.judged_name).cloned())
+                .unwrap_or_default(),
         );
 
         let Some(auto_run) = auto_run else {
@@ -183,12 +191,40 @@ impl<'a> InCall<'a> {
             ));
         };
 
-        match crate::agent::policy::evaluate(
+        // 资源命中时把 `_resource` 注入给策略脚本（不改原 params）。
+        let judged_input = {
+            let hits = crate::agent::policy::extract_resources(&decls, &self.judged_input);
+            if let Some(h) = hits.first() {
+                let mut v = self.judged_input.clone();
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert(
+                        "_resource".to_string(),
+                        serde_json::json!({
+                            "kind": h.kind,
+                            "value": h.value,
+                            "access": match h.access {
+                                crate::sop::spec::ResourceAccess::Read => "read",
+                                crate::sop::spec::ResourceAccess::Create => "create",
+                                crate::sop::spec::ResourceAccess::Update => "update",
+                                crate::sop::spec::ResourceAccess::Delete => "delete",
+                            },
+                        }),
+                    );
+                }
+                v
+            } else {
+                self.judged_input.clone()
+            }
+        };
+
+        match crate::agent::policy::evaluate_with_resources(
             &chains,
             &danger,
             &self.judged_name,
             auto_run,
-            &self.judged_input,
+            &judged_input,
+            &resources,
+            &decls,
         ) {
             crate::agent::policy::Decision::Execute => Verdict::Allow,
             crate::agent::policy::Decision::Deny(reason) => Verdict::Deny(if reason.is_empty() {

@@ -75,6 +75,8 @@ fn to_tool(name: &str, b: ToolBody) -> ToolSpec {
         parameters: b.parameters,
         script: b.script,
         tpl: b.tpl,
+        resources: Vec::new(),
+        write: false,
     }
 }
 

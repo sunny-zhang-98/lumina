@@ -48,6 +48,8 @@ impl LuaTool {
             description: def.description.clone(),
             parameters,
             tpl: def.tpl.clone().unwrap_or_default(),
+            resources: def.resources.clone(),
+            write: def.write,
         };
         Self {
             def: tool_def,

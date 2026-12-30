@@ -66,6 +66,15 @@ pub fn validate_scene(scene: &SceneSpec) -> Vec<String> {
         }
     }
 
+    for (i, r) in scene.resources.iter().enumerate() {
+        if r.match_.is_empty() || r.match_.iter().any(|m| m.trim().is_empty()) {
+            errs.push(format!(
+                "scene `{}` 的资源规则 #{i} 缺少 match（glob 列表不能为空）",
+                scene.name
+            ));
+        }
+    }
+
     // 空场景合法（steps 为空、entry 是 nil）。
 
     let mut by_id: HashMap<Uuid, &StepNode> = HashMap::new();
@@ -191,7 +200,41 @@ pub fn validate_tool(tool: &ToolSpec) -> Vec<String> {
     if tool.script.trim().is_empty() {
         errs.push(format!("工具 `{}` 的 script 为空", tool.name));
     }
+    check_tool_resources(&tool.name, &tool.parameters, &tool.resources, &mut errs);
     errs
+}
+
+/// 校验工具声明的资源字段：`param` 必须在 `parameters.properties` 里可达。
+fn check_tool_resources(
+    tool_name: &str,
+    parameters: &serde_json::Value,
+    decls: &[crate::sop::spec::ResourceDecl],
+    errs: &mut Vec<String>,
+) {
+    for d in decls {
+        if d.param.trim().is_empty() {
+            errs.push(format!("工具 `{tool_name}` 有一条资源声明的 param 为空"));
+            continue;
+        }
+        // 支持 a.b 嵌套：逐层沿 properties 下钻
+        let mut cur = parameters;
+        let mut ok = true;
+        for seg in d.param.split('.') {
+            match cur.get("properties").and_then(|p| p.get(seg)) {
+                Some(v) => cur = v,
+                None => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            errs.push(format!(
+                "工具 `{tool_name}` 的资源参数 `{}` 不在 parameters.properties 里",
+                d.param
+            ));
+        }
+    }
 }
 
 pub fn validate_policy(policy: &PolicySpec) -> Vec<String> {

@@ -111,6 +111,12 @@ impl Tool for SplitFile {
                 args_label: Some("拆分 {{ path }}".into()),
                 ..Default::default()
             },
+            resources: vec![crate::sop::spec::ResourceDecl {
+                param: "path".into(),
+                kind: "path".into(),
+                access: crate::sop::spec::ResourceAccess::Update,
+            }],
+            write: true,
         }
         });
         &D

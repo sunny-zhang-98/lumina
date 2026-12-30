@@ -63,6 +63,8 @@ impl Tool for RunCommand {
                 args_label: Some("$ {{ command }}".into()),
                 ..Default::default()
             },
+            resources: Vec::new(),
+            write: true,
         }
         });
         &D

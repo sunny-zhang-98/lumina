@@ -27,6 +27,8 @@ fn def() -> ToolDef {
             }
         }),
         tpl: Default::default(),
+        resources: Vec::new(),
+        write: false,
     }
 }
 

@@ -76,6 +76,8 @@ fn add_def() -> ToolDef {
             args_label: Some("新增组合工具 {{ name }}".into()),
             ..Default::default()
         },
+        resources: Vec::new(),
+        write: false,
     }
 }
 
@@ -115,6 +117,8 @@ impl Tool for Add {
                 .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}})),
             script,
             tpl: tpl_arg(&input),
+            resources: Vec::new(),
+            write: false,
         };
         t.save_tool(&spec)?;
         sync_after_write(&self.0, &t.sop_name);
@@ -137,6 +141,8 @@ fn list_def() -> ToolDef {
                 .into(),
         parameters: serde_json::json!({"type": "object", "properties": {}}),
         tpl: Default::default(),
+        resources: Vec::new(),
+        write: false,
     }
 }
 
@@ -211,6 +217,8 @@ fn update_def() -> ToolDef {
             ),
             ..Default::default()
         },
+        resources: Vec::new(),
+        write: false,
     }
 }
 
@@ -312,6 +320,8 @@ fn delete_def() -> ToolDef {
             "required": ["key"]
         }),
         tpl: Default::default(),
+        resources: Vec::new(),
+        write: false,
     }
 }
 

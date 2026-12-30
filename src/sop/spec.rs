@@ -82,6 +82,10 @@ pub struct SceneSpec {
     #[serde(default)]
     pub policies: Vec<String>,
 
+    /// 资源规则（内联定义，见 `ResourceRule`）。继承时叠加（父在前，子在后）。
+    #[serde(default)]
+    pub resources: Vec<ResourceRule>,
+
     pub entry: Uuid,
 
     pub steps: Vec<StepNode>,
@@ -178,6 +182,81 @@ pub struct ToolSpec {
 
     #[serde(default)]
     pub tpl: Option<crate::tools::ToolTpl>,
+
+    /// 资源声明：哪些参数是「资源」、是什么种类、什么操作。
+    #[serde(default)]
+    pub resources: Vec<ResourceDecl>,
+
+    /// 工具级粗粒度：这个工具是写操作。
+    #[serde(default)]
+    pub write: bool,
+}
+
+// ── 资源（资源型策略的匹配对象） ──
+
+/// 资源种类。暂只有 `path`，以后可扩 `url` / `git_branch`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceAccess {
+    Read,
+    Create,
+    Update,
+    Delete,
+}
+
+/// 资源规则在命中后给出的解释 / 处理档位。
+///
+/// `deny` 是**第二个拒绝来源**（另一个是 danger 的 `deny`）；
+/// `risky` 是「危险询问」（问人 + 前端标红）；`ask` 是普通询问。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceMode {
+    Allow,
+    Ask,
+    Risky,
+    Deny,
+}
+
+impl ResourceMode {
+    /// 取最严：deny > risky > ask > allow。用于多条规则命中时收敛成一条。
+    pub fn severity(self) -> u8 {
+        match self {
+            Self::Allow => 0,
+            Self::Ask => 1,
+            Self::Risky => 2,
+            Self::Deny => 3,
+        }
+    }
+}
+
+/// 场景里的一条资源规则（内联在 `SceneSpec.resources`，不走 `policies/`）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResourceRule {
+    /// glob 列表，匹配资源值（如文件路径）。
+    #[serde(rename = "match", default)]
+    pub match_: Vec<String>,
+    /// 只对哪些操作生效。空 = 全部。
+    #[serde(default)]
+    pub access: Vec<ResourceAccess>,
+    pub mode: ResourceMode,
+    /// 命中时给人看的原因。
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// 工具声明的「这个参数是资源」。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResourceDecl {
+    /// 参数名（支持 `a.b` 嵌套）。
+    pub param: String,
+    /// 资源种类。暂只有 `path`。
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    pub access: ResourceAccess,
+}
+
+fn default_kind() -> String {
+    "path".to_string()
 }
 
 /// 本 SOP 的一条策略（`policies/<name>.yaml`）。
@@ -231,4 +310,6 @@ pub struct SceneCapability {
     pub tools: IndexMap<String, ToolGrant>,
     /// 直接引用的策略名。
     pub policies: Vec<String>,
+    /// 资源规则（继承叠加，父在前）。
+    pub resources: Vec<ResourceRule>,
 }

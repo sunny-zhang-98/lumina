@@ -59,6 +59,8 @@ impl Tool for SearchTool {
                 "required": ["keyword"]
             }),
             tpl: Default::default(),
+            resources: Vec::new(),
+            write: false,
         });
         &DEF
     }
@@ -130,6 +132,8 @@ impl Tool for AddConclusionTool {
                 "required": ["title"]
             }),
             tpl: Default::default(),
+            resources: Vec::new(),
+            write: false,
         });
         &DEF
     }

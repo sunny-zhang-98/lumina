@@ -24,6 +24,8 @@ fn def() -> ToolDef {
             "required": ["name"]
         }),
         tpl: Default::default(),
+        resources: Vec::new(),
+        write: false,
     }
 }
 

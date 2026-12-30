@@ -26,6 +26,22 @@ export interface ToolGrant {
   policies: string[]
 }
 
+/** 资源操作：读 / 新建 / 改 / 删。 */
+export type ResourceAccess = 'read' | 'create' | 'update' | 'delete'
+
+/** 资源命中的处理档位。deny 是真拒绝，risky 是危险询问。 */
+export type ResourceMode = 'allow' | 'ask' | 'risky' | 'deny'
+
+/** 场景级资源规则（内联定义，继承时叠加）。 */
+export interface ResourceRule {
+  /** glob 列表，匹配资源值（如文件路径）。 */
+  match: string[]
+  /** 只对哪些操作生效。空 = 全部。 */
+  access: ResourceAccess[]
+  mode: ResourceMode
+  reason: string
+}
+
 export interface SceneSpec {
   apiVersion: number
   name: string
@@ -40,6 +56,8 @@ export interface SceneSpec {
   tools: Record<string, ToolGrant>
   /** 直接引用的策略名。 */
   policies: string[]
+  /** 场景级资源规则（内联，见 ResourceRule）。 */
+  resources?: ResourceRule[]
   entry: string
   steps: SceneStep[]
 }

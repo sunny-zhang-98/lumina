@@ -68,6 +68,62 @@ fn scene_tools(state: &AppState, sop: &crate::sop::LoadedSop, stack: &[String]) 
         .collect()
 }
 
+/// 栈合并后的资源规则清单：给前端面板展示用。
+///
+/// 规则来自栈上各场景（含 `extends` 展开），栈底在前、栈顶在后，叠加不覆盖。
+/// 每条带 `scene` = 它来自栈上哪个场景（同值规则多处出现则取最靠栈顶那条的来源），
+/// 且不带场景时会标成最近来源 —— 这里按规则在结果里的位置回推。
+fn scene_resources(
+    sop: &crate::sop::LoadedSop,
+    stack: &[String],
+) -> Vec<serde_json::Value> {
+    let scenes = sop.scenes_map();
+    let cap = crate::sop::scene_stack::merge_scene_stack(stack, &scenes);
+
+    // 每个栈场景展开后的资源规则条数（按栈顺序），用来把合并结果里的位置映射回来源场景。
+    let per_scene: Vec<(String, usize)> = stack
+        .iter()
+        .map(|n| {
+            (
+                n.clone(),
+                crate::sop::scene::resolve_scene(n, &scenes)
+                    .resources
+                    .len(),
+            )
+        })
+        .collect();
+
+    let mut out = Vec::with_capacity(cap.resources.len());
+    let mut idx = 0usize;
+    for (name, count) in &per_scene {
+        for _ in 0..*count {
+            let Some(r) = cap.resources.get(idx) else {
+                return out;
+            };
+            out.push(serde_json::json!({
+                "match": r.match_,
+                "access": r.access,
+                "mode": r.mode,
+                "reason": r.reason,
+                "scene": name,
+            }));
+            idx += 1;
+        }
+    }
+    // 兜底：万一有规则没归属到（正常不会），仍然输出，scene 为 null。
+    while let Some(r) = cap.resources.get(idx) {
+        out.push(serde_json::json!({
+            "match": r.match_,
+            "access": r.access,
+            "mode": r.mode,
+            "reason": r.reason,
+            "scene": serde_json::Value::Null,
+        }));
+        idx += 1;
+    }
+    out
+}
+
 #[derive(Deserialize)]
 pub struct NextBody {
     pub session_id: String,
@@ -196,6 +252,7 @@ pub async fn flow_state(
             "scene": scene,
             "scene_stack": scene_stack,
             "scene_tools": scene_tools(&state, &sop, &scene_stack),
+            "scene_resources": scene_resources(&sop, &scene_stack),
             "current_step": null,
             "choices": [],
             "history": [],
@@ -278,6 +335,7 @@ pub async fn flow_state(
         "scene": scene,
         "scene_stack": scene_stack,
         "scene_tools": scene_tools(&state, &sop, &scene_stack),
+        "scene_resources": scene_resources(&sop, &scene_stack),
         "current_step": step,
         "choices": choices,
         "history": history,

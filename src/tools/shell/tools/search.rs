@@ -35,6 +35,8 @@ impl Tool for Glob {
                 args_label: Some("查找 {{ pattern }}".into()),
                 ..Default::default()
             },
+            resources: Vec::new(),
+            write: false,
         }
         });
         &D
@@ -224,6 +226,12 @@ impl Tool for Grep {
                 args_label: Some("在 {{ directory }} 里搜 {{ pattern }}{% if include %}（{{ include }}）{% endif %}".into()),
                 ..Default::default()
             },
+            resources: vec![crate::sop::spec::ResourceDecl {
+                param: "directory".into(),
+                kind: "path".into(),
+                access: crate::sop::spec::ResourceAccess::Read,
+            }],
+            write: false,
         }
         });
         &D

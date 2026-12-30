@@ -443,6 +443,10 @@ pub struct SopConfig {
     pub tool_policies: std::collections::HashMap<String, crate::agent::policy::Chains>,
     /// 全局危险策略：与工具绑定无关，所有工具调用都先跑一遍。
     pub global_danger: Vec<crate::agent::policy::Policy>,
+    /// 资源规则（场景级，继承叠加后的结果）。
+    pub resources: Vec<crate::sop::spec::ResourceRule>,
+    /// 工具名 → 该工具声明的资源字段。
+    pub tool_resources: std::collections::HashMap<String, Vec<crate::sop::spec::ResourceDecl>>,
     /// 角色绑定的默认模型 ID（可选）
     pub default_model_id: Option<String>,
     /// 是否下发元工具的基础对（`tool.list` / `tool.detail`）。

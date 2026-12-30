@@ -118,6 +118,8 @@ impl Tool for ReadFileFocus {
                 args_label: Some("聚焦 {{ path }} 第 {{ line }} 行".into()),
                 ..Default::default()
             },
+            resources: Vec::new(),
+            write: false,
         }
         });
         &D
@@ -188,6 +190,8 @@ impl Tool for ReadFileGlance {
                 args_label: Some("扫视 {{ path }} 第 {{ line }} 行附近 {{ window }} 行".into()),
                 ..Default::default()
             },
+            resources: Vec::new(),
+            write: false,
         }
         });
         &D

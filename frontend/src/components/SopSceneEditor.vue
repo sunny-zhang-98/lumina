@@ -17,6 +17,7 @@ import {
 } from '@/api/sop'
 import { listTools, listPolicies, type ToolItem, type PolicyItem } from '@/api/items'
 import ScenePolicyBoard from '@/components/policy/ScenePolicyBoard.vue'
+import SceneResourcesEditor from '@/components/SceneResourcesEditor.vue'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
 
 const props = defineProps<{ sop: string }>()
@@ -30,8 +31,8 @@ const policies = ref<PolicyItem[]>([])
 const loading = ref(false)
 const toolPicker = ref(false)
 
-/** 主体 tab：工具 / 策略。 */
-const tab = ref<'tools' | 'policies'>('tools')
+/** 主体 tab：工具 / 策略 / 资源。 */
+const tab = ref<'tools' | 'policies' | 'resources'>('tools')
 
 /** 当前场景已挂的策略名（工具级 + 场景级，去重）。 */
 const boundPolicies = computed<string[]>(() => {
@@ -110,6 +111,14 @@ watch(sceneName, () => {
 
 const toolNames = computed(() => tools.value.map((t) => t.name))
 const policyNames = computed(() => policies.value.map((p) => p.name))
+
+/** 场景级资源规则（v-model 代理到 spec.resources）。 */
+const sceneResources = computed<import('@/api/sop').ResourceRule[]>({
+  get: () => spec.value?.resources ?? [],
+  set: (rules) => {
+    if (spec.value) spec.value.resources = rules
+  },
+})
 
 const otherScenes = computed(() =>
   scenes.value.filter((s) => s.name !== sceneName.value).map((s) => s.name),
@@ -310,6 +319,10 @@ async function save(): Promise<void> {
                 @changed="loadAll"
                 @close="tab = 'tools'"
               />
+            </el-tab-pane>
+
+            <el-tab-pane :label="`资源（${spec?.resources?.length ?? 0}）`" name="resources">
+              <SceneResourcesEditor v-model="sceneResources" />
             </el-tab-pane>
           </el-tabs>
         </template>

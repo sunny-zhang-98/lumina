@@ -20,6 +20,8 @@ export interface NewSceneInput {
   extends?: string[]
   /** 只作父场景用：能被继承，不能入栈 */
   inherit_only?: boolean
+  /** 场景级资源规则 */
+  resources?: import('@/api/sop').ResourceRule[]
 }
 
 /** 按输入 PUT 一份空场景。`expectHash` 传 null（新建）。 */
@@ -35,6 +37,7 @@ export async function confirmSceneCreate(sop: string, input: NewSceneInput): Pro
     remove: [],
     tools: input.tools ?? {},
     policies: input.policies ?? [],
+    resources: input.resources ?? [],
     entry: NIL_UUID,
     steps: [],
   }

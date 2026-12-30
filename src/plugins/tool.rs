@@ -51,6 +51,8 @@ impl PluginTool {
             description: tool.description.clone(),
             parameters: tool.parameters.clone(),
             tpl: tool.tpl.unwrap_or_default(),
+            resources: Vec::new(),
+            write: false,
         };
         Self {
             plugin_id,

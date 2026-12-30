@@ -11,7 +11,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElDialog, ElMessage } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
-import { getScene, listScenes, putScene, type SceneMeta, type SceneSpec } from '@/api/sop'
+import { getScene, listScenes, putScene, type SceneMeta, type SceneSpec, type ResourceRule } from '@/api/sop'
+import SceneResourcesEditor from '@/components/SceneResourcesEditor.vue'
 import { confirmSceneCreate } from '@/composables/sceneCreate'
 import { listPolicies, type PolicyItem } from '@/api/items'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
@@ -36,6 +37,8 @@ const form = reactive({
   extends: [] as string[],
   /** 只作父场景用：能被继承，不能入栈。 */
   inherit_only: false,
+  /** 场景级资源规则。 */
+  resources: [] as ResourceRule[],
 })
 
 const policies = ref<PolicyItem[]>([])
@@ -56,6 +59,7 @@ function fillForm(spec?: SceneSpec): void {
   form.directPolicies = [...(spec?.policies ?? [])]
   form.extends = [...(spec?.extends ?? [])]
   form.inherit_only = spec?.inherit_only ?? false
+  form.resources = spec?.resources ? [...spec.resources] : []
 }
 
 async function loadScenes(): Promise<void> {
@@ -128,6 +132,7 @@ async function submit(): Promise<void> {
           policies: form.directPolicies,
           extends: form.extends,
           inherit_only: form.inherit_only,
+          resources: form.resources,
         },
         null,
       )
@@ -141,6 +146,7 @@ async function submit(): Promise<void> {
         policies: form.directPolicies,
         extends: form.extends,
         inherit_only: form.inherit_only,
+        resources: form.resources,
       })
       ElMessage.success('已新建场景')
     }
@@ -243,6 +249,10 @@ async function submit(): Promise<void> {
             :value="p.name"
           />
         </el-select>
+      </div>
+
+      <div class="sc-section">
+        <SceneResourcesEditor v-model="form.resources" />
       </div>
     </div>
 

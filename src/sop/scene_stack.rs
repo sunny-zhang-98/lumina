@@ -30,6 +30,8 @@ pub fn merge_scene_stack(
                 out.policies.push(p);
             }
         }
+        // 资源规则：栈底在前、栈顶在后，叠加
+        out.resources.extend(cap.resources);
     }
     out
 }
@@ -60,6 +62,7 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v))
                 .collect::<IndexMap<_, _>>(),
             policies: vec![],
+            resources: vec![],
             entry: Uuid::nil(),
             steps: vec![],
         }

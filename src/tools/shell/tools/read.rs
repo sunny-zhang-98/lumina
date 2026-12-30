@@ -33,6 +33,12 @@ impl Tool for ReadFile {
                 args_label: Some("读取 {{ path }}".into()),
                 ..Default::default()
             },
+            resources: vec![crate::sop::spec::ResourceDecl {
+                param: "path".into(),
+                kind: "path".into(),
+                access: crate::sop::spec::ResourceAccess::Read,
+            }],
+            write: false,
         }
         });
         &D
@@ -115,6 +121,8 @@ impl Tool for ReadMany {
                 args_label: Some("批量读取 {{ paths }}".into()),
                 ..Default::default()
             },
+            resources: Vec::new(),
+            write: false,
         }
         });
         &D
@@ -192,6 +200,12 @@ impl Tool for ListDir {
                 args_label: Some("列出 {{ path }}".into()),
                 ..Default::default()
             },
+            resources: vec![crate::sop::spec::ResourceDecl {
+                param: "path".into(),
+                kind: "path".into(),
+                access: crate::sop::spec::ResourceAccess::Read,
+            }],
+            write: false,
         }
         });
         &D

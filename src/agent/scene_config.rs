@@ -57,6 +57,18 @@ pub(crate) fn build_stack(
     let mut tool_policies: HashMap<String, Chains> = HashMap::new();
     let mut global_danger: Vec<Policy> = Vec::new();
 
+    // 工具声明的资源字段：内置工具 / lua 工具都从 `ToolDef.resources` 来。
+    let mut tool_resources: HashMap<String, Vec<crate::sop::spec::ResourceDecl>> = HashMap::new();
+    for (tool_name, _) in &cap.tools {
+        if let Some(t) = state.registry.get(tool_name) {
+            let def = t.def();
+            if !def.resources.is_empty() {
+                tool_resources.insert(tool_name.clone(), def.resources.clone());
+            }
+        }
+    }
+    let resources = cap.resources.clone();
+
     /// 非 danger 策略才按场景引用走（danger 是全局的，不能由场景引用）。
     fn policy_to_chain(
         key: &str,
@@ -132,6 +144,8 @@ pub(crate) fn build_stack(
         tool_auto_run,
         tool_policies,
         global_danger,
+        resources,
+        tool_resources,
         default_model_id: sop.spec.default_model.clone(),
         meta_tools: sop.spec.meta_tools,
         enable_invoke: sop.spec.enable_invoke,

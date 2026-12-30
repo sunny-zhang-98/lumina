@@ -10,6 +10,7 @@
 // - `saveSop(name, spec, expectHash)` 原样送回
 
 import { req } from './client'
+import type { ResourceAccess, ResourceMode } from './sop'
 
 // ── 与后端 `SopSpec` 一对一的类型 ─────────────────────────────────────────
 //
@@ -308,6 +309,20 @@ export interface SceneTool {
   auto_run?: boolean
 }
 
+/** 栈合并后的一条资源规则（`flow_state.scene_resources` 的每一项）。 */
+export interface SceneResource {
+  /** glob 列表，匹配资源值（如文件路径）。 */
+  match: string[]
+  /** 只对这些操作生效；空 = 全部。 */
+  access: ResourceAccess[]
+  /** 命中后的处理档位。 */
+  mode: ResourceMode
+  /** 命中时给人看的原因。 */
+  reason?: string
+  /** 来自栈上哪个场景（null = 未归属）。 */
+  scene?: string | null
+}
+
 export interface FlowRuntimeState {
   /** 当前所在 scene 名（栈顶）。 */
   scene?: string
@@ -315,6 +330,8 @@ export interface FlowRuntimeState {
   scene_stack?: string[]
   /** 栈合并后的工具清单（后端已按栈底 → 栈顶叠好、同名覆盖）。 */
   scene_tools?: SceneTool[]
+  /** 栈合并后的资源规则（栈底 → 栈顶叠加，不去重）。 */
+  scene_resources?: SceneResource[]
   /** 当前所在节点。没有 = 会话没绑 SOP 或 SOP 没有起点。 */
   current_step?: {
     id: string
