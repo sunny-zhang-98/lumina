@@ -160,7 +160,7 @@ plugin/                      # 外部插件：协议规范 + schema + SDK + 示�
 └── python/                  # Python SDK（已发布为 agent-plugin）
 frontend/
 └── src/
-    ├── api/chat.ts          # API 类型、SSE 流、postMessage/openChatStream/approveTool
+    ├── api/chat.ts          # API 类型、postMessage/startRun/approveTool
     ├── views/ChatView.vue   # 主界面
     └── views/skillist/      # 能力列表（/skillist）：能力树 + 编辑器 + 对话
 doc/                         # 设计与需求文档（索引见下）

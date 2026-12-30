@@ -978,58 +978,6 @@ export async function abortRun(sessionId: string): Promise<{ aborted: boolean }>
   return resp.json()
 }
 
-// ── SSE Streaming ────────────────────────────────────────────────────────────
-
-export interface ChatCallbacks {
-  onSessionId: (id: string) => void
-  onMessageStart: (messageId: string) => void
-  onThinking: (thinking: string) => void
-  onTextDelta: (text: string) => void
-  onToolCall: (id: string, name: string, input: Record<string, unknown>) => void
-  onToolResult: (tool_use_id: string, content: string, render: ToolRender | undefined, isError: boolean) => void
-  onToolApprovalRequired: (
-    messageId: string,
-    tool_use_id: string,
-    name: string,
-    input: Record<string, unknown>,
-    preview?: ToolPreview,
-  ) => void
-  /**
-   * 这条审批**已经被某一侧决定了**（宿主点了按钮，或插件回了 `tool.approval`）。
-   *
-   * 双通道并行、先到先得 —— 收到它就让**另一侧**的卡片收起：用户已经点过确认了，
-   * 插件那边就别再弹了（反之亦然）。
-   */
-  onToolApprovalSettled?: (
-    tool_use_id: string,
-    approved: boolean,
-    by: string,
-  ) => void
-  /**
-   * 插件实例上下线 / 改名。
-   *
-   * 注意：这个事件**只在一次对话的流里**到达 —— 没有对话在流式传输时它等于不存在。
-   * 所以面板的实时性不能只靠它，轮询才是真正的刷新机制，这里只是让它更跟手。
-   */
-  onPluginStatus: (event: PluginStatusEvent) => void
-  /**
-   * 本轮**被中断**（撞上信任度上限，或流没有给出结束标记）。
-   *
-   * 与 `onError` 分开：这不是错误，是「模型按你给的预算停下了」，
-   * 界面该给的是「继续」的入口，而不是一个错误提示。
-   */
-  onTruncated: (level: number, maxTokens: number, reason: string) => void
-  /**
-   * **一次** LLM 调用的用量（一轮里几次工具往返就有几条）。
-   *
-   * 是增量不是累计：会话累计由前端自己攒 —— 加载历史时从每条消息的用量列求和，
-   * 流式时逐条累加。两处口径一致，就不会出现「刷新一下数字就变了」。
-   */
-  onUsage: (usage: TokenUsage) => void
-  onDone: () => void
-  onError: (message: string) => void
-}
-
 /**
  * 发送用户消息 —— **走 POST body，不走 URL**。
  *
@@ -1039,7 +987,7 @@ export interface ChatCallbacks {
  * 后端 router 根本没被调用，于是没日志、没 SSE、消息也不落库。
  *
  * 所以拆两步：先 POST 拿到 `session_id`（这一步同时把消息写进 DB），
- * 再用 [`openChatStream`] 开流。流上只留 id、开关这类短参数。
+ * 再用 `startRun` 跑这一轮。请求上只留 id、开关这类短参数。
  */
 export async function postMessage(
   sessionId: string | null,
@@ -1109,8 +1057,7 @@ export interface StartRunOptions {
  * 跑出来的事件走 WS，可以多端同看、断了能接。
  *
  * 用 `fetch` 而非 `EventSource`：不需要读响应体，只要「请求到达后端」这个事实。
- * 响应在 run 跑完前不会返回 —— 所以用 `keepalive` 让它别因为导航中断，
- * 并且不 await。
+ * 后端建完 run 立刻回 `202 ACCEPTED`，不等 loop 跑完。
  */
 export function startRun(sessionId: string, opts: StartRunOptions = {}): Promise<Response> {
   const params = new URLSearchParams({ session_id: sessionId })
@@ -1118,110 +1065,6 @@ export function startRun(sessionId: string, opts: StartRunOptions = {}): Promise
   if (opts.modelId) params.set('model_id', opts.modelId)
   if (opts.trustLevel !== undefined) params.set('trust_level', String(opts.trustLevel))
 
-  // 返回 promise：后端 handler 里**先建 run 再返回响应**，所以它兑现时 run 一定
-  // 已经存在。调用方必须等它，再订阅 —— 反了就会撞上「该会话没有进行中的对话」。
+  // 必须 await 它再订阅 —— 反了就会撞上「该会话没有进行中的对话」。
   return httpFetch(`/api/chat/stream?${params.toString()}`, { method: 'GET' })
-
-}
-
-/**
- * 打开会话的 SSE 流，跑 agent loop。
- *
- * @deprecated 改走 `startRun` + `/api/ws`。保留是因为撤掉它要和 `ChatView` 的
- * 重写一起做，不是为了兼容。
- */
-export function openChatStream(
-  sessionId: string,
-  callbacks: ChatCallbacks,
-  thinkingEnabled?: boolean,
-  modelId?: string,
-  trustLevel?: number,
-): { close: () => void } {
-  const params = new URLSearchParams({ session_id: sessionId })
-  if (thinkingEnabled !== undefined) params.set('thinking_enabled', String(thinkingEnabled))
-  if (modelId) params.set('model_id', modelId)
-  // 信任度**总是**发：新建会话时 DB 里还没有这一行，只靠落库会让首条消息
-  // 退回默认档（见后端 `ChatQuery::trust_level` 的注释）。
-  if (trustLevel !== undefined) params.set('trust_level', String(trustLevel))
-
-  const url = `/api/chat/stream?${params.toString()}`
-  const es = new EventSource(url)
-
-  let isDone = false
-  let isAborted = false
-
-  function handle(name: string, handler: (data: WsEvent) => void) {
-    es.addEventListener(name, (e: MessageEvent) => {
-      try {
-        const data: WsEvent = JSON.parse(e.data)
-        handler(data)
-      } catch {
-        // skip parse errors
-      }
-    })
-  }
-
-  handle('session', (d) => {
-    if (d.session_id) callbacks.onSessionId(d.session_id)
-  })
-  handle('message_start', (d) => {
-    if (d.message_id) callbacks.onMessageStart(d.message_id)
-  })
-  handle('thinking', (d) => {
-    if (d.thinking) callbacks.onThinking(d.thinking)
-  })
-  handle('text_delta', (d) => {
-    if (d.text) callbacks.onTextDelta(d.text)
-  })
-  handle('tool_call', (d) => {
-    if (d.id && d.name) callbacks.onToolCall(d.id, d.name, d.input ?? {})
-  })
-  handle('tool_result', (d) => {
-    if (d.tool_use_id && d.content !== undefined)
-      callbacks.onToolResult(d.tool_use_id, d.content, d.render, d.is_error === true)
-  })
-  handle('tool_approval_required', (d) => {
-    if (d.id && d.name)
-      callbacks.onToolApprovalRequired(d.message_id ?? '', d.id, d.name, d.input ?? {}, {
-        preview_data: d.preview_data,
-      })
-  })
-  handle('tool_approval_settled', (d) => {
-    if (d.tool_use_id) callbacks.onToolApprovalSettled?.(d.tool_use_id, d.approved === true, d.by ?? 'host')
-  })
-  handle('plugin_status', (d) => {
-    if (d.event) callbacks.onPluginStatus(d.event)
-  })
-  handle('truncated', (d) => {
-    callbacks.onTruncated(d.level ?? 1, d.max_tokens ?? 0, d.reason ?? 'unknown')
-  })
-  handle('usage', (d) => {
-    callbacks.onUsage({
-      input_tokens: d.input_tokens ?? 0,
-      output_tokens: d.output_tokens ?? 0,
-      cache_read_input_tokens: d.cache_read_input_tokens ?? 0,
-      cache_creation_input_tokens: d.cache_creation_input_tokens ?? 0,
-    })
-  })
-  handle('done', () => {
-    isDone = true
-    callbacks.onDone()
-  })
-  handle('error', (d) => {
-    if (d.message) callbacks.onError(d.message)
-  })
-
-  es.onerror = () => {
-    if (!isDone && !isAborted) {
-      callbacks.onError('SSE 连接异常')
-    }
-    es.close()
-  }
-
-  return {
-    close: () => {
-      isAborted = true
-      es.close()
-    },
-  }
 }
