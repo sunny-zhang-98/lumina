@@ -115,7 +115,12 @@ files:
     - src/agent/turn.rs
     - src/agent/stream.rs
     - src/agent/hub.rs
-    - src/agent/context.rs
+    - src/agent/context/mod.rs
+    - src/agent/context/prepare.rs
+    - src/agent/context/summary.rs
+    - src/agent/context/estimate.rs
+    - src/agent/context/overview.rs
+    - src/agent/apply.rs
     - src/agent/env.rs
     - src/agent/message.rs
     - src/agent/policy.rs

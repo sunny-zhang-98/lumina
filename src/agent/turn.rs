@@ -141,7 +141,7 @@ pub async fn start_turn(
     // 需要「本轮强制覆盖」的场景，当前不参与决策。
 
     // 先取需要的字段，读完就放锁 —— 后面要 await，不能持锁。
-    // 模型吃不下图时**不拒绝**，由 `context::apply_actions` 把历史里的图片块
+    // 模型吃不下图时**不拒绝**，由 `apply::apply_actions` 把历史里的图片块
     // 降级成 `[图片]` 文字占位。见那边 `vision` 参数的说明。
     let (api_key, base_url, api_model_name) = {
         let resolver = state.model_resolver.read().await;

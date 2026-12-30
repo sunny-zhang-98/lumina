@@ -20,4 +20,5 @@
     ':(exclude).*' \
     ':(exclude)*.md' \
     ':(exclude)src/sop/builtin' \
+    ':(exclude)scripts' \
     | xargs wc -l | sort -n

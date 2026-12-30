@@ -4,6 +4,7 @@ pub(crate) mod scene_config;
 mod stream;
 mod turn;
 
+mod apply;
 mod context;
 mod env;
 mod r#loop;
@@ -84,5 +85,5 @@ pub fn submit_approval(
 
 // 对外接口：保持原有路径不变（`crate::agent::run_agent_loop` 等），
 // 内部实现按职责拆到 loop / context / view / message 各子模块。
-pub use context::{context_token_estimate, render_messages, turn_overviews, SceneOverview, TurnOverview};
+pub use context::{context_token_estimate, render_messages, turn_overviews, SceneOverview};
 pub use r#loop::run_agent_loop;
