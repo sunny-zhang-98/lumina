@@ -179,6 +179,18 @@ export function putScene(
   })
 }
 
+export type DeleteMode = 'self' | 'cascade'
+
+export function deleteStep(sop: string, stepId: string, mode: DeleteMode = 'cascade'): Promise<void> {
+  const qs = new URLSearchParams({ mode })
+  return req(
+    `/api/sops/${encodeURIComponent(sop)}/steps/${encodeURIComponent(stepId)}?${qs.toString()}`,
+    {
+      method: 'DELETE',
+    },
+  )
+}
+
 export function deleteScene(sop: string, scene: string): Promise<void> {
   return req(`/api/scenes/${encodeURIComponent(sop)}/${encodeURIComponent(scene)}`, {
     method: 'DELETE',

@@ -25,12 +25,23 @@ pub use spec::{
     StepType, ToolGrant, ToolSpec,
 };
 pub use store::StoreError;
+pub use DeleteMode as SopDeleteMode;
 pub use watch::SopChangedNotice;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use uuid::Uuid;
+
+/// 删节点的方式。见 [`SopRegistry::delete_step`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeleteMode {
+    /// 只删自己，前驱接到它的后继上。
+    SelfOnly,
+    /// 连同下游子图一起删。
+    Cascade,
+}
 
 /// 全部已加载 SOP 的内存索引。
 #[derive(Clone)]
@@ -168,6 +179,122 @@ impl SopRegistry {
         cur.config = node.config;
         if replace_next {
             cur.next = node.next;
+        }
+
+        store::save_scene(&self.root, sop_name, &spec, None)?;
+        self.reload();
+        Ok(())
+    }
+
+    /// 删一个节点。`mode` 决定删除方式：
+    ///
+    /// - [`DeleteMode::SelfOnly`]：只删自己，前驱接到它的后继上。
+    ///   `user_talk` 且本场景出口多于一个时不允许（分支会断），返回 `Invalid`。
+    /// - [`DeleteMode::Cascade`]：连同下游子图一起删。
+    ///
+    /// 两者都只在本 scene 内展开：沿 `next` 中 `scene == None` 的 `node` 走（跨
+    /// scene 的连线指向的是目标 scene 的 entry，`node == None`，不跟随、不删）。
+    /// 删完把剩余节点里指向死节点的 `next` 一起清掉；死节点是 `spec.entry` 时，
+    /// entry 改成后继（SelfOnly）或剩余的第一个节点（Cascade）；空场景 = `Uuid::nil()`。
+    ///
+    /// 整个过程在同一把写锁里：读 scene → 改 → 写回 → reload。
+    pub fn delete_step(
+        &self,
+        sop_name: &str,
+        step_id: Uuid,
+        mode: DeleteMode,
+    ) -> Result<(), StoreError> {
+        let lock = self.write_lock(sop_name);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+        let sop = self
+            .get(sop_name)
+            .ok_or_else(|| StoreError::NotFound(sop_name.to_string()))?;
+        let scene_name = sop
+            .scene_of_step(step_id)
+            .ok_or_else(|| StoreError::NotFound(format!("节点不存在: {step_id}")))?
+            .to_string();
+
+        let mut spec = sop
+            .scene(&scene_name)
+            .ok_or_else(|| StoreError::NotFound(format!("scene 不存在: {scene_name}")))?
+            .spec
+            .clone();
+
+        let Some(target) = spec.steps.iter().find(|s| s.id == step_id).cloned() else {
+            return Err(StoreError::NotFound(format!("节点不存在: {step_id}")));
+        };
+
+        // 死的节点集合：SelfOnly 只有自己，Cascade 是下游子图。
+        let mut dead: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+        dead.insert(step_id);
+        if mode == DeleteMode::Cascade {
+            // 可达集：从 step_id 出发，沿「本场景内」的连线走。
+            let mut todo: Vec<Uuid> = vec![step_id];
+            while let Some(cur) = todo.pop() {
+                let Some(step) = spec.steps.iter().find(|s| s.id == cur) else {
+                    continue;
+                };
+                for next in &step.next {
+                    // 跨 scene 的连线（scene 有值）不跟随；node 省略 = 目标 entry，也不跟随。
+                    if next.scene.is_some() {
+                        continue;
+                    }
+                    if let Some(node) = next.node {
+                        if dead.insert(node) {
+                            todo.push(node);
+                        }
+                    }
+                }
+            }
+        }
+
+        // SelfOnly：自己这条「本场景出口」要接到前驱上。
+        let succ: Option<Uuid> = {
+            let local: Vec<Uuid> = target
+                .next
+                .iter()
+                .filter(|n| n.scene.is_none())
+                .filter_map(|n| n.node)
+                .collect();
+            if mode == DeleteMode::SelfOnly && target.r#type == StepType::UserTalk && local.len() > 1
+            {
+                return Err(StoreError::Invalid(vec![format!(
+                    "用户对话节点有 {} 个分支，不能只删自己",
+                    local.len()
+                )]));
+            }
+            local.first().copied()
+        };
+
+        spec.steps.retain(|s| !dead.contains(&s.id));
+
+        // 清掉剩余节点里指向死节点的本场景连线；SelfOnly 时在原位置补上后继。
+        for step in &mut spec.steps {
+            let mut kept = Vec::with_capacity(step.next.len());
+            for n in std::mem::take(&mut step.next) {
+                let kills = n.scene.is_none() && n.node.is_some_and(|id| dead.contains(&id));
+                if !kills {
+                    kept.push(n);
+                } else if mode == DeleteMode::SelfOnly {
+                    if let Some(s) = succ {
+                        if !kept.iter().any(|k| k.scene.is_none() && k.node == Some(s)) {
+                            kept.push(Next {
+                                scene: None,
+                                node: Some(s),
+                            });
+                        }
+                    }
+                }
+            }
+            step.next = kept;
+        }
+
+        if dead.contains(&spec.entry) {
+            spec.entry = succ
+                .filter(|s| spec.steps.iter().any(|x| x.id == *s))
+                .or_else(|| spec.steps.first().map(|s| s.id))
+                .unwrap_or_default();
         }
 
         store::save_scene(&self.root, sop_name, &spec, None)?;

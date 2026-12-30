@@ -1,12 +1,13 @@
 //! 情景模式（scene）CRUD。
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::sop::spec::{Next, SceneSpec, StepNode, StepType};
+use crate::sop::DeleteMode;
 use crate::sop::StoreError;
 use crate::AppState;
 use uuid::Uuid;
@@ -150,6 +151,29 @@ pub async fn delete_scene(
 ) -> Result<Json<()>, ApiErr> {
     state.sops.remove_scene(&sop, &scene).map_err(map_err)?;
     Ok(Json(()))
+}
+
+/// DELETE /api/sops/{name}/steps/{step_id}?mode=self|cascade
+///
+/// `mode` 缺省 = `cascade`（连同下游子图一起删）。`self` = 只删自己，前驱接到后继。
+pub async fn delete_step(
+    State(state): State<Arc<AppState>>,
+    Path((sop, step_id)): Path<(String, Uuid)>,
+    Query(q): Query<DeleteStepQuery>,
+) -> Result<StatusCode, ApiErr> {
+    let mode = match q.mode.as_deref() {
+        None | Some("cascade") => DeleteMode::Cascade,
+        Some("self") => DeleteMode::SelfOnly,
+        Some(other) => return Err(bad(format!("未知的删除方式: {other}"))),
+    };
+    state.sops.delete_step(&sop, step_id, mode).map_err(map_err)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteStepQuery {
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 /// 一个待替换的节点内容（`patch_step` 用）。`id` / `position` 不从请求体取。

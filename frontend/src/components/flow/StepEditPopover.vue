@@ -45,7 +45,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   save: [draft: StepDraft]
-  delete: [id: string]
+  delete: [id: string, mode: 'self' | 'cascade']
 }>()
 
 const TYPE_LABEL: Record<StepType, string> = {
@@ -186,8 +186,13 @@ function submit(): void {
   })
 }
 
-function onDelete(): void {
-  if (props.step) emit('delete', props.step.id)
+/** user_talk 有多个出口时，不能只删自己（分支会断）。 */
+const canDeleteSelf = computed(
+  () => !(form.type === 'user_talk' && form.next.filter((n) => n.scene || n.node).length > 1),
+)
+
+function onDelete(mode: 'self' | 'cascade'): void {
+  if (props.step) emit('delete', props.step.id, mode)
 }
 
 /** 点面板外关闭（挂载时听 document）。 */
@@ -280,7 +285,22 @@ const posStyle = computed<Record<string, string>>(() => {
         </div>
 
         <footer class="ste-foot">
-          <el-button size="small" text type="danger" @click="onDelete">删除节点</el-button>
+          <el-tooltip
+            :disabled="canDeleteSelf"
+            content="用户对话节点有多个分支，不能只删自己"
+            placement="top"
+          >
+            <span>
+              <el-button
+                size="small"
+                text
+                type="danger"
+                :disabled="!canDeleteSelf"
+                @click="onDelete('self')"
+              >删自己</el-button>
+            </span>
+          </el-tooltip>
+          <el-button size="small" text type="danger" @click="onDelete('cascade')">删除下游</el-button>
           <span class="ste-foot-spacer" />
           <template v-if="dirty">
             <el-button size="small" @click="visible = false">取消</el-button>

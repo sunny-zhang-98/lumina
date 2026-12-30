@@ -1,22 +1,24 @@
 <script setup lang="ts">
 /**
- * SOP 管理页：左侧 SOP 列表，右侧分「场景 / 工具 / 策略」三块。
+ * SOP 管理弹窗：左侧 SOP 列表，右侧分「SOP / 场景 / 工具 / 策略」四块。
  *
  * 没有全局包：每个 SOP 自己的场景、工具、策略都在这里管。
+ * 由 `useSopManager().open(...)` 打开，`App.vue` 里挂一份。
  */
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, ref, watch } from 'vue'
+import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
 import { listSops, getSopDetail, putSop, putScene, deleteSop, type SceneSopMeta } from '@/api/sop'
 import { fetchProviders, fetchTools } from '@/api/chat'
 import { useChatSession } from '@/stores/session'
+import { useSopManager } from '@/stores/sopManager'
 import { listTools, listPolicies, type ToolItem, type PolicyItem } from '@/api/items'
 import SopSceneEditor from '@/components/SopSceneEditor.vue'
 import SopToolEditor from '@/components/SopToolEditor.vue'
 import SopPolicyEditor from '@/components/SopPolicyEditor.vue'
 import SopSettingsPanel from '@/views/sop/SopSettingsPanel.vue'
 
-const route = useRoute()
+const mgr = useSopManager()
 const session = useChatSession()
 const sops = ref<SceneSopMeta[]>([])
 const sopName = ref('')
@@ -30,7 +32,7 @@ const loading = ref(false)
 
 async function loadSops(): Promise<void> {
   sops.value = await listSops()
-  const qSop = typeof route.query.sop === 'string' ? route.query.sop : ''
+  const qSop = mgr.sop
   if (qSop && sops.value.some((s) => s.name === qSop)) {
     sopName.value = qSop
     return
@@ -55,8 +57,8 @@ async function loadItems(): Promise<void> {
       activeTool.value = null
     if (activePolicy.value && !pl.some((p) => p.name === activePolicy.value!.name))
       activePolicy.value = null
-    // URL 带 `policy=`（从场景策略面板的新页面跳来）：定位到那条策略
-    const qp = typeof route.query.policy === 'string' ? route.query.policy : ''
+    // 打开时指定了 `policy`（从场景策略面板跳来）：定位到那条策略
+    const qp = mgr.policy
     if (qp) {
       const hit = pl.find((p) => p.name === qp)
       if (hit) activePolicy.value = hit
@@ -73,16 +75,6 @@ watch(tab, () => {
   activeTool.value = null
   activePolicy.value = null
 })
-
-// `policy` query 变化（同页内跳转）也要重新定位
-watch(
-  () => route.query.policy,
-  (qp) => {
-    if (typeof qp !== 'string' || !qp) return
-    const hit = policies.value.find((p) => p.name === qp)
-    if (hit) activePolicy.value = hit
-  },
-)
 
 async function createSop(): Promise<void> {
   let name = ''
@@ -207,30 +199,40 @@ async function onSopSaved(savedName: string): Promise<void> {
   await loadItems()
 }
 
-onMounted(async () => {
-  const qTab = route.query.tab
-  if (qTab === 'sop' || qTab === 'scenes' || qTab === 'tools' || qTab === 'policies')
-    tab.value = qTab
-  if (!session.providers.length) {
-    try {
-      session.providers = await fetchProviders()
-    } catch {
-      /* 拿不到就空着 */
+watch(
+  () => mgr.visible,
+  async (v) => {
+    if (!v) return
+    tab.value = mgr.tab
+    if (!session.providers.length) {
+      try {
+        session.providers = await fetchProviders()
+      } catch {
+        /* 拿不到就空着 */
+      }
     }
-  }
-  if (!session.allTools.length) {
-    try {
-      session.allTools = await fetchTools()
-    } catch {
-      /* 拿不到就空着 */
+    if (!session.allTools.length) {
+      try {
+        session.allTools = await fetchTools()
+      } catch {
+        /* 拿不到就空着 */
+      }
     }
-  }
-  await loadSops()
-  await loadItems()
-})
+    await loadSops()
+    await loadItems()
+  },
+)
 </script>
 
 <template>
+  <ElDialog
+    v-model="mgr.visible"
+    title="SOP 管理"
+    width="1100px"
+    top="6vh"
+    append-to-body
+    destroy-on-close
+  >
   <div class="page">
     <aside class="sidebar">
       <div class="side-head">
@@ -352,6 +354,7 @@ onMounted(async () => {
       </div>
     </main>
   </div>
+  </ElDialog>
 </template>
 
 <style scoped>
@@ -359,8 +362,10 @@ onMounted(async () => {
   display: flex;
   height: 100%;
   gap: 16px;
-  padding: 16px;
+  padding: 0;
   box-sizing: border-box;
+  min-height: 420px;
+  max-height: 68vh;
 }
 .sidebar {
   width: 240px;

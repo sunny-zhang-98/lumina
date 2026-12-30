@@ -42,10 +42,17 @@ const emit = defineEmits<{
 const TYPE_LABEL: Record<StepType, string> = {
   user_talk: '用户对话',
   send_command: '发指令',
-  switch_mode: '切模式',
-  scene: '场景',
-  prune: '清理',
   tool_call: '调用工具',
+} as Record<StepType, string>
+
+const TYPE_ICON: Record<StepType, string> = {
+  user_talk: 'user',
+  send_command: 'chat',
+  tool_call: 'tools',
+} as Record<StepType, string>
+
+function typeIcon(n: FlowChainNode): string {
+  return TYPE_ICON[n.type] ?? 'box'
 }
 
 function nodeText(n: FlowChainNode): string {
@@ -114,7 +121,7 @@ defineExpose({ inputRef })
         ]"
         :title="nodeText(n)"
         @click="clickableClass && emit('pick', n, $event)"
-      >{{ nodeText(n) }}</span>
+      ><Icon v-if="showType" class="chain-node-icon" :name="typeIcon(n)" :size="12" /><span class="chain-node-title">{{ n.title || '未命名节点' }}</span></span>
     </template>
   </div>
 </template>
@@ -137,7 +144,9 @@ defineExpose({ inputRef })
 
 .chain-node {
   flex-shrink: 0;
-  /* 加了「类型：」前缀后变长，160px 会把标题挤没 —— 放宽到 220px */
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   max-width: 220px;
   padding: 2px 6px;
   border: 1px solid var(--ds-border);
@@ -149,11 +158,11 @@ defineExpose({ inputRef })
   text-overflow: ellipsis;
 }
 
-/* 按节点类型描边 */
-.chain-node.t-scene { border-color: #12897F; }
-.chain-node.t-send_command { border-color: var(--ds-success); }
-.chain-node.t-switch_mode { border-color: var(--ds-accent); }
-.chain-node.t-prune { border-color: var(--ds-danger); }
+.chain-node-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* 当前：主角，实心 + 高亮 */
 .chain-node.is-current {

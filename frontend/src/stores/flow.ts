@@ -36,6 +36,7 @@ const SCENE_OP_LABEL: Record<SceneOp, string> = {
   pop: '弹出场景',
   replace: '替换场景',
   reset: '重置场景',
+  pop_to: '弹到场景',
 }
 
 export const useFlowStore = defineStore('flow', () => {

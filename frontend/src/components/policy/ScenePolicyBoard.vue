@@ -15,8 +15,8 @@
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { useRouter } from 'vue-router'
 import { listPolicies, type PolicyItem, type PolicyKind } from '@/api/items'
+import { useSopManager } from '@/stores/sopManager'
 
 const KINDS: PolicyKind[] = ['danger', 'blacklist', 'whitelist']
 const KIND_LABEL: Record<PolicyKind, string> = {
@@ -45,7 +45,7 @@ const emit = defineEmits<{
   save: [names: string[]]
 }>()
 
-const router = useRouter()
+const sopManager = useSopManager()
 
 /** 策略库。 */
 const lib = ref<PolicyItem[]>([])
@@ -129,13 +129,9 @@ function toggle(p: PolicyItem): void {
   }
 }
 
-/** 新开页面：策略管理页 → 策略 tab → 定位这条策略。 */
+/** 打开 SOP 管理弹窗 → 策略 tab → 定位这条策略。 */
 function openPolicy(p: PolicyItem): void {
-  const href = router.resolve({
-    path: '/sops',
-    query: { sop: props.sop, tab: 'policies', policy: p.name },
-  }).href
-  window.open(href, '_blank', 'noopener')
+  sopManager.open({ sop: props.sop, tab: 'policies', policy: p.name })
 }
 
 /**

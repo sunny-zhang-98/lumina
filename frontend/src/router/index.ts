@@ -9,7 +9,6 @@ import GoalsGraphView from '../views/experience/GoalsGraphView.vue'
 import CapitalsView from '../views/experience/CapitalsView.vue'
 import InstructionsView from '../views/InstructionsView.vue'
 import ProvidersView from '../views/ProvidersView.vue'
-import SopsView from '../views/SopsView.vue'
 import UIKitView from '../views/UIKitView.vue'
 
 const router = createRouter({
@@ -26,9 +25,9 @@ const router = createRouter({
       component: InstructionsView,
     },
     {
+      // 旧地址：SOP 管理已是弹窗（App.vue 里挂的 SopsView），回首页即可
       path: '/sops',
-      name: 'sops',
-      component: SopsView,
+      redirect: '/',
     },
     {
       // UI 规范演示页：刻意不加入导航，只能手输 URL 访问。

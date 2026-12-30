@@ -403,7 +403,7 @@ export function submitFlowInput(sessionId: string, text: string): Promise<{ ok: 
 // 四种操作一个接口，只差 `op`；`pop` 不需要 `scene`。
 
 /** 场景栈操作种类。`>` replace / `>>` push / `>|` reset / `<<` pop。 */
-export type SceneOp = 'push' | 'pop' | 'replace' | 'reset'
+export type SceneOp = 'push' | 'pop' | 'replace' | 'reset' | 'pop_to'
 
 export interface SceneOpResult {
   ok: boolean

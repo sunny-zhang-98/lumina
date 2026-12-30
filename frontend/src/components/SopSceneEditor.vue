@@ -19,6 +19,7 @@ import { listTools, listPolicies, type ToolItem, type PolicyItem } from '@/api/i
 import ScenePolicyBoard from '@/components/policy/ScenePolicyBoard.vue'
 import SceneResourcesEditor from '@/components/SceneResourcesEditor.vue'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
+import SceneNodeChain from '@/components/flow/SceneNodeChain.vue'
 
 const props = defineProps<{ sop: string }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -240,6 +241,15 @@ async function save(): Promise<void> {
           >
           <el-button type="primary" @click="save">保存</el-button>
         </div>
+
+        <SceneNodeChain
+          v-if="sceneName"
+          :sop-name="props.sop"
+          :scene-name="sceneName"
+          :steps="spec?.steps ?? []"
+          :scenes="scenes"
+          @changed="() => { void loadAll(); emit('changed') }"
+        />
 
         <div v-if="loading" class="empty">加载中…</div>
         <div v-else-if="!spec" class="empty">这个 SOP 还没有场景。</div>

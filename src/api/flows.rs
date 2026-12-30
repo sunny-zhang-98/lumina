@@ -183,9 +183,9 @@ pub async fn submit_input(
 #[derive(Deserialize)]
 pub struct SceneOpBody {
     pub session_id: String,
-    /// push / pop / replace / reset
+    /// push / pop / replace / reset / pop_to
     pub op: crate::flow::SceneOp,
-    /// `pop` 不需要；其余三种必填
+    /// `pop` 不需要；其余四种必填
     #[serde(default)]
     pub scene: Option<String>,
 }

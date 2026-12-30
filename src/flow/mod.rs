@@ -30,6 +30,8 @@ pub enum SceneOp {
     Replace,
     /// 清空栈只留这个场景
     Reset,
+    /// 弹到这个场景：把它上方的层全弹掉，它成为栈顶
+    PopTo,
 }
 
 impl SceneOp {
@@ -39,6 +41,7 @@ impl SceneOp {
             SceneOp::Pop => "pop",
             SceneOp::Replace => "replace",
             SceneOp::Reset => "reset",
+            SceneOp::PopTo => "pop_to",
         }
     }
 }
@@ -189,6 +192,21 @@ impl FlowEngine {
                 stack.pop();
                 stack.last().cloned().ok_or("场景栈为空")?
             }
+            SceneOp::PopTo => {
+                let s = scene
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| format!("`{}` 必须带 scene", op.name()))?;
+                let pos = stack
+                    .iter()
+                    .rposition(|x| x == s)
+                    .ok_or_else(|| format!("场景 `{s}` 不在栈里，不能弹到它"))?;
+                if pos == stack.len() - 1 {
+                    return Err(format!("场景 `{s}` 已经是栈顶"));
+                }
+                stack.truncate(pos + 1);
+                s.to_string()
+            }
             _ => {
                 let s = scene
                     .map(str::trim)
@@ -211,7 +229,7 @@ impl FlowEngine {
                         None => stack.push(s.to_string()),
                     },
                     SceneOp::Reset => stack = vec![s.to_string()],
-                    SceneOp::Pop => unreachable!(),
+                    SceneOp::Pop | SceneOp::PopTo => unreachable!(),
                 }
                 s.to_string()
             }

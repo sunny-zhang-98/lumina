@@ -11,9 +11,11 @@
 import { ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useTheme } from '@/composables/useTheme'
+import { useSopManager } from '@/stores/sopManager'
 
 const route = useRoute()
 const { theme, toggle } = useTheme()
+const sopManager = useSopManager()
 
 const COLLAPSE_KEY = 'ds-nav-collapsed'
 const collapsed = ref(localStorage.getItem(COLLAPSE_KEY) === '1')
@@ -56,11 +58,11 @@ const EXP_LINKS = [
       <span v-if="!collapsed" class="g-label">指令库</span>
     </RouterLink>
 
-    <!-- SOP 管理（场景 / 工具 / 策略） -->
-    <RouterLink to="/sops" class="g-item" :class="{ active: route.path === '/sops' }" title="SOP">
+    <!-- SOP 管理（场景 / 工具 / 策略）：弹窗，不是路由 -->
+    <button type="button" class="g-item" title="SOP" @click="sopManager.open()">
       <span class="g-icon"><Icon name="tools" :size="18" /></span>
       <span v-if="!collapsed" class="g-label">SOP</span>
-    </RouterLink>
+    </button>
 
     <!-- 模型设置 -->
     <RouterLink
@@ -186,12 +188,15 @@ const EXP_LINKS = [
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
+  border: none;
   border-radius: var(--ds-r-md);
+  background: transparent;
   color: var(--ds-text);
   text-decoration: none;
   font-size: 0.87rem;
   white-space: nowrap;
   transition: background 0.12s, color 0.12s;
+  cursor: pointer;
 }
 .g-item:hover {
   background: var(--ds-surface-2);

@@ -368,7 +368,8 @@ async fn main() {
         )
         .route(
             "/api/sops/{name}/steps/{step_id}",
-            axum::routing::patch(api::scenes::patch_step),
+            axum::routing::patch(api::scenes::patch_step)
+                .delete(api::scenes::delete_step),
         )
         .route(
             "/api/scenes",

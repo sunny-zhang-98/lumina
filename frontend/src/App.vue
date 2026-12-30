@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { RouterView } from 'vue-router'
 import GlobalNav from '@/components/GlobalNav.vue'
 import CommandHelp from '@/components/CommandHelp.vue'
+import SopManagerDialog from '@/views/SopsView.vue'
 import { useCommands, cmd, type Command } from '@/composables/useCommands'
 import { useModal } from '@/composables/useModalScope'
 
@@ -41,6 +42,7 @@ register(
   </div>
 
   <CommandHelp v-model:visible="showHelp" :commands="helpCommands" />
+  <SopManagerDialog />
 </template>
 
 <style>

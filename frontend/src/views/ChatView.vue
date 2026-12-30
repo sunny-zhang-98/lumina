@@ -15,6 +15,7 @@ import {
 import { toUiMessages } from '@/utils/messageShape'
 import { useFlowStore } from '@/stores/flow'
 import { useChatSession } from '@/stores/session'
+import { useSopManager } from '@/stores/sopManager'
 import { startAgentLink, stopAgentLink } from '@/composables/agentLink'
 import { usePlugins } from '@/composables/usePlugins'
 import { useToolApproval } from '@/composables/useToolApproval'
@@ -52,6 +53,7 @@ const inputArea = ref<{
 const session = useChatSession()
 /** 多会话运行时表（谁在跑、谁在等审批）—— 归 store。 */
 const chatSessions = session.chatSessions
+const sopManager = useSopManager()
 
 startAgentLink()
 
@@ -301,19 +303,19 @@ watch(isStreaming, streaming => {
   if (!streaming) void session.refreshContextTokens()
 })
 
-/** 顶部「角色配置」：跳到 SOP 管理页（设置页签）。 */
+/** 顶部「角色配置」：打开 SOP 管理弹窗（设置页签）。 */
 function openRoleEditor(): void {
-  void router.push({ path: '/sops', query: { sop: session.sopName ?? undefined, tab: 'sop' } })
+  sopManager.open({ sop: session.sopName, tab: 'sop' })
 }
 
-/** 创建会话面板上的「＋ 新建 SOP」：跳到 SOP 管理页。 */
+/** 创建会话面板上的「＋ 新建 SOP」：打开 SOP 管理弹窗。 */
 function openCreateRole(): void {
-  void router.push({ path: '/sops' })
+  sopManager.open()
 }
 
-/** 卡片上的「编辑」：跳到 SOP 管理页并选中该 SOP。 */
+/** 卡片上的「编辑」：打开 SOP 管理弹窗并选中该 SOP。 */
 function openEditSop(sopName: string): void {
-  void router.push({ path: '/sops', query: { sop: sopName, tab: 'sop' } })
+  sopManager.open({ sop: sopName, tab: 'sop' })
 }
 
 /** 新建会话：清掉当前会话相关的一切，回到创建面板。 */

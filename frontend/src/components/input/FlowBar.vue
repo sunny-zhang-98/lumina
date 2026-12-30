@@ -6,7 +6,7 @@
  * 流程状态不用 props 传 —— 直接读 `useFlowStore()`，少一层透传。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useFlowStore } from '@/stores/flow'
 import { useChatSession } from '@/stores/session'
 import SceneDialog from '@/components/flow/SceneDialog.vue'
@@ -15,7 +15,7 @@ import FlowChain from '@/components/flow/FlowChain.vue'
 import StepEditPopover from '@/components/flow/StepEditPopover.vue'
 import type { FlowChainNode } from '@/api/flow'
 import * as flowApi from '@/api/flow'
-import { getScene, listScenes } from '@/api/sop'
+import { deleteStep, getScene, listScenes } from '@/api/sop'
 import type { StepDraft } from '@/components/flow/StepEditPopover.vue'
 
 defineProps<{
@@ -116,10 +116,33 @@ async function onSaveStep(d: StepDraft): Promise<void> {
   editStep.value = null
 }
 
-function onDeleteStep(id: string): void {
-  console.log('[未接后端] 删除节点', id)
-  editStep.value = null
-  showStepPopover.value = false
+function onDeleteStep(id: string, mode: 'self' | 'cascade'): void {
+  void (async () => {
+    const sop = session.sopName
+    if (!sop) return
+    try {
+      await ElMessageBox.confirm(
+        mode === 'self'
+          ? '只删除这个节点，前后的连线会自动接上。'
+          : '删除这个节点会连同它下游的所有分支一起删除，且无法恢复。',
+        mode === 'self' ? '删除自己' : '删除下游',
+        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+      )
+    } catch {
+      return
+    }
+    try {
+      await deleteStep(sop, id, mode)
+    } catch (e) {
+      ElMessage.error(`删除节点失败：${e instanceof Error ? e.message : String(e)}`)
+      return
+    }
+    ElMessage.success('已删除')
+    editStep.value = null
+    showStepPopover.value = false
+    await flow.refreshFlowState(session.id)
+    await loadSceneNodes()
+  })()
 }
 
 async function startEdit(): Promise<void> {
@@ -201,15 +224,33 @@ watch(
        待选的「点哪个」在上面那行；这里只给「我现在在哪、下一步有哪些」一个
        一眼看完的图。 -->
   <div v-if="sessionId" class="flow-chain-row">
-    <span v-if="sceneStack.length" class="scene-stack" title="场景栈（左 → 右，最右 = 当前）。点名字 = 替换栈顶">
+    <span v-if="sceneStack.length" class="scene-stack" title="场景栈（左 → 右，最右 = 当前）。悬停场景名可替换 / 弹到它">
       <template v-for="(s, i) in sceneStack" :key="`${s}-${i}`">
-        <span v-if="i > 0" class="stack-sep" aria-hidden="true">›</span>
-        <button
-          type="button"
-          class="stack-chip"
-          :class="{ 'is-top': i === sceneStack.length - 1 }"
-          @click="flow.sceneStackOp('replace', s, sessionId)"
-        >{{ s }}</button>
+        <span v-if="i > 0" class="stack-sep" aria-hidden="true" />
+        <el-popover
+          v-if="i < sceneStack.length - 1"
+          trigger="hover"
+          placement="top"
+          :width="80"
+          :show-arrow="true"
+        >
+          <template #reference>
+            <span class="stack-chip">{{ s }}</span>
+          </template>
+          <div class="stack-menu">
+            <button
+              type="button"
+              class="stack-menu-item"
+              @click="flow.sceneStackOp('replace', s, sessionId)"
+            >替换</button>
+            <button
+              type="button"
+              class="stack-menu-item"
+              @click="flow.sceneStackOp('pop_to', s, sessionId)"
+            >弹到</button>
+          </div>
+        </el-popover>
+        <span v-else class="stack-chip is-top">{{ s }}</span>
       </template>
       <button
         type="button"
@@ -225,12 +266,6 @@ watch(
       title="编辑当前 SOP 的场景"
       @click="dialogScene = flow.flowState?.scene ?? null; showSceneDialog = true"
     ><Icon name="edit" :size="12" /></button>
-    <button
-      type="button"
-      class="flow-edit"
-      title="新建场景"
-      @click="dialogScene = null; showSceneDialog = true"
-    ><Icon name="plus" :size="12" /></button>
     <SceneToolsDialog
       v-model="showToolsDialog"
       :stack="sceneStack"
@@ -293,18 +328,49 @@ watch(
   min-width: 0;
 }
 
-/* 场景栈：底 → 顶，栈顶高亮 */
+/* 场景栈：底 → 顶，整块一个浅底，节点之间用竖线分隔 */
 .scene-stack {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+  height: 22px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: var(--ds-r-sm);
+  background: var(--ds-surface-2);
+}
+
+/* 悬停面板的内容（外框 / 定位 / 箭头交给 el-popover） */
+.stack-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 64px;
+}
+
+.stack-menu-item {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: calc(var(--ds-r-sm) - 1px);
+  background: transparent;
+  color: var(--ds-text);
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.stack-menu-item:hover {
+  background: color-mix(in srgb, var(--ds-primary) 12%, var(--ds-surface));
+  color: var(--ds-primary);
 }
 
 .stack-sep {
-  color: var(--ds-text-dim);
-  font-size: 12px;
-  opacity: 0.6;
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: var(--ds-border);
+  flex-shrink: 0;
 }
 
 .stack-chip {
@@ -313,13 +379,12 @@ watch(
   height: 22px;
   box-sizing: border-box;
   padding: 0 6px;
-  border: 1px solid var(--ds-primary);
+  border: 0;
   border-radius: var(--ds-r-sm);
-  background: color-mix(in srgb, var(--ds-primary) 8%, var(--ds-surface));
-  color: var(--ds-primary);
+  background: transparent;
+  color: var(--ds-text);
   font-size: 12px;
   line-height: 1;
-  cursor: pointer;
   max-width: 120px;
   white-space: nowrap;
   overflow: hidden;
@@ -327,18 +392,17 @@ watch(
 }
 
 .stack-chip.is-top {
-  background: color-mix(in srgb, var(--ds-primary) 22%, var(--ds-surface));
   font-weight: 600;
 }
 
 .stack-chip:hover {
-  border-color: var(--ds-primary, #4f8cff);
+  color: var(--ds-primary, #4f8cff);
 }
 
 .stack-op {
   margin-left: 2px;
   padding: 2px 5px;
-  border: 1px solid var(--ds-border);
+  border: 0;
   border-radius: var(--ds-r-sm);
   background: transparent;
   color: var(--ds-text-dim);
