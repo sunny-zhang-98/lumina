@@ -1,64 +1,21 @@
 //! 内置 SOP：首次使用时铺到 `<data_dir>/sops/`。
 //!
-//! 三份 SOP 直接嵌进二进制（`include_str!`），部署时不用带额外目录。
-//! 内容是「初始化数据」，改动频率低；要改就改 `builtin/<name>/*.yaml` 后重新编译。
+//! 内置 SOP 的源文件住 `src/sop/builtin/<name>/**`（目录树，`sop.yaml` +
+//! `scenes/*.yaml` + `tools/*.yaml` + `policies/*.yaml`）。
+//! **不写死文件清单**：编译时把整个 `src/sop/builtin/` 目录树递归扫进来，
+//! 从 `build.rs` 生成的 `embedded_builtin.rs` 读清单与内容，
+//! 所以增删任意 yaml 都不用改代码。
 //!
-//! **只补缺、不覆盖**：哪份对应目录不存在就装哪份，已存在的一律不碰。
+//! **只补缺、不覆盖**：哪份目录不存在就装哪份，已存在的一律不碰。
 //! 用户改过的内置 SOP 是他的东西，不能一升级就冲掉。
 //!
-//! 注意（踩过的坑）：正因为「只补缺不覆盖」，**改了 `builtin/*.yaml` 重新编译后，
+//! 注意（踩过的坑）：正因为「只补缺不覆盖」，**改了内置 SOP 重新编译后，
 //! 如果 `<data_dir>/sops/<name>/` 已经存在，新内容不会生效**。迭代调试时要先手动
 //! 删掉那个目录（`rm -rf .lumina-dev/sops/<name>`），再重启才会重新铺。
-//!
-//! 结构：每个 SOP 是一个目录树（`sop.yaml` + `scenes/*.yaml` + `packs/**/*.yaml`），
-//! 这里把整棵树拍平成 `(相对路径, 内容)` 列表，铺的时候按路径建子目录。
 
 use std::path::Path;
 
-/// 一份内置 SOP：目录名 + 它的文件清单（相对路径 → 内容）。
-struct Builtin {
-    /// 目录名，同时也是 `sop.yaml` 里的 `name`。
-    name: &'static str,
-    /// 文件清单。相对路径用 `/` 分隔，相对于 `<name>/`。
-    files: &'static [(&'static str, &'static str)],
-}
-
-/// 列出一份内置 SOP 的文件清单。
-///
-/// `$dir` 是相对本文件的目录（如 `builtin/programming`），
-/// 后面每个参数是该目录下的相对路径（如 `scenes/scene-1.yaml`）。
-macro_rules! builtin_files {
-    ($dir:literal, [$($rel:literal),* $(,)?]) => {
-        &[$(($rel, include_str!(concat!($dir, "/", $rel)))),*]
-    };
-}
-
-const BUILTINS: &[Builtin] = &[
-    Builtin {
-        name: "programming",
-        files: builtin_files!("builtin/programming", [
-            "sop.yaml",
-            "scenes/scene-1.yaml",
-            "packs/policies/programming-policies.yaml",
-        ]),
-    },
-    Builtin {
-        name: "code-writer",
-        files: builtin_files!("builtin/code-writer", [
-            "sop.yaml",
-            "scenes/scene-1.yaml",
-            "packs/policies/code-writer-policies.yaml",
-        ]),
-    },
-    Builtin {
-        name: "video-analyst",
-        files: builtin_files!("builtin/video-analyst", [
-            "sop.yaml",
-            "scenes/scene-1.yaml",
-            "packs/policies/video-analyst-policies.yaml",
-        ]),
-    },
-];
+include!(concat!(env!("OUT_DIR"), "/embedded_builtin.rs"));
 
 /// 把缺的内置 SOP 铺到 `root` 下。
 ///
