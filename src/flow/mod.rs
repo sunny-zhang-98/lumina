@@ -172,6 +172,19 @@ impl FlowEngine {
         Ok(Some((sop.spec.entry_scene.clone(), Some(step))))
     }
 
+    /// 会话开局：进入入口场景并**把流程跑起来**。
+    ///
+    /// `create_session` 只写下了 `sessions.step_id` 这个座标 —— 入口若是
+    /// `send_command` / `tool_call` 就永远停在那儿，没人驱动它。
+    pub async fn start(&self, state: &Arc<AppState>, session_id: Uuid) -> Result<(), String> {
+        let Some(sop) = self.sop_of_session(state, session_id).await else {
+            return Ok(());
+        };
+        let scene = sop.spec.entry_scene.clone();
+        self.enter_with_stack(state, session_id, &scene, vec![scene.clone()], "start")
+            .await
+    }
+
     /// 场景栈操作的**唯一入口**。
     ///
     /// `scene` 只有 `Pop` 不需要（目标是栈里下一层）；其余三种必须给。
