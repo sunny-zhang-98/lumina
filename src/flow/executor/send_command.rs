@@ -43,10 +43,8 @@ impl StepExecutor for SendCommandExecutor {
         )
         .await
         .map_err(|e| e.to_string())?;
-        let _ = state.user_message_tx.send(crate::UserMessageNotice {
-            session_id,
-            message: serde_json::to_value(&msg).unwrap_or(serde_json::Value::Null),
-        });
+        let live = state.runs.live(&session_id, state).await;
+        live.append_message(state, session_id, msg).await;
 
         let handle = crate::agent::start_turn(
             state,

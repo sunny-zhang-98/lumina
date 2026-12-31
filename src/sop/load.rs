@@ -69,6 +69,37 @@ impl LoadedSop {
         self.step_index.get(&step_id).map(String::as_str)
     }
 
+    /// 按节点 id 直接取节点本身（跨 scene 查）。
+    pub fn step(&self, step_id: Uuid) -> Option<&super::spec::StepNode> {
+        let scene = self.scene(self.scene_of_step(step_id)?)?;
+        scene.spec.steps.iter().find(|s| s.id == step_id)
+    }
+
+    /// 按节点 id 取它所在的 `(scene 名, 节点)`。
+    pub fn locate_step(&self, step_id: Uuid) -> Option<(String, &super::spec::StepNode)> {
+        let scene_name = self.scene_of_step(step_id)?;
+        let scene = self.scene(scene_name)?;
+        let step = scene.spec.steps.iter().find(|s| s.id == step_id)?;
+        Some((scene_name.to_string(), step))
+    }
+
+    /// 某个 scene 里的指定节点。
+    pub fn step_in(&self, scene_name: &str, step_id: Uuid) -> Option<&super::spec::StepNode> {
+        self.scene(scene_name)?
+            .spec
+            .steps
+            .iter()
+            .find(|s| s.id == step_id)
+    }
+
+    /// 节点标题，空的回退到 id 前 8 位。
+    pub fn step_title(&self, step_id: Uuid) -> String {
+        match self.step(step_id).map(|s| s.title.trim()).filter(|t| !t.is_empty()) {
+            Some(t) => t.to_string(),
+            None => step_id.to_string().chars().take(8).collect(),
+        }
+    }
+
     pub fn scenes_map(&self) -> HashMap<String, crate::sop::SceneSpec> {
         self.scenes
             .iter()

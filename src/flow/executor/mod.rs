@@ -111,11 +111,9 @@ pub(crate) async fn call_tool_once(
     .await
     .map_err(|e| format!("tool_call 结果落库失败: {e}"))?;
 
-    for msg in &msgs {
-        let _ = state.user_message_tx.send(crate::UserMessageNotice {
-            session_id,
-            message: serde_json::to_value(msg).unwrap_or(serde_json::Value::Null),
-        });
+    let live = state.runs.live(&session_id, state).await;
+    for msg in msgs {
+        live.append_message(state, session_id, msg).await;
     }
 
     if is_error {

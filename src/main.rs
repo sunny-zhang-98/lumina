@@ -12,6 +12,7 @@ mod plugins;
 mod repositories;
 mod sop;
 mod tools;
+mod util;
 
 use axum::{
     extract::Request,
@@ -113,8 +114,8 @@ pub(crate) struct AppState {
     pub(crate) sop_changed_tx: tokio::sync::broadcast::Sender<sop::SopChangedNotice>,
     pub(crate) plugin_register_token: Option<String>,
     pub(crate) max_output_ceiling: u32,
-    /// 流程引擎（无状态推进 + 执行器注册表）。
-    pub(crate) flow_engine: flow::FlowEngine,
+    /// 流程执行器注册表（全进程共享一份）。会话级 `Flow` 在 `SessionLive` 里。
+    pub(crate) executor_registry: Arc<flow::executor::ExecutorRegistry>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -123,7 +124,22 @@ pub struct UserMessageNotice {
     pub message: serde_json::Value,
 }
 
+/// 全进程唯一一份 `AppState`。`main` 里 `Arc::new(AppState{...})` 之后 `set_global`。
+static APP_GLOBAL: std::sync::OnceLock<Arc<AppState>> = std::sync::OnceLock::new();
+
 impl AppState {
+    /// 全进程唯一一份 `AppState`。`main` 组装好后 `set_global` 一次。
+    pub(crate) fn set_global(s: Arc<AppState>) {
+        let _ = APP_GLOBAL.set(s);
+    }
+
+    pub(crate) fn global() -> Arc<AppState> {
+        APP_GLOBAL
+            .get()
+            .expect("AppState 未初始化（main 里忘了 set_global）")
+            .clone()
+    }
+
     pub(crate) fn tool_context(&self, session_id: Uuid, tool_use_id: &str) -> tools::ToolContext {
         self.tool_context_with_whitelist(session_id, tool_use_id, Default::default())
     }
@@ -263,8 +279,9 @@ async fn main() {
         sop_changed_tx,
         plugin_register_token,
         max_output_ceiling,
-        flow_engine: flow::FlowEngine::new(),
+        executor_registry: Arc::new(flow::executor::ExecutorRegistry::new()),
     });
+    AppState::set_global(state.clone());
 
     if let Err(e) = sop::watch::spawn(state.sops.clone(), state.sop_changed_tx.clone(), {
         let registry = state.registry.clone();

@@ -440,7 +440,8 @@ pub(crate) async fn create_session(
     // 绑了 SOP 就把流程跑起来：写入口 scene 记录、落场景栈、推进到第一个停点。
     // 失败不阻断建会话，用户点卡片还能回来。
     if sop_name.is_some() {
-        if let Err(e) = state.flow_engine.start(&state, session.id).await {
+        let live = state.runs.live(&session.id, &state).await;
+        if let Err(e) = live.start().await {
             eprintln!("⚠️ 新会话 {id} 启动流程失败: {e}", id = session.id);
         }
     }

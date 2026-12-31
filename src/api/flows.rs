@@ -146,9 +146,9 @@ pub async fn next(
         scene,
         node: target_step_id,
     };
-    let engine = state.flow_engine.clone();
+    let live = state.runs.live(&session_id, &state).await;
     tokio::spawn(async move {
-        if let Err(e) = engine.choose_next(&state, session_id, target).await {
+        if let Err(e) = live.choose_next(target).await {
             eprintln!("⚠️ [flow] 推进 {session_id} 失败: {e}");
         }
     });
@@ -171,9 +171,9 @@ pub async fn submit_input(
         return Err(bad("输入不能为空"));
     }
 
-    let engine = state.flow_engine.clone();
+    let live = state.runs.live(&session_id, &state).await;
     tokio::spawn(async move {
-        if let Err(e) = engine.submit_input(&state, session_id, body.text).await {
+        if let Err(e) = live.submit_input(body.text).await {
             eprintln!("⚠️ [flow] 提交输入 {session_id} 失败: {e}");
         }
     });
@@ -199,13 +199,13 @@ pub async fn scene_op(
     Json(body): Json<SceneOpBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let session_id = Uuid::parse_str(&body.session_id).map_err(|_| bad("invalid session_id"))?;
-    state
-        .flow_engine
-        .scene_op(&state, session_id, body.op, body.scene.as_deref())
+    let live = state.runs.live(&session_id, &state).await;
+    live
+        .scene_op(body.op, body.scene.as_deref())
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
-    let stack = state.runs.live(&session_id, &state).await.scene_stack();
+    let stack = live.scene_stack();
     Ok(Json(serde_json::json!({
         "ok": true,
         "scene_stack": stack,
@@ -220,21 +220,16 @@ pub async fn flow_state(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let session_id = Uuid::parse_str(&session_id).map_err(|_| bad("invalid session_id"))?;
 
-    let Some((scene, step)) = state
-        .flow_engine
-        .current(&state, session_id)
+    let live = state.runs.live(&session_id, &state).await;
+    let Some((scene, step)) = live
+        .current()
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
     else {
         return Ok(Json(serde_json::json!({})));
     };
 
-    let sop_name =
-        crate::repositories::session::SessionRepository::sop_name(&state.sea_db, session_id)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+    let sop_name = live.sop_name.read().unwrap().clone().unwrap_or_default();
     let Some(sop) = state.sops.get(&sop_name) else {
         return Ok(Json(serde_json::json!({})));
     };
@@ -264,28 +259,17 @@ pub async fn flow_state(
         })));
     };
 
-    let entry_map: std::collections::HashMap<String, Uuid> = sop
-        .scenes
-        .iter()
-        .map(|(name, s)| (name.clone(), s.spec.entry))
-        .collect();
-
     let mut choices = Vec::new();
     if step.r#type == crate::sop::StepType::UserTalk {
         for next in &step.next {
-            let Some(resolved) = crate::flow::ResolvedNext::resolve(next, &scene, &entry_map)
+            let Some(resolved) =
+                crate::flow::ResolvedNext::resolve(next, &scene, &crate::flow::entry_by_scene(&sop))
             else {
                 continue;
             };
-            let label = sop
-                .scene(&resolved.scene)
-                .and_then(|s| s.spec.steps.iter().find(|n| n.id == resolved.node))
-                .map(|n| n.title.clone())
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| resolved.node.to_string().chars().take(8).collect());
+            let label = sop.step_title(resolved.node);
             let ty = sop
-                .scene(&resolved.scene)
-                .and_then(|s| s.spec.steps.iter().find(|n| n.id == resolved.node))
+                .step_in(&resolved.scene, resolved.node)
                 .map(|n| n.r#type)
                 .unwrap_or(crate::sop::StepType::UserTalk);
             choices.push(serde_json::json!({

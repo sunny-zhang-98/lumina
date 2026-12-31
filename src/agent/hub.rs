@@ -331,6 +331,65 @@ impl SessionLive {
     pub fn set_scene(&self, scene: Option<String>) {
         *self.scene_stack.write().unwrap() = scene.into_iter().collect();
     }
+
+    /// 追加**消息**：播给前端。调用方负责落库，推这条统一走这里。
+    ///
+    /// 别处不再手写 `user_message_tx.send`。
+    pub async fn append_message(
+        &self,
+        state: &crate::AppState,
+        session_id: Uuid,
+        msg: crate::models::session::Message,
+    ) {
+        let _ = state.user_message_tx.send(crate::UserMessageNotice {
+            session_id,
+            message: serde_json::to_value(&msg).unwrap_or(serde_json::Value::Null),
+        });
+    }
+
+    /// 落位置：写 `sessions.step_id` + 记一条 frame。
+    ///
+    /// 流程里所有「推进到某节点」都走这里，别处不再直接调 `commit_position`。
+    pub async fn commit_position(&self, node: Uuid
+    ) -> Result<crate::repositories::flow::Frame, String> {
+        crate::repositories::flow::FrameRepository::commit_position(
+            &self.app().sea_db,
+            self.session_id,
+            node,
+        )
+        .await
+        .map_err(|e| e.to_string())
+    }
+
+    /// 推一条流程运行态给前端（`flow_state_tx`）。所有 emit 都走这里。
+    pub fn emit_state(
+        &self,
+        running: bool,
+        scene: Option<&str>,
+        current_step: Option<&crate::sop::spec::StepNode>,
+        current_step_id: Option<Uuid>,
+        choices: Vec<serde_json::Value>,
+    ) {
+        let mut map = serde_json::Map::new();
+        map.insert("running".into(), serde_json::json!(running));
+        map.insert("scene".into(), serde_json::json!(scene));
+        map.insert("current_step".into(), serde_json::json!(current_step));
+        map.insert(
+            "current_step_id".into(),
+            serde_json::json!(current_step_id),
+        );
+        map.insert("choices".into(), serde_json::json!(choices));
+        map.insert("error".into(), serde_json::Value::Null);
+        let _ = self
+            .app()
+            .flow_state_tx
+            .send((self.session_id, serde_json::Value::Object(map)));
+    }
+
+    /// 全局状态。
+    pub fn app(&self) -> Arc<crate::AppState> {
+        crate::AppState::global()
+    }
 }
 
 /// 会话运行时状态表。`session_id → SessionLive`，唯一入口。

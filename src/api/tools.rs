@@ -103,7 +103,7 @@ pub(crate) struct RunBody {
 ///
 /// 不落 `step_id` 会被记成 `NULL`（纯对话会话一样）—— 但也正因为计数按
 /// `step_id` 聚合，这里必须用当前节点 id，否则这次调用不会被 `suggest` 数到。
-/// 所以流程绑了 SOP 时取 `flow_engine.current_step`，没绑就 `None`。
+/// 所以流程绑了 SOP 时取 `flow.current`，没绑就 `None`。
 ///
 /// 审批**不问**：这是人在输入框里手敲的一次操作，和 `tool_call` 节点同一条路径。
 /// 模型无法触发这条接口 —— 它没有对应的工具。
@@ -127,8 +127,10 @@ pub(crate) async fn run_tool(
 
     // 当前节点：有就带上（计数靠它），没有（纯对话会话 / 空场景）就 NULL。
     let step_id = state
-        .flow_engine
-        .current(&state, session_id)
+        .runs
+        .live(&session_id, &state)
+        .await
+        .current()
         .await
         .ok()
         .flatten()
@@ -194,30 +196,32 @@ pub(crate) async fn suggest_tools(
         }
     }
 
+    /// 节点自己写死的 `config.tool` / `config.params`（仅 `tool_call` 节点）。
+    fn node_tool_of(state: &crate::AppState, step_id: Uuid) -> Option<(String, Value)> {
+        let (sop_name, _) = state.sops.locate_step(step_id)?;
+        let sop = state.sops.get(&sop_name)?;
+        let node = sop.step(step_id)?;
+        if node.r#type != crate::sop::spec::StepType::ToolCall {
+            return None;
+        }
+        let tool = node.config.get("tool").and_then(|v| v.as_str())?.to_string();
+        let params = node
+            .config
+            .get("params")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        Some((tool, params))
+    }
+
     if let Some(step_id) = step_id {
         // ── 来源 1：本节点自己就是 tool_call 时，把它的固定参数放进候选 ──
         //
         // 「已存的 tool_call 节点」指的就是**当前节点**：它在 scene 文件里写死了
         // `config.tool` / `config.params`。别的节点上用过什么，那是别人的事。
-        if let Some((sop_name, scene_name)) = state.sops.locate_step(step_id) {
-            if let Some(sop) = state.sops.get(&sop_name) {
-                if let Some(scene) = sop.scene(&scene_name) {
-                    if let Some(node) = scene.spec.steps.iter().find(|s| s.id == step_id) {
-                        if node.r#type == crate::sop::spec::StepType::ToolCall {
-                            if let Some(tool) = node.config.get("tool").and_then(|v| v.as_str()) {
-                                let params = node
-                                    .config
-                                    .get("params")
-                                    .cloned()
-                                    .unwrap_or_else(|| serde_json::json!({}));
-                                if let Some(t) = state.registry.get(tool) {
-                                    if hit(&kw, &tools::to_api_name(tool)) {
-                                        push(&mut items, &mut seen, t, params, 0, false);
-                                    }
-                                }
-                            }
-                        }
-                    }
+        if let Some((tool, params)) = node_tool_of(&state, step_id) {
+            if let Some(t) = state.registry.get(&tool) {
+                if hit(&kw, &tools::to_api_name(&tool)) {
+                    push(&mut items, &mut seen, t, params, 0, false);
                 }
             }
         }
