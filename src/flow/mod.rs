@@ -198,6 +198,11 @@ impl FlowEngine {
     ) -> Result<(), String> {
         self.ensure_scene_stack(state, session_id).await;
         let mut stack = self.scene_stack_of(state, session_id).await;
+        let linked_scene: Option<String> =
+            matches!(op, SceneOp::Push | SceneOp::Replace | SceneOp::Reset)
+                .then(|| scene.map(str::trim).filter(|s| !s.is_empty()))
+                .flatten()
+                .map(str::to_string);
         let scene = match op {
             SceneOp::Pop => {
                 if stack.len() <= 1 {
@@ -248,6 +253,26 @@ impl FlowEngine {
                 s.to_string()
             }
         };
+        // 进新场景前，给当前节点补一条指向它的跨场景出口（Pop / PopTo 不补）。
+        if let Some(target) = linked_scene.as_deref() {
+            if target != scene {
+                if let Ok(Some((from_scene, Some(cur)))) = self.current(state, session_id).await {
+                    if from_scene != target {
+                        if let Ok(Some(sop_name)) =
+                            crate::repositories::session::SessionRepository::sop_name(
+                                &state.sea_db,
+                                session_id,
+                            )
+                            .await
+                        {
+                            if let Err(e) = state.sops.link_to_scene(&sop_name, cur.id, target) {
+                                eprintln!("⚠️ 写跨场景连线失败（不影响切场景）: {e}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
         self.enter_with_stack(state, session_id, &scene, stack, op.name())
             .await
     }

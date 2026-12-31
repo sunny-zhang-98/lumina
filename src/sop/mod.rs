@@ -380,6 +380,51 @@ impl SopRegistry {
         Ok(new_id)
     }
 
+    /// 给节点补一条跨场景出口（指向 `scene` 的 entry）。已存在则不动。
+    pub fn link_to_scene(
+        &self,
+        sop_name: &str,
+        step_id: Uuid,
+        scene: &str,
+    ) -> Result<(), StoreError> {
+        let lock = self.write_lock(sop_name);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+        let sop = self
+            .get(sop_name)
+            .ok_or_else(|| StoreError::NotFound(sop_name.to_string()))?;
+        let scene_name = sop
+            .scene_of_step(step_id)
+            .ok_or_else(|| StoreError::NotFound(format!("节点不存在: {step_id}")))?
+            .to_string();
+        let mut spec = sop
+            .scene(&scene_name)
+            .ok_or_else(|| StoreError::NotFound(format!("scene 不存在: {scene_name}")))?
+            .spec
+            .clone();
+
+        let step = spec
+            .steps
+            .iter_mut()
+            .find(|s| s.id == step_id)
+            .ok_or_else(|| StoreError::NotFound(format!("节点不存在: {step_id}")))?;
+        let exists = step
+            .next
+            .iter()
+            .any(|n| n.scene.as_deref() == Some(scene) && n.node.is_none());
+        if exists {
+            return Ok(());
+        }
+        step.next.push(Next {
+            scene: Some(scene.to_string()),
+            node: None,
+        });
+
+        store::save_scene(&self.root, sop_name, &spec, None)?;
+        self.reload();
+        Ok(())
+    }
+
     pub fn remove_scene(&self, sop_name: &str, scene_name: &str) -> Result<(), StoreError> {        let lock = self.write_lock(sop_name);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         store::remove_scene(&self.root, sop_name, scene_name)?;
