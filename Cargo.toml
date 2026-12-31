@@ -43,6 +43,10 @@ mime_guess = "2.0.5"
 mlua = { version = "0.10", features = ["lua54", "vendored", "async", "send"] }
 log = "0.4.35"
 env_logger = "0.11.12"
+# SQL 日志格式化：sqlx 发的是 tracing 结构化字段（db.statement / elapsed / rows_affected），
+# 只有 tracing-subscriber 的 fmt 能把它们打成一行可读 SQL；env_logger 只会拼成乱码字符串。
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing = "0.1"
 # SOP 目录的文件监听：外部编辑器改了 sop.yaml，靠它把新内容推回内存索引。
 notify = "6"
 # 启动后自动打开浏览器（LUMINA_OPEN_BROWSER=0 关闭；容器里默认关）

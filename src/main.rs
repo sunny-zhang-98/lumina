@@ -6,6 +6,7 @@ mod db;
 mod experience_api;
 mod experience_graph_api;
 mod flow;
+mod logging;
 mod migration;
 mod models;
 mod plugins;
@@ -181,8 +182,7 @@ async fn main() {
         eprintln!("⚠️ {w}");
     }
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("sqlx=debug"))
-        .init();
+    logging::init_logging();
 
     let sea_db = db::connect().await;
     let shutdown_db = sea_db.clone();
