@@ -31,6 +31,7 @@ pub enum SceneOp {
     /// 清空栈只留这个场景
     Reset,
     /// 弹到这个场景：把它上方的层全弹掉，它成为栈顶
+    #[serde(rename = "pop_to")]
     PopTo,
 }
 
