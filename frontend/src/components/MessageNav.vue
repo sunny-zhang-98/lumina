@@ -141,6 +141,12 @@ function statusOf(t: SceneSummary | TurnSummary): string {
   return t.action ?? 'original'
 }
 
+/** 实际生效的处置（导航横条上色）：用户轮用后端算的 `effective`，
+ *  场景没有这个概念，退回它自己的状态。 */
+function effectiveOf(t: SceneSummary | TurnSummary): string {
+  return 'effective' in t ? t.effective : statusOf(t)
+}
+
 /** 一个场景下的所有行：场景自己 + 它的用户轮。模板里要渲染两遍（中列、右列）。 */
 type NavRow = { kind: 'scene' | 'user'; item: SceneSummary | TurnSummary }
 
@@ -172,7 +178,8 @@ function statusLabel(status: string): string {
     case 'original': return '原文'
     case 'keep': return '保留'
     case 'summarize': return '简写'
-    case 'exclude': return '排除'
+    case 'exclude': return '过滤'
+    case 'prune': return '清理'
     default: return ''
   }
 }
@@ -271,7 +278,8 @@ watch(listEl, el => {
 const bulkLabel: Record<MessageAction, string> = {
   keep: '保留',
   summarize: '简写',
-  exclude: '排除',
+  exclude: '过滤',
+  prune: '清理',
 }
 
 // ── 跟随滚动：当前视口那条消息在导航里高亮，并把它滚进导航的可见范围 ──
@@ -339,7 +347,7 @@ async function summarizeToHere(): Promise<void> {
             v-for="(label, key) in bulkLabel"
             :key="key"
             class="action-chip"
-            :class="{ 'chip-warn': key === 'summarize', 'chip-danger': key === 'exclude' }"
+            :class="{ 'chip-warn': key === 'summarize', 'chip-danger': key === 'exclude', 'chip-muted': key === 'prune' }"
             @click="applyBulk(key)"
           >{{ label }}</button>
           <button class="action-chip" title="清除标记" @click="applyBulk(null)">清除</button>
@@ -376,7 +384,7 @@ async function summarizeToHere(): Promise<void> {
           <div class="nav-gutter">
             <span
               class="nav-index"
-              :class="{ 'idx-exclude': statusOf(s) === 'exclude', 'idx-summary': statusOf(s) === 'summarize' }"
+              :class="{ 'idx-exclude': statusOf(s) === 'exclude', 'idx-summary': statusOf(s) === 'summarize', 'idx-prune': statusOf(s) === 'prune' }"
             >{{ s.number }}</span>
             <span v-if="s.turns.length" class="nav-thread" :class="statusOf(s)"></span>
           </div>
@@ -410,7 +418,7 @@ async function summarizeToHere(): Promise<void> {
               v-for="row in groupRows(s)"
               :key="row.item.message_id"
               class="nav-bar"
-              :class="[statusOf(row.item), { 'bar-current': isActive(row) }]"
+              :class="[effectiveOf(row.item), { 'bar-current': isActive(row) }]"
             ></span>
           </div>
         </div>
@@ -602,9 +610,12 @@ async function summarizeToHere(): Promise<void> {
   background: var(--ds-border-strong);
 }
 
-.nav-bars > .nav-bar.exclude::after { background: var(--ds-danger); }
+.nav-bars > .nav-bar.exclude::after,
+.nav-bars > .nav-bar.drop::after { background: var(--ds-danger); }
 .nav-bars > .nav-bar.summarize::after { background: var(--ds-warning); }
-.nav-bars > .nav-bar.keep::after { background: var(--ds-success); }
+.nav-bars > .nav-bar.keep::after,
+.nav-bars > .nav-bar.original::after { background: var(--ds-success); }
+.nav-bars > .nav-bar.prune::after { background: rgb(139, 92, 246); }
 
 /* 中列：场景行 + 用户行，同一个类、同一个宽度 */
 .nav-cols {
@@ -730,6 +741,13 @@ async function summarizeToHere(): Promise<void> {
 .action-chip.chip-danger:hover:not(:disabled) {
   background: var(--ds-danger-bg);
 }
+.action-chip.chip-muted {
+  border-color: rgb(139, 92, 246);
+  color: rgb(139, 92, 246);
+}
+.action-chip.chip-muted:hover:not(:disabled) {
+  background: rgba(139, 92, 246, 0.14);
+}
 .action-chip.chip-accent {
   border-color: var(--ds-primary);
   color: var(--ds-primary);
@@ -781,6 +799,10 @@ async function summarizeToHere(): Promise<void> {
   background: var(--ds-warning-bg);
   color: var(--ds-warning);
 }
+.nav-index.idx-prune {
+  background: rgba(139, 92, 246, 0.14);
+  color: rgb(139, 92, 246);
+}
 
 .nav-status {
   flex-shrink: 0;
@@ -809,6 +831,12 @@ async function summarizeToHere(): Promise<void> {
   background: var(--ds-success-bg);
   border: 1px solid var(--ds-success-border);
   color: var(--ds-success);
+}
+
+.nav-status.prune {
+  background: rgba(139, 92, 246, 0.14);
+  border: 1px solid rgb(139, 92, 246);
+  color: rgb(139, 92, 246);
 }
 
 .nav-empty {

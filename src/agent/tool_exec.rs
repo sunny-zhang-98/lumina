@@ -844,6 +844,8 @@ mod tests {
             description: String::new(),
             parameters,
             tpl: Default::default(),
+            resources: Vec::new(),
+            write: false,
         }
     }
 

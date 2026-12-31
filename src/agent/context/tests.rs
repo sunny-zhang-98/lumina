@@ -449,7 +449,8 @@ fn turn_overviews_puts_leading_messages_in_first_scene() {
     assert_eq!(out[1].text, "第二段");
 }
 
-/// 窗口边界：没手动标记的项按 `win_from` / `win_summarize` 补 action。
+/// 窗口边界：没手动标记的项按 `win_from` / `win_summarize` 补 action；
+/// 轮的真实处置挂在 `effective`（drop / keep / summarize）。
 #[test]
 fn turn_overviews_marks_window_boundaries() {
     let (s1, u1) = (uid(), uid());
@@ -458,16 +459,19 @@ fn turn_overviews_marks_window_boundaries() {
         msg(u1, "user", vec![serde_json::json!({"type": "text", "text": "早"})]),
     ];
 
-    // 场景 1 <= win_from=1 → exclude
+    // 场景 1 <= win_from=1 → prune（整段清理）
     let out = turn_overviews(&msgs, 1, 0);
-    assert_eq!(out[0].action.as_deref(), Some("exclude"));
-    assert_eq!(out[0].turns[0].action.as_deref(), Some("exclude"));
+    assert_eq!(out[0].action.as_deref(), Some("prune"));
+    assert_eq!(out[0].turns[0].action, None, "被窗口过滤不算手动标记");
+    assert_eq!(out[0].turns[0].effective, "drop");
 
     // 场景 1 <= win_summarize=1 → summarize
     let out = turn_overviews(&msgs, 0, 1);
     assert_eq!(out[0].action.as_deref(), Some("summarize"));
+    assert_eq!(out[0].turns[0].effective, "summarize", "场景简写下发到轮");
 
-    // 都不命中 → original
+    // 都不命中 → original，实际保留
     let out = turn_overviews(&msgs, 0, 0);
     assert_eq!(out[0].action.as_deref(), Some("original"));
+    assert_eq!(out[0].turns[0].effective, "keep");
 }

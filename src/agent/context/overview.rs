@@ -17,8 +17,11 @@ pub struct TurnOverview {
     pub message_id: Uuid,
     /// 输入前 50 字。
     pub text: String,
-    /// 未手动标记时按窗口边界补的状态。
+    /// 用户手打的标记（null = 没标）。也是字面标记的文字来源。
     pub action: Option<String>,
+    /// 实际生效的处置：keep / summarize / drop。由 `combine` 算出来，
+    /// 含场景标记、轮标记、窗口边界。导航横条按它上色。
+    pub effective: String,
     pub tokens: i64,
     pub tool_count: usize,
 }
@@ -57,7 +60,6 @@ pub fn turn_overviews(msgs: &[Message], win_from: i32, win_summarize: i32) -> Ve
     };
 
     let mut out: Vec<SceneOverview> = Vec::new();
-    let mut scene_no: i32 = 1;
 
     let new_scene = |id: Uuid, text: String, action: Option<String>, no: i32| SceneOverview {
         message_id: id,
@@ -71,6 +73,7 @@ pub fn turn_overviews(msgs: &[Message], win_from: i32, win_summarize: i32) -> Ve
 
     for m in msgs {
         // 场景消息：开一个新场景。
+        let scene_no = (out.len() as i32) + 1;
         if m.role == "scene" {
             let title = m
                 .content
@@ -85,7 +88,6 @@ pub fn turn_overviews(msgs: &[Message], win_from: i32, win_summarize: i32) -> Ve
                 m.action.clone().or_else(|| window_action(scene_no)),
                 scene_no,
             ));
-            scene_no += 1;
             continue;
         }
 
@@ -104,10 +106,17 @@ pub fn turn_overviews(msgs: &[Message], win_from: i32, win_summarize: i32) -> Ve
                 .and_then(|b| b["text"].as_str())
                 .map(|s| s.chars().take(50).collect())
                 .unwrap_or_default();
+            let effective = super::combine(
+                m.action.as_deref(),
+                scene.action.as_deref(),
+                m.action.clone().as_deref(),
+                scene_no, win_from, win_summarize
+            );
             scene.turns.push(TurnOverview {
                 message_id: m.id,
                 text: preview,
-                action: m.action.clone().or_else(|| window_action(scene_no)),
+                action: m.action.clone(),
+                effective: effective.as_str().to_string(),
                 tokens: 0,
                 tool_count: 0,
             });

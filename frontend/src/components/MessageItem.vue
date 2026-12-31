@@ -351,8 +351,14 @@ const currentAction = computed<MessageAction | null>(
 /** 可用动作：已标记的项再点一次 = 清除。`chip` 是激活时的配色类。 */
 const actionOptions: { key: MessageAction; label: string; chip: string }[] = [
   { key: 'keep', label: '保留', chip: 'chip-keep' },
-  { key: 'exclude', label: '排除', chip: 'chip-danger' },
+  { key: 'exclude', label: '过滤', chip: 'chip-danger' },
   { key: 'summarize', label: '简写', chip: 'chip-warn' },
+]
+
+/** 场景消息多一个「裁剪」：只保留 keep/summarize 的轮，其余丢。 */
+const sceneActionOptions: { key: MessageAction; label: string; chip: string }[] = [
+  ...actionOptions,
+  { key: 'prune', label: '清理', chip: 'chip-muted' },
 ]
 
 /**
@@ -404,6 +410,16 @@ function toggleAction(key: MessageAction): void {
     <span class="scene-label">场景 · {{ stepName || '未知节点' }}</span>
     <span class="scene-time">{{ formatTime() }}</span>
     <span class="scene-line"></span>
+    <span class="action-bar">
+      <button
+        v-for="opt in sceneActionOptions"
+        :key="opt.key"
+        :class="['action-chip', opt.chip, { active: currentAction === opt.key }]"
+        :title="currentAction === opt.key ? '再点一次清除' : `标记为「${opt.label}」`"
+        :disabled="session.isStreaming"
+        @click="toggleAction(opt.key)"
+      >{{ opt.label }}</button>
+    </span>
   </div>
 
   <!-- 模式切换记录：**不是**分隔线 —— 换权限不该改变 prune 的分段范围。
@@ -791,6 +807,16 @@ function toggleAction(key: MessageAction): void {
   flex: none;
   font-size: 0.7rem;
   color: var(--ds-text-dim);
+}
+
+/* 场景行的标记按钮：常态半透明，hover / 激活才显形 —— 分隔线不该被按钮抢戏 */
+.scene-divider .action-bar {
+  opacity: 0.55;
+  transition: opacity 0.12s;
+}
+
+.scene-divider:hover .action-bar {
+  opacity: 1;
 }
 
 /* 模式切换记录：一行小字，不画分隔线。
@@ -1491,6 +1517,11 @@ function toggleAction(key: MessageAction): void {
   background: var(--ds-danger-bg);
   border-color: var(--ds-danger);
   color: var(--ds-danger);
+}
+.action-chip.chip-muted.active {
+  background: rgba(139, 92, 246, 0.14);
+  border-color: rgb(139, 92, 246);
+  color: rgb(139, 92, 246);
 }
 
 .action-pending { font-size: 0.7rem; color: var(--ds-warning); }

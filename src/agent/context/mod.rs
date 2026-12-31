@@ -20,14 +20,25 @@ use summary::summarize_message;
 
 /// 一条消息的处置（消息标记 × 场景标记 × 轮标记 × 场景窗口）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Disposition {
+pub(super) enum Disposition {
     Drop,
     Keep,
     Summarize,
 }
 
+impl Disposition {
+    /// 概览里用的字符串口径（drop / keep / summarize）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Disposition::Drop => "drop",
+            Disposition::Keep => "keep",
+            Disposition::Summarize => "summarize",
+        }
+    }
+}
+
 /// 把场景 / 轮 / 消息三层标记合成一条消息的处置。
-fn combine(
+pub(super) fn combine(
     msg_action: Option<&str>,
     scene_action: Option<&str>,
     turn_action: Option<&str>,
@@ -35,24 +46,21 @@ fn combine(
     win_from: i32,
     win_summarize: i32,
 ) -> Disposition {
-    // 无标记时按窗口边界补。
+    // 无标记时按窗口边界补。窗口边界是「整段排除」→ 彻底清理（prune）。
     let scene = scene_action.unwrap_or_else(|| {
         if scene_no <= win_from {
-            "exclude"
+            "prune"
         } else if scene_no <= win_summarize {
             "summarize"
         } else {
             "keep"
         }
     });
-    // 轮标记缺省继承场景标记；场景 exclude 整棵丢，场景 summarize 只留 keep/summarize 的轮。
+    if scene == "prune" {
+        return Disposition::Drop;
+    }
+    // 轮标记缺省继承场景标记。
     let turn = turn_action.unwrap_or(scene);
-    if scene == "exclude" {
-        return Disposition::Drop;
-    }
-    if scene == "summarize" && !matches!(turn, "keep" | "summarize") {
-        return Disposition::Drop;
-    }
 
     match msg_action.unwrap_or(turn) {
         "exclude" => Disposition::Drop,

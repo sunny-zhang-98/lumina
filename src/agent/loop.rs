@@ -774,6 +774,8 @@ mod tests {
                 description: String::new(),
                 parameters: serde_json::json!({"type": "object"}),
                 tpl: Default::default(),
+                resources: Vec::new(),
+                write: false,
             })
         }
         async fn execute(&self, _input: Value) -> Result<String, String> {

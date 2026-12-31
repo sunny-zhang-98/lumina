@@ -758,7 +758,7 @@ export async function deleteSession(id: string): Promise<void> {
 // ── 消息标记 / 分叉 API ──────────────────────────────────────────────────────
 
 /** 一条消息的处理动作。NULL = 没标记（用户消息走窗口默认；助手跟随同轮）。 */
-export type MessageAction = 'keep' | 'exclude' | 'summarize'
+export type MessageAction = 'keep' | 'exclude' | 'summarize' | 'prune'
 
 /** 会话导航项 · 第一层（场景）。第二层是它的 `turns`。 */
 export interface SceneSummary {
@@ -780,8 +780,10 @@ export interface TurnSummary {
   message_id: string
   /** 输入前 50 字。 */
   text: string
-  /** 未手动标记时后端按窗口边界补上（跟所属场景）。 */
+  /** 用户手打的标记。null = 没标。 */
   action: MessageAction | null
+  /** 实际生效的处置：keep / summarize / drop（含场景标记 + 窗口边界）。 */
+  effective: 'keep' | 'summarize' | 'drop'
   tokens: number
   tool_count: number
 }

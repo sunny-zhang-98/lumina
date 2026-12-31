@@ -65,6 +65,7 @@ mod tests {
             resources: vec![],
             entry: Uuid::nil(),
             steps: vec![],
+            inherit_only: false,
         }
     }
 
