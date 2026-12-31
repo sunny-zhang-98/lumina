@@ -656,7 +656,7 @@ provide(
   flex: 1;
   overflow-y: auto;
   /* 右边留出消息目录的宽度：它浮在消息区上，不留白的话文字会被横条压住 */
-  padding: 16px 76px 16px 16px;
+  padding: 16px 108px 16px 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -665,7 +665,7 @@ provide(
 /* 「回到底部」浮标：钉在消息区右下角，不随内容滚动 */
 .scroll-to-bottom {
   position: absolute;
-  right: 78px;
+  right: 140px;
   bottom: 14px;
   width: 36px;
   height: 36px;
