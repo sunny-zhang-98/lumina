@@ -269,6 +269,10 @@ export interface FlowChoice {
   label: string
   type: StepType
   title: string
+  /** 这条边是由哪次栈操作产生的（`>>` push / `>` replace / `>|` reset）。手画连线没有。 */
+  op?: SceneOp | null
+  /** 这条边在 `step.next` 里的下标。点卡片时原样回传，后端据此取回它的 `op` 重放栈。 */
+  next_index: number
 }
 
 /**
@@ -356,10 +360,18 @@ export function getFlowState(sessionId: string): Promise<FlowRuntimeState> {
   return req<FlowRuntimeState>(`/api/flows/state/${sessionId}`)
 }
 
-export function nextStep(sessionId: string, targetStepId: string): Promise<{ ok: boolean }> {
+export function nextStep(
+  sessionId: string,
+  targetStepId: string,
+  nextIndex?: number,
+): Promise<{ ok: boolean }> {
   return req<{ ok: boolean }>('/api/flows/next', {
     method: 'POST',
-    body: JSON.stringify({ session_id: sessionId, target_step_id: targetStepId }),
+    body: JSON.stringify({
+      session_id: sessionId,
+      target_step_id: targetStepId,
+      next_index: nextIndex,
+    }),
   })
 }
 

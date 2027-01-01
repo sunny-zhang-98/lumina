@@ -155,7 +155,7 @@ export const useFlowStore = defineStore('flow', () => {
   async function pickChoice(c: FlowChoice, sid: string | null): Promise<void> {
     if (!sid) return
     try {
-      await flowApi.nextStep(sid, c.target_step_id)
+      await flowApi.nextStep(sid, c.target_step_id, c.next_index)
     } catch (e) {
       console.error('Failed to advance flow:', e)
       window.alert(`推进流程失败：${e instanceof Error ? e.message : String(e)}`)

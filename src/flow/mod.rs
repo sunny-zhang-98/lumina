@@ -53,6 +53,16 @@ impl SceneOp {
     }
 }
 
+/// 把 `Next.op` 里存的字符串还原成 `SceneOp`。手画连线 / 未知值 → `None`。
+pub fn parse_op(op: Option<&str>) -> Option<SceneOp> {
+    match op {
+        Some("push") => Some(SceneOp::Push),
+        Some("replace") => Some(SceneOp::Replace),
+        Some("reset") => Some(SceneOp::Reset),
+        _ => None,
+    }
+}
+
 /// 解析后的下一步：已经带上了确定的目标 scene 和目标节点。
 #[derive(Debug, Clone)]
 pub struct ResolvedNext {
@@ -102,7 +112,8 @@ pub fn step_choices(scene: &str, step: &StepNode, sop: &LoadedSop) -> Vec<serde_
     let entry_map = entry_by_scene(sop);
     step.next
         .iter()
-        .filter_map(|next| {
+        .enumerate()
+        .filter_map(|(i, next)| {
             let resolved = ResolvedNext::resolve(next, scene, &entry_map)?;
             let label = sop.step_title(resolved.node);
             let ty = sop
@@ -115,6 +126,8 @@ pub fn step_choices(scene: &str, step: &StepNode, sop: &LoadedSop) -> Vec<serde_
                 "label": label,
                 "type": ty,
                 "title": label,
+                "op": next.op,
+                "next_index": i,
             }))
         })
         .collect()
@@ -254,16 +267,17 @@ impl SessionLive {
         // 只在确实换了场景时补：旧栈顶 == 新场景就不用（比如重复 push 同一场景）。
         if let Some(target) = linked_scene.as_deref() {
             if old_top.as_deref() != Some(target) {
-                self.link_current_to_scene(target).await;
+                self.link_current_to_scene(target, op.name()).await;
             }
         }
         self.enter_with_stack(&scene, stack, op.name()).await
     }
 
-    /// 给当前所在节点补一条指向 `target` 场景的跨场景出口。
+    /// 给当前所在节点补一条指向 `target` 场景的跨场景出口，带上产生它的
+    /// 栈操作名（下次点这张卡片走过去时按 op 重放栈）。
     ///
     /// 失败**不阻断**切场景：连线只是让流程图能连上，掉线不影响运行。
-    async fn link_current_to_scene(&self, target: &str) {
+    async fn link_current_to_scene(&self, target: &str, op: &str) {
         let Ok(Some((from_scene, Some(cur)))) = self.current().await else {
             return;
         };
@@ -273,7 +287,11 @@ impl SessionLive {
         let Some(sop_name) = self.sop_name.read().unwrap().clone() else {
             return;
         };
-        if let Err(e) = self.app().sops.link_to_scene(&sop_name, cur.id, target) {
+        if let Err(e) = self
+            .app()
+            .sops
+            .link_to_scene(&sop_name, cur.id, target, Some(op))
+        {
             eprintln!("⚠️ 写跨场景连线失败（不影响切场景）: {e}");
         }
     }
@@ -382,7 +400,11 @@ impl SessionLive {
     }
 
     /// 用户在 `user_talk` 的退出卡片里选一个目标。
-    pub async fn choose_next(&self, target: ResolvedNext) -> Result<(), String> {
+    ///
+    /// `entry` 是那条出口的 `Next`：它有 `op`（`push` / `replace` / `reset`）
+    /// 就按这个操作把栈重放一遍（目标 = `target.scene`），否则不动栈。
+    /// 栈不存盘，现场按当前 SOP 推导。
+    pub async fn choose_next(&self, target: ResolvedNext, entry: Option<&Next>) -> Result<(), String> {
         let Some(sop) = self.sop() else {
             return Err("当前会话没有绑定 SOP".to_string());
         };
@@ -393,6 +415,22 @@ impl SessionLive {
             return Err(format!("目标节点不存在: {}", target.node));
         }
         self.commit_position(target.node).await?;
+        // 按出口记下的 op 重放栈：(push / replace / reset, target.scene)。
+        let op = entry.and_then(|n| parse_op(n.op.as_deref()));
+        if let Some(op) = op {
+            self.ensure_scene_stack().await;
+            let mut stack = self.scene_stack();
+            match op {
+                SceneOp::Push => stack.push(target.scene.clone()),
+                SceneOp::Replace => match stack.last_mut() {
+                    Some(top) => *top = target.scene.clone(),
+                    None => stack.push(target.scene.clone()),
+                },
+                SceneOp::Reset => stack = vec![target.scene.clone()],
+                _ => {}
+            }
+            self.set_scene_stack(stack);
+        }
         self.drive(None).await
     }
 

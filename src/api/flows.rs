@@ -128,9 +128,16 @@ fn scene_resources(
 pub struct NextBody {
     pub session_id: String,
     pub target_step_id: String,
+    /// 这条边在 `step.next` 里的下标（`choices[].next_index` 原样回传）。
+    /// 有它就能取到那条 `Next` 的 `op`，点一下按 op 重放当时的栈。
+    #[serde(default)]
+    pub next_index: Option<usize>,
 }
 
 /// POST /api/flows/next —— 用户点一张出口卡片。
+///
+/// 带了 `next_index` 就按 `(当前节点, 下标)` 取到那条边，按它的 `op`
+/// （`>>` / `>` / `>|`）重放栈；不带或那条边没有 `op` 就只换位置。
 pub async fn next(
     State(state): State<Arc<AppState>>,
     Json(body): Json<NextBody>,
@@ -139,6 +146,13 @@ pub async fn next(
     let target_step_id =
         Uuid::parse_str(&body.target_step_id).map_err(|_| bad("invalid target_step_id"))?;
 
+    let live = state.runs.live(&session_id, &state).await;
+    // 取那条 Next：从「当前节点」的 next 里按下标找。找不到（下标越界 / 节点换了）
+    // 就当成手画连线，老逻辑照走。
+    let entry = match (body.next_index, live.current().await.ok().flatten()) {
+        (Some(i), Some((_, Some(cur)))) => cur.next.get(i).cloned(),
+        _ => None,
+    };
     let Some((_, scene)) = state.sops.locate_step(target_step_id) else {
         return Err(bad("目标节点不存在"));
     };
@@ -146,9 +160,8 @@ pub async fn next(
         scene,
         node: target_step_id,
     };
-    let live = state.runs.live(&session_id, &state).await;
     tokio::spawn(async move {
-        if let Err(e) = live.choose_next(target).await {
+        if let Err(e) = live.choose_next(target, entry.as_ref()).await {
             eprintln!("⚠️ [flow] 推进 {session_id} 失败: {e}");
         }
     });
@@ -259,28 +272,7 @@ pub async fn flow_state(
         })));
     };
 
-    let mut choices = Vec::new();
-    if step.r#type == crate::sop::StepType::UserTalk {
-        for next in &step.next {
-            let Some(resolved) =
-                crate::flow::ResolvedNext::resolve(next, &scene, &crate::flow::entry_by_scene(&sop))
-            else {
-                continue;
-            };
-            let label = sop.step_title(resolved.node);
-            let ty = sop
-                .step_in(&resolved.scene, resolved.node)
-                .map(|n| n.r#type)
-                .unwrap_or(crate::sop::StepType::UserTalk);
-            choices.push(serde_json::json!({
-                "target_scene": resolved.scene,
-                "target_step_id": resolved.node,
-                "label": label,
-                "type": ty,
-                "title": label,
-            }));
-        }
-    }
+    let choices = crate::flow::step_choices(&scene, &step, &sop);
 
     let history = crate::repositories::flow::FrameRepository::history(&state.sea_db, session_id)
         .await

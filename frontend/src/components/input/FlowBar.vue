@@ -145,6 +145,50 @@ function onDeleteStep(id: string, mode: 'self' | 'cascade'): void {
   })()
 }
 
+/** 待选卡片上的栈操作符号：`>>` push / `>` replace / `>|` reset。 */
+const OP_SYMBOL: Record<string, string> = { push: '>>', replace: '>', reset: '>|' }
+const OP_TITLE: Record<string, string> = {
+  push: '压入栈并进入（>>）',
+  replace: '替换栈顶并进入（>）',
+  reset: '重置栈并进入（>|）',
+}
+
+/** 正在删除的边（`${step_id}:${index}`），防重复点。 */
+const deletingKey = ref<string | null>(null)
+
+/**
+ * 删除当前节点的一条出口边。
+ *
+ * 只从 `current_step.next` 里去掉这一条 → `PATCH steps/{id}`（`next` 传数组，
+ * 不传 `null`）→ 重拉 `flow_state`。**删完 `next_index` 会变**，必须重拉，
+ * 不能拿旧列表接着点。
+ */
+async function onDeleteChoice(index: number): Promise<void> {
+  const sop = session.sopName
+  const cur = flow.flowState?.current_step
+  if (!sop || !cur) return
+  const key = `${cur.id}:${index}`
+  if (deletingKey.value) return
+  deletingKey.value = key
+  try {
+    const detail = await loadStepDetail(cur.id)
+    if (!detail) {
+      ElMessage.error('读取节点失败')
+      return
+    }
+    const next = detail.next.filter((_, i) => i !== index)
+    const ok = await flow.saveStep(sop, cur.id, {
+      type: detail.type,
+      title: detail.title,
+      config: detail.config ?? {},
+      next: next.map(n => ({ scene: n.scene ?? null, node: n.node ?? null })),
+    })
+    if (ok) ElMessage.success('已删除该待选')
+  } finally {
+    deletingKey.value = null
+  }
+}
+
 async function startEdit(): Promise<void> {
   if (!flow.flowState?.current_step) return
   draft.value = flow.flowState.current_step.title ?? ''
@@ -206,18 +250,30 @@ watch(
   <!-- 待选行：只有当前节点有多个 next 才出现 -->
   <div v-if="sessionId && flow.flowChoices.length" class="flow-bar">
     <span class="flow-hint">流程待选：</span>
-    <button
+    <span
       v-for="(c, i) in flow.flowChoices"
-      :key="`${flow.choiceEpoch}-${c.target_step_id}`"
+      :key="`${flow.choiceEpoch}-${c.next_index}-${c.target_step_id}`"
+      class="flow-choice-wrap"
       :style="{ animationDelay: `${i * 60}ms` }"
-      type="button"
-      class="flow-choice"
-      :class="`t-${c.type}`"
-      @click="flow.pickChoice(c, sessionId)"
-    >{{ c.label || c.title }}<span
-      v-if="c.target_scene && c.target_scene !== flow.flowState?.scene"
-      class="choice-scene"
-    > · {{ c.target_scene }}</span></button>
+    >
+      <button
+        type="button"
+        class="flow-choice"
+        :class="`t-${c.type}`"
+        :title="c.op ? OP_TITLE[c.op] ?? '' : undefined"
+        @click="flow.pickChoice(c, sessionId)"
+      ><span v-if="c.op" class="choice-op">{{ OP_SYMBOL[c.op] ?? c.op }}</span>{{ c.label || c.title }}<span
+        v-if="c.target_scene && c.target_scene !== flow.flowState?.scene"
+        class="choice-scene"
+      > · {{ c.target_scene }}</span></button>
+      <button
+        type="button"
+        class="flow-choice-del"
+        :disabled="deletingKey !== null"
+        title="删除这个待选"
+        @click.stop="onDeleteChoice(c.next_index)"
+      >×</button>
+    </span>
   </div>
 
   <!-- 第二行：编辑按钮 + 流程链（走过的 → 当前 → 即将执行，一条线穿起来）。
@@ -450,6 +506,65 @@ watch(
   cursor: pointer;
   /* 每次「新一次待选」都重播（见 flow store 的 choiceEpoch） */
   animation: flow-choice-in 240ms ease-out both;
+}
+
+/* 卡片外壳：主按钮 + 右侧删除按钮。动画在壳上，两个按钮一起进场 */
+.flow-choice-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  animation: flow-choice-in 240ms ease-out both;
+}
+
+/* 栈操作符号徽章：`>>` / `>` / `>|`，等宽小字缀在卡片开头 */
+.choice-op {
+  margin-right: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--ds-primary);
+  opacity: 0.85;
+}
+
+/* 删除按钮：默认不占位（透明），悬停卡片才显形 */
+.flow-choice-del {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: 50%;
+  background: var(--ds-surface);
+  color: var(--ds-text-dim);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.flow-choice-wrap:hover .flow-choice-del,
+.flow-choice-del:focus-visible {
+  opacity: 1;
+}
+
+.flow-choice-del:hover {
+  color: var(--ds-danger, #e5484d);
+  border-color: var(--ds-danger, #e5484d);
+}
+
+.flow-choice-del:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+/* 触屏没有 hover：删除按钮常显 */
+@media (hover: none) {
+  .flow-choice-del { opacity: 1; }
 }
 
 /* 跨场景出口：scene 名用主色缀在按钮尾部 */

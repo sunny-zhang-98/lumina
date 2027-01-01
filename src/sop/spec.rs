@@ -132,13 +132,21 @@ pub enum StepType {
 /// 连接目标 = (scene?, node?)。
 ///
 /// `scene` 省略 = 本场景；`node` 省略 = 目标场景的 `entry`。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// `op` 是「来源记录」：这条跨场景出口由某次场景栈操作（`>>` push /
+/// `>` replace / `>|` reset）产生时，记下当时的操作。下次点这张卡片走过去时
+/// 按 op 重放栈，栈本身不存（跟着当前 SOP 重算）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Next {
     #[serde(default)]
     pub scene: Option<String>,
 
     #[serde(default)]
     pub node: Option<Uuid>,
+
+    /// 产生这条连线的栈操作名（`push` / `replace` / `reset`）。手画连线为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

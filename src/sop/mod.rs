@@ -282,6 +282,7 @@ impl SopRegistry {
                             kept.push(Next {
                                 scene: None,
                                 node: Some(s),
+                                ..Default::default()
                             });
                         }
                     }
@@ -361,6 +362,7 @@ impl SopRegistry {
                 parent.next.push(Next {
                     scene: None,
                     node: Some(new_id),
+                    ..Default::default()
                 });
                 spec.steps.push(node);
             }
@@ -380,12 +382,16 @@ impl SopRegistry {
         Ok(new_id)
     }
 
-    /// 给节点补一条跨场景出口（指向 `scene` 的 entry）。已存在则不动。
+    /// 给节点补一条跨场景出口（指向 `scene` 的 entry），并记下来源栈操作。
+    ///
+    /// 已存在同一条边（`scene == target && node == None`）时**更新**它的 `op`，
+    /// 不新增重复边 —— 同一条边可能先被 `>` 产生、后被 `>>` 产生。
     pub fn link_to_scene(
         &self,
         sop_name: &str,
         step_id: Uuid,
         scene: &str,
+        op: Option<&str>,
     ) -> Result<(), StoreError> {
         let lock = self.write_lock(sop_name);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -408,17 +414,19 @@ impl SopRegistry {
             .iter_mut()
             .find(|s| s.id == step_id)
             .ok_or_else(|| StoreError::NotFound(format!("节点不存在: {step_id}")))?;
-        let exists = step
+        if let Some(existing) = step
             .next
-            .iter()
-            .any(|n| n.scene.as_deref() == Some(scene) && n.node.is_none());
-        if exists {
-            return Ok(());
+            .iter_mut()
+            .find(|n| n.scene.as_deref() == Some(scene) && n.node.is_none())
+        {
+            existing.op = op.map(str::to_string);
+        } else {
+            step.next.push(Next {
+                scene: Some(scene.to_string()),
+                node: None,
+                op: op.map(str::to_string),
+            });
         }
-        step.next.push(Next {
-            scene: Some(scene.to_string()),
-            node: None,
-        });
 
         store::save_scene(&self.root, sop_name, &spec, None)?;
         self.reload();
