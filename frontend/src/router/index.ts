@@ -7,7 +7,6 @@ import ConclusionDetailView from '../views/experience/ConclusionDetailView.vue'
 import IdeasView from '../views/experience/IdeasView.vue'
 import GoalsGraphView from '../views/experience/GoalsGraphView.vue'
 import CapitalsView from '../views/experience/CapitalsView.vue'
-import InstructionsView from '../views/InstructionsView.vue'
 import ProvidersView from '../views/ProvidersView.vue'
 import UIKitView from '../views/UIKitView.vue'
 
@@ -18,11 +17,6 @@ const router = createRouter({
       path: '/',
       name: 'chat',
       component: ChatView,
-    },
-    {
-      path: '/instructions',
-      name: 'instructions',
-      component: InstructionsView,
     },
     {
       // 旧地址：SOP 管理已是弹窗（App.vue 里挂的 SopsView），回首页即可

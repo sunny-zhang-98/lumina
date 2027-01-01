@@ -27,13 +27,13 @@ const props = defineProps<{
   canSend: boolean
   /** 发送按钮文案。非 `user_talk` 节点上它其实是「建一个对话节点并进入」 */
   sendLabel?: string
-  /** 存指令按钮可用：有文字 */
-  canSaveInstruction: boolean
+  /** 存为指令节点按钮可用：有文字 */
+  canSaveNode: boolean
 }>()
 
 const emit = defineEmits<{
   send: []
-  saveAsInstruction: []
+  saveAsNode: []
   resume: []
   stop: []
 }>()
@@ -43,20 +43,35 @@ const trustLabel = computed(
     (session.trustLevels as { level: number; label: string }[]).find((t) => t.level === session.trustLevel)?.label ??
     `${session.trustLevel} 档`,
 )
+
 </script>
 
 <template>
   <div class="input-bar">
     <div class="input-opts">
-      <label class="think-toggle" title="思考过程：是否让模型在回答前展开推理">
-        <span class="think-label">思考</span>
-        <input
-          type="checkbox"
-          :checked="session.showThinking"
-          @change="session.showThinking = ($event.target as HTMLInputElement).checked"
-        />
-        <span class="toggle-slider"></span>
-      </label>
+      <el-switch
+        v-model="session.showThinking"
+        title="思考过程：是否让模型在回答前展开推理"
+        active-text="思考"
+        inactive-text="思考"
+        inline-prompt
+      />
+
+      <el-switch
+        v-model="session.toolsDisabled"
+        title="禁用工具：本会话内所有工具调用一律拒绝（工具清单仍照常下发）"
+        active-text="禁用工具"
+        inactive-text="禁用工具"
+        inline-prompt
+      />
+
+      <el-switch
+        v-model="session.keepNext"
+        title="保持下一轮：下一条发出的用户消息自动标成 keep（用完即消）"
+        active-text="保持下一轮"
+        inactive-text="保持下一轮"
+        inline-prompt
+      />
 
       <button
         type="button"
@@ -101,11 +116,11 @@ const trustLabel = computed(
           : '发送（Enter）'"
       >{{ props.sendLabel ?? '发送' }}</button>
       <button
-        @click="emit('saveAsInstruction')"
-        :disabled="session.isStreaming || !props.canSaveInstruction"
+        @click="emit('saveAsNode')"
+        :disabled="session.isStreaming || !props.canSaveNode"
         class="ds-btn"
-        title="发送并把这个内容存为指令（Ctrl+Enter 是另一件事：接一个指令节点）"
-      >存指令</button>
+        title="在当前节点后接一个指令（send_command）节点"
+      >存为指令节点</button>
       <button
         @click="emit('resume')"
         :disabled="session.isStreaming || !session.id"
@@ -132,58 +147,6 @@ const trustLabel = computed(
   gap: 14px;
   flex-wrap: wrap;
   min-width: 0;
-}
-
-.think-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.think-toggle input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-  position: absolute;
-}
-
-.think-toggle .toggle-slider {
-  position: relative;
-  width: 34px;
-  height: 20px;
-  background: var(--ds-border-strong);
-  border-radius: var(--ds-r-md);
-  transition: 0.2s;
-  flex-shrink: 0;
-}
-
-.think-toggle .toggle-slider::before {
-  content: '';
-  position: absolute;
-  height: 16px;
-  width: 16px;
-  left: 2px;
-  bottom: 2px;
-  background: var(--ds-surface);
-  border-radius: 50%;
-  transition: 0.2s;
-}
-
-.think-toggle input:checked + .toggle-slider {
-  background: var(--ds-accent);
-}
-
-.think-toggle input:checked + .toggle-slider::before {
-  transform: translateX(14px);
-}
-
-.think-label {
-  font-size: 0.8rem;
-  color: var(--ds-text-soft);
-  white-space: nowrap;
-  line-height: 1;
 }
 
 /* 提示音开关：和旁边那些小按钮同尺寸，关掉时变灰 */

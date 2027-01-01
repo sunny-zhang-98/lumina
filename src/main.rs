@@ -354,19 +354,7 @@ async fn main() {
             axum::routing::delete(api::plugins::forget_plugin),
         )
         .route("/api/plugin-ws", get(api::plugins::plugin_ws))
-        .route(
-            "/api/instructions",
-            get(api::instructions::list).post(api::instructions::create),
-        )
-        .route("/api/instructions/suggest", get(api::instructions::suggest))
-        .route(
-            "/api/instructions/{id}",
-            patch(api::instructions::update).delete(api::instructions::remove),
-        )
-        .route(
-            "/api/instructions/{id}/use",
-            axum::routing::post(api::instructions::touch),
-        )
+        .route("/api/history/user", get(api::history::user_texts))
         .route("/api/sops", get(api::sops::list_sops))
         .route("/api/sops/reload", post(api::sops::reload_sops))
         .route(

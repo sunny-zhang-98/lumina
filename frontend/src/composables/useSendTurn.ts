@@ -33,8 +33,9 @@ export function useSendTurn(session: SessionStore) {
     }
     if (text) content.push(plainBlock(text))
 
+    const tempId = uid()
     session.pushMessage({
-      id: uid(),
+      id: tempId,
       role: 'user',
       content,
       timestamp: Date.now(),
@@ -52,9 +53,19 @@ export function useSendTurn(session: SessionStore) {
         text,
         session.id ? undefined : session.bindings,
         attached,
+        session.keepNext,
       )
+      // 「保留下一轮」是一次性的：这条已经带上 keep 了，开关复位。
+      if (session.keepNext) session.keepNext = false
       sid = res.session_id
       inFlow = Boolean((res as { flow?: boolean }).flow)
+      // 乐观消息用的是本地 uid，后端落库后的真实 id 在 res.message_id 里。
+      // 不回填的话，后面按消息 id 做事（如「保留本轮」调 setMessageAction）就会
+      // 打到不存在的 id 上 —— 库里没写、下一轮刷新也对不上。
+      if (res.message_id) {
+        const m = session.messages.find(x => x.id === tempId)
+        if (m) m.id = res.message_id
+      }
     } catch (e) {
       session.pushMessage({
         id: uid(),
@@ -108,6 +119,7 @@ export function useSendTurn(session: SessionStore) {
         thinkingEnabled: session.showThinking,
         modelId: session.selectedModelId,
         trustLevel: session.trustLevel,
+        disableTools: session.toolsDisabled,
       })
     } catch (e) {
       session.setLocalRunError(e instanceof Error ? e.message : String(e))

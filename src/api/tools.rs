@@ -180,7 +180,7 @@ pub(crate) struct SuggestQuery {
 /// 1. `sop.yaml` 里本节点已存的 `tool_call` 节点（`from_history: false`）
 /// 2. 该节点在 `messages` 里的 `tool_use` 历史（`from_history: true`，SQL 聚合）
 ///
-/// 规则与 `instructions::suggest` 对齐：已存项不足 `limit` 时用别的补空位。
+/// 规则与 `history::user_texts` 对齐：已存项不足 `limit` 时用别的补空位。
 /// 但这里**`q` 为空也列** —— 面板一打开就得有东西，空列表等于没有入口。
 ///
 /// `(tool, params)` 已存在于存盘节点时，历史项不重复返回；不满 `limit` 时
@@ -292,7 +292,7 @@ pub(crate) async fn suggest_tools(
     });
 
     // ── 补位：不全的话用全量工具列表填满 ──
-    // 与 `instructions::suggest` 同一条规则：已存 / 历史不足 `limit` 时用别的补。
+    // 与 `history::user_texts` 同一条规则：已存 / 历史不足 `limit` 时用别的补。
     // 这里是「这个工具库里还有哪些」，`use_count: 0`。
     for name in state.registry.all_names() {
         if items.len() >= limit {

@@ -5,7 +5,7 @@
 
 import { listScenes } from '@/api/sop'
 import SceneCandidate from '@/components/input/SceneCandidate.vue'
-import { suggestInstructions, type Instruction } from '../api/instructions'
+import { suggestUserTexts, type HistoryText } from '../api/history'
 import type { Candidate, CompletionLayer, InputCommand } from './useCompletion'
 
 /** `/` 菜单项与场景命令的内部 kind。 */
@@ -52,24 +52,21 @@ function toCandidate(s: SlashItem): { id: string; label: string; sub: string; ra
   return { id: `slash:${s.kind}`, label: s.label, sub: s.zh, raw: s }
 }
 
-/** `/send_command` 的二级候选：已存指令库。 */
+/** `/send_command` 的二级候选：用户历史消息正文。 */
 function instructionLayer(deps: Deps): CompletionLayer {
   return {
-    key: '指令',
+    key: '历史消息',
     load: async (args: string) => {
-      const list = await suggestInstructions(args, 50)
-      return list.map((x: Instruction, i: number) => ({
-        id: `${x.id ?? ''}:${x.content}:${i}`,
-        label: x.content,
-        note: x.note || undefined,
-        tag: x.from_history ? '常用' : undefined,
-        count: x.use_count,
+      const list = await suggestUserTexts(args, 50)
+      return list.map((x: HistoryText, i: number) => ({
+        id: `${x.text}:${i}`,
+        label: x.text,
         raw: x,
       }))
     },
     onPick(item) {
-      const x = item.raw as Instruction
-      deps.onPickSend?.(x.content)
+      const x = item.raw as HistoryText
+      deps.onPickSend?.(x.text)
       return true
     },
   }

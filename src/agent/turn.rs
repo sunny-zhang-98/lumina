@@ -29,6 +29,8 @@ pub struct TurnRequest {
     ///
     /// 插入时直接带上，不做事后补标。打了之后 prune 不会删它们。
     pub keep_turn: bool,
+    /// 本轮禁用工具放行（`false` 为默认，`TurnRequest` 靠 `derive(Default)` 免改）。
+    pub disable_tools: bool,
     /// 起 run 前是否等会话里已有一轮跑完（流程发指令必须排队）。
     pub wait_for_idle: bool,
 }
@@ -175,6 +177,7 @@ pub async fn start_turn(
         session_id,
         step_id: req.step_id,
         keep_turn: req.keep_turn,
+        disable_tools: req.disable_tools,
         sop_config,
         trust,
         thinking_override: req.thinking,

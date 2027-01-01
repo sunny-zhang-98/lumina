@@ -933,6 +933,85 @@ mod tests {
     }
 }
 
+// ── 历史候选：从用户历史消息里按关键字找 ──────────────────────────────────
+//
+// 原来住在 `repositories/instruction.rs::mine`，指令库删掉后搬到这里。
+// 不归一化、不聚合、不计次。只取 role='user'。
+
+/// 在 user 历史消息里搜含 `q` 的正文，按出现次数倒序取 `limit` 条。
+///
+/// `q` 为空不过滤，按出现次数取前 `limit`。返回去重后的正文。
+pub async fn user_texts(
+    db: &DatabaseConnection,
+    q: &str,
+    limit: usize,
+) -> Result<Vec<String>, sea_orm::DbErr> {
+    use sea_orm::sea_query::{
+        Alias, CommonTableExpression, Expr, Func, Order, Query, SimpleExpr, WithClause,
+    };
+    use sea_orm::{ConnectionTrait, FromQueryResult};
+
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+
+    let kw = q.trim();
+    let backend = db.get_database_backend();
+
+    /// 取「第一个内容块的 text」。
+    fn first_text_sqlite() -> SimpleExpr {
+        use sea_orm::sea_query::extension::sqlite::SqliteExpr;
+        Expr::col((entity::Entity, entity::Column::Content))
+            .get_json_field("$[0]")
+            .cast_json_field("text")
+    }
+    let first_text = first_text_sqlite;
+
+    let mut inner = Query::select()
+        .expr_as(first_text(), Alias::new("text"))
+        .from(entity::Entity)
+        .and_where(Expr::col(entity::Column::Role).eq("user"))
+        .to_owned();
+    if !kw.is_empty() {
+        inner.and_where(first_text().like(format!("%{}%", kw)));
+    }
+
+    let cte = CommonTableExpression::new()
+        .query(inner)
+        .table_name(Alias::new("t"))
+        .to_owned();
+
+    let outer = Query::select()
+        .expr_as(Expr::col(Alias::new("text")), Alias::new("text"))
+        .from(Alias::new("t"))
+        .and_where(Expr::col(Alias::new("text")).is_not_null())
+        .group_by_col(Alias::new("text"))
+        .order_by_expr(
+            Func::count(Expr::col(Alias::new("text"))).into(),
+            Order::Desc,
+        )
+        .limit(limit as u64)
+        .to_owned();
+
+    let with_clause = outer.with(WithClause::new().cte(cte).to_owned()).to_owned();
+    let statement = backend.build(&with_clause);
+
+    #[derive(Debug, FromQueryResult)]
+    struct Row {
+        text: String,
+    }
+
+    let rows = Row::find_by_statement(statement).all(db).await?;
+
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            let text = r.text.trim().to_string();
+            (!text.is_empty()).then_some(text)
+        })
+        .collect())
+}
+
 /// JSON 的规范化文本形式：**对象键按字典序**排，其余保持。
 ///
 /// 只用来做「两个参数算不算同一组」的比较与归并，不写回任何地方。

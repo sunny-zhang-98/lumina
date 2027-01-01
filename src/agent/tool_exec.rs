@@ -538,6 +538,50 @@ pub(crate) fn check_params(def: &crate::tools::ToolDef, input: &Value) -> Result
     ))
 }
 
+/// 给一个未执行的 `tool_use` 补一条「已拒绝」的 tool_result：推事件、落库、记
+/// `persisted()`，并返回要回给模型的块。**每个 tool_use 必须配对一条**，
+/// 否则历史里留下孤儿块。
+///
+/// 两处用到：本轮禁用工具（逐条）、连接中断（剩下的逐条）。
+async fn reject_tool_use(
+    env: &RunEnv,
+    id: &str,
+    msg: &str,
+    results: &mut Vec<ContentBlock>,
+) {
+    let _ = env
+        .tx
+        .send(SseEvent::ToolResult {
+            tool_use_id: id.to_string(),
+            content: msg.to_string(),
+            images: Vec::new(),
+            render: None,
+            is_error: true,
+            display_name: None,
+        })
+        .await;
+    if let Err(e) = save_tool_result(
+        &env.state.sea_db,
+        env.spec.session_id,
+        env.spec.step_id,
+        id,
+        serde_json::json!(sanitize_for_jsonb(msg)),
+        None,
+        true,
+        None,
+    )
+    .await
+    {
+        eprintln!("⚠️ 补 tool_result 落库失败（不影响本轮）: {e}");
+    }
+    env.tx.persisted();
+    results.push(ContentBlock::ToolResult {
+        tool_use_id: id.to_string(),
+        content: ToolResultContent::Text(msg.to_string()),
+        is_error: true,
+    });
+}
+
 /// 处理一批工具调用。循环体只干两件事：构造、执行（裁决在 `execute` 里）。
 ///
 /// `msg_id` 是承载这批 `tool_use` 的 assistant 消息 id —— 审批预览要回填到它上面，
@@ -549,7 +593,18 @@ pub(crate) async fn resolve_tool_uses(
     sop_config: &Option<SopConfig>,
 ) -> Result<(Vec<ContentBlock>, bool), String> {
     let mut results = Vec::new();
+
+    // 本轮禁用工具放行：tools 清单不变，但每个 tool_use 一律拒绝。
+    // 逐条拒绝、不中断（每条都要配对），所以把剩余段一并交给下面的拒绝补位。
     let mut flow = Flow::Next;
+
+    if env.spec.disable_tools {
+        for (id, api_name, _, _) in tool_uses {
+            let msg = format!("本轮已禁用工具，{api_name} 未执行。");
+            reject_tool_use(env, id, &msg, &mut results).await;
+        }
+        return Ok((results, false));
+    }
 
     for (id, api_name, input, via_invoke) in tool_uses {
         let call = InCall::new(
@@ -577,46 +632,16 @@ pub(crate) async fn resolve_tool_uses(
         }
     }
 
-    // 连接断了：本批还没处理的（含刚中断的那条）统统补「用户拒绝」，一条不落，
-    // 否则历史里会留下没有配对的 tool_use。`results.len()` 就是已处理的条数 ——
-    // 每条路径都恰好 push 一条。
+    // 连接断了：本批还没处理的（含刚中断的那条）统统补「用户拒绝」，一条不落。
+    // `results.len()` 就是已处理的条数 —— 每条路径都恰好 push 一条。
+    // **只有 Cut 才补**：没 Cut 时 results 已与 tool_uses 一一配对，再补就重复了。
     if matches!(flow, Flow::Cut) {
-        for (rest_id, rest_api_name, _, _) in &tool_uses[results.len()..] {
+        for (id, api_name, _, _) in &tool_uses[results.len()..] {
             let msg = format!(
-                "用户拒绝了工具 {rest_api_name} 的执行。不要重试，也不要改用其他工具绕过；\
+                "用户拒绝了工具 {api_name} 的执行。不要重试，也不要改用其他工具绕过；\
                 请停下，用一句话说明你原本打算做什么，然后等待用户指示。"
             );
-            let _ = env
-                .tx
-                .send(SseEvent::ToolResult {
-                    tool_use_id: rest_id.clone(),
-                    content: msg.clone(),
-                    images: Vec::new(),
-                    render: None,
-                    is_error: true,
-                    display_name: None,
-                })
-                .await;
-            if let Err(e) = save_tool_result(
-                &env.state.sea_db,
-                env.spec.session_id,
-                env.spec.step_id,
-                rest_id,
-                serde_json::json!(sanitize_for_jsonb(&msg)),
-                None,
-                true,
-                None,
-            )
-            .await
-            {
-                eprintln!("⚠️ 中断补 tool_result 落库失败（不影响本轮）: {e}");
-            }
-            env.tx.persisted();
-            results.push(ContentBlock::ToolResult {
-                tool_use_id: rest_id.clone(),
-                content: ToolResultContent::Text(msg),
-                is_error: true,
-            });
+            reject_tool_use(env, id, &msg, &mut results).await;
         }
         return Ok((results, true));
     }

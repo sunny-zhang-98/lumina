@@ -115,6 +115,10 @@ export const useChatSession = defineStore('session', () => {
   const restoring = ref(false)
   const messages = ref<UiMessage[]>([])
   const showThinking = ref(false)
+  /** 本轮禁用工具放行：tools 清单不变，执行时一律被拒。会话级、不落库。 */
+  const toolsDisabled = ref(false)
+  /** 下一条发出的用户消息标 keep：一次性，发送成功后复位。不落库。 */
+  const keepNext = ref(false)
   const selectedModelId = ref('')
   const localRunError = ref<string | null>(null)
   const trustLevels = ref<TrustSpec[]>([])
@@ -316,6 +320,9 @@ export const useChatSession = defineStore('session', () => {
       // `null` 与「没覆盖」是同一个意思，不要抹平成空字符串。
       modeId.value = detail.live?.mode_id ?? null
       showThinking.value = detail.live?.thinking ?? showThinking.value
+      // 这两个都是纯前端一次性态，不落库 —— 切会话就复位。
+      toolsDisabled.value = false
+      keepNext.value = false
       if (detail.live?.model_id) selectedModelId.value = detail.live.model_id
       // 工作目录同样不能抹平 null：`null` 就是「没设」，工具要因此不可用。
       workspaceRoot.value = detail.workspace_root ?? null
@@ -524,6 +531,8 @@ export const useChatSession = defineStore('session', () => {
     contextMessages,
     messages,
     showThinking,
+    toolsDisabled,
+    keepNext,
     selectedModelId,
     trustLevels,
     providers,

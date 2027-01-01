@@ -19,6 +19,8 @@ pub struct RunSpec {
     pub step_id: Option<Uuid>,
     /// 落库消息是否直接标成 `keep`。
     pub keep_turn: bool,
+    /// 本轮禁用工具放行：tools 清单不变，执行时一律拒。
+    pub disable_tools: bool,
     /// `None` = 纯对话会话，无 SOP。
     pub sop_config: Option<SopConfig>,
     pub trust: TrustSpec,

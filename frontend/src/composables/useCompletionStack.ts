@@ -4,10 +4,9 @@
 // 「发」在 `ControlPanel` 里按 Enter，走 `useQuickForm.submit`。
 
 import { useCompletion } from './useCompletion'
-import { instructionCommand } from './instructionProvider'
+import { historyCommand } from './historyProvider'
 import { toolCommand } from './toolProvider'
 import { slashCommand, sceneCommands, popCommand, helpCommand } from './slashProvider'
-import type { Instruction } from '@/api/instructions'
 import type { ToolSuggestion } from '@/api/quickActions'
 import type { SceneOp, SlashItem } from './slashProvider'
 
@@ -16,7 +15,8 @@ export interface CompletionStackDeps {
   sopName: () => string | null
   /** 场景栈（底 → 顶）。`<<` 判断能不能弹、弹到哪。 */
   sceneStack: () => string[]
-  onPickInstruction: (x: Instruction) => void
+  /** `#` 选中一条历史正文：填进输入框 */
+  onPickHistory: (text: string) => void
   onPickTool: (t: ToolSuggestion) => void
   onPickSlash: (s: SlashItem) => void
   /** 场景栈：`>` replace / `>>` push / `>|` reset */
@@ -48,7 +48,7 @@ export function useCompletionStack(deps: CompletionStackDeps) {
     setInput: (text: string) => deps.setInput?.(text),
   }
 
-  completion.register(instructionCommand({ onPickInstruction: deps.onPickInstruction }))
+  completion.register(historyCommand({ onPickHistory: deps.onPickHistory }))
   completion.register(
     toolCommand({
       currentStepId: deps.currentStepId,

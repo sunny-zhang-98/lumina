@@ -82,6 +82,7 @@ mod m20261205_000001_drop_legacy_policy_tables;
 mod m20261206_000001_session_workspace_root;
 mod m20261210_000001_message_role_drop_check;
 mod m20261211_000001_message_action_drop_check;
+mod m20261212_000001_drop_instructions_table;
 
 /// 迁移集合。
 ///
@@ -98,6 +99,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_000001_session_workspace_root::Migration),
             Box::new(m20261210_000001_message_role_drop_check::Migration),
             Box::new(m20261211_000001_message_action_drop_check::Migration),
+            Box::new(m20261212_000001_drop_instructions_table::Migration),
         ]
     }
 }

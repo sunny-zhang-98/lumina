@@ -52,12 +52,6 @@ const EXP_LINKS = [
       <span v-if="!collapsed" class="g-label">对话</span>
     </RouterLink>
 
-    <!-- 指令库管理 -->
-    <RouterLink to="/instructions" class="g-item" :class="{ active: route.path === '/instructions' }" title="指令库">
-      <span class="g-icon"><Icon name="instructions" :size="18" /></span>
-      <span v-if="!collapsed" class="g-label">指令库</span>
-    </RouterLink>
-
     <!-- SOP 管理（场景 / 工具 / 策略）：弹窗，不是路由 -->
     <button type="button" class="g-item" title="SOP" @click="sopManager.open()">
       <span class="g-icon"><Icon name="tools" :size="18" /></span>

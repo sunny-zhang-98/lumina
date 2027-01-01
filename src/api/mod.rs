@@ -11,7 +11,7 @@ pub mod chat;
 pub mod config;
 pub mod flows;
 pub mod fs;
-pub mod instructions;
+pub mod history;
 pub mod items;
 pub mod misc;
 pub mod packs;

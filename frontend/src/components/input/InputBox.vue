@@ -11,11 +11,7 @@ import CompletionPanel from '@/components/CompletionPanel.vue'
 import ControlBar from './ControlBar.vue'
 import VoiceWave from '@/components/VoiceWave.vue'
 import type { PendingImage } from '@/composables/usePendingImages'
-import type {
-  Instruction,
-  SlashItem,
-  ToolSuggestion,
-} from '@/composables/quickSelectTypes'
+import type { SlashItem, ToolSuggestion } from '@/composables/quickSelectTypes'
 import { useCompletionStack } from '@/composables/useCompletionStack'
 import { useFlowStore } from '@/stores/flow'
 
@@ -48,8 +44,8 @@ const props = defineProps<{
   canSend: boolean
   /** 发送按钮文案。非 `user_talk` 节点上它是「进入对话节点并发送」 */
   sendLabel?: string
-  /** 存指令按钮可用：有文字 */
-  canSaveInstruction: boolean
+  /** 存为指令节点按钮可用：有文字 */
+  canSaveNode: boolean
 }>()
 
 const emit = defineEmits<{
@@ -62,11 +58,11 @@ const emit = defineEmits<{
   'toggle-voice': []
   /** 控件栏动作 */
   send: []
-  saveAsInstruction: []
+  saveAsNode: []
   resume: []
   stop: []
-  /** 补全选中：交给 ControlPanel 驱动模式切换 / 表单 */
-  pickInstruction: [x: Instruction]
+  /** 补全选中：交给父级处理 */
+  pickHistory: [text: string]
   pickTool: [t: ToolSuggestion]
   pickSlash: [s: SlashItem]
   pickScene: [op: 'push' | 'replace' | 'reset', sceneName: string, label: string]
@@ -85,7 +81,7 @@ const { completion } = useCompletionStack({
   currentStepId: () => props.currentStepId,
   sopName: () => props.sopName,
   sceneStack: () => flow.flowState?.scene_stack ?? [],
-  onPickInstruction: x => emit('pickInstruction', x),
+  onPickHistory: text => emit('pickHistory', text),
   onPickTool: t => emit('pickTool', t),
   onPickSlash: s => emit('pickSlash', s),
   onPickScene: (op, sceneName, label) => emit('pickScene', op, sceneName, label),
@@ -254,9 +250,9 @@ defineExpose({ focus, blur, isFocused, canFocus })
   <ControlBar
     :can-send="canSend"
     :send-label="sendLabel"
-    :can-save-instruction="canSaveInstruction"
+    :can-save-node="canSaveNode"
     @send="emit('send')"
-    @save-as-instruction="emit('saveAsInstruction')"
+    @save-as-node="emit('saveAsNode')"
     @resume="emit('resume')"
     @stop="emit('stop')"
   />

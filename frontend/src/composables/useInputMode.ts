@@ -6,14 +6,12 @@
  */
 
 import { ref } from 'vue'
-import type { Instruction } from '@/api/instructions'
 import type { ToolSuggestion } from '@/api/quickActions'
 import type { SlashItem } from './slashProvider'
 
-export type InputMode = 'input' | 'instruction' | 'tool'
+export type InputMode = 'input' | 'tool'
 
 export type Selection =
-  | { kind: 'instruction'; data: Instruction }
   | { kind: 'tool'; data: ToolSuggestion }
   | {
       kind: 'slash'
@@ -28,11 +26,6 @@ export type Selection =
 export function useInputMode() {
   const mode = ref<InputMode>('input')
   const selected = ref<Selection | null>(null)
-
-  function pickInstruction(x: Instruction): void {
-    selected.value = { kind: 'instruction', data: x }
-    mode.value = 'instruction'
-  }
 
   function pickTool(t: ToolSuggestion): void {
     selected.value = { kind: 'tool', data: t }
@@ -59,10 +52,6 @@ export function useInputMode() {
     selected.value = null
   }
 
-  function instruction(): Instruction | null {
-    return selected.value?.kind === 'instruction' ? selected.value.data : null
-  }
-
   function tool(): ToolSuggestion | null {
     return selected.value?.kind === 'tool' ? selected.value.data : null
   }
@@ -81,12 +70,10 @@ export function useInputMode() {
   return {
     mode,
     selected,
-    pickInstruction,
     pickTool,
     pickSlash,
     pickScene,
     backToInput,
-    instruction,
     tool,
     slash,
   }

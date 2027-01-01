@@ -23,7 +23,6 @@ import { computed, nextTick, ref, watch, inject } from 'vue'
 import { ElMessage } from 'element-plus'
 import FlowBar from './FlowBar.vue'
 import InputBox from './InputBox.vue'
-import InstructionBanner from './InstructionBanner.vue'
 import SlashConfirm from './SlashConfirm.vue'
 import ToolFormPanel from './ToolFormPanel.vue'
 import { cmd, useCommands } from '@/composables/useCommands'
@@ -35,11 +34,10 @@ import type { PendingImage } from '@/composables/usePendingImages'
 import { useQuickForm } from '@/composables/useQuickForm'
 import { useSendTurn } from '@/composables/useSendTurn'
 import { useVoiceInput } from '@/composables/useVoiceInput'
-import { createInstruction, touchInstruction } from '@/api/instructions'
 import { applyAfter } from '@/api/quickActions'
 import { nextStep } from '@/api/flow'
 import { useFlowStore } from '@/stores/flow'
-import type { Instruction, SlashItem, ToolSuggestion } from '@/composables/quickSelectTypes'
+import type { SlashItem, ToolSuggestion } from '@/composables/quickSelectTypes'
 import type { StepType } from '@/api/flow'
 
 const props = defineProps<{
@@ -107,12 +105,12 @@ const quickForm = useQuickForm({
 })
 
 /**
- * 补全的数据源与渲染都归 `InputBox`（输入模式的一部分），这里只接它选中的结果：
- * 把选中项推进模式状态机，并初始化快捷表单。
+ * `#` 选中一条历史正文：直接填进输入框，不进任何模式。
+ * 用户自己决定 Enter 发送 还是 Ctrl+Enter 接指令节点。
  */
-function onPickInstruction(x: Instruction): void {
-  inputMode.pickInstruction(x)
-  quickForm.init({})
+function onPickHistory(text: string): void {
+  inputText.value = text
+  void nextTick(() => inputBox.value?.focus())
 }
 
 function onPickTool(t: ToolSuggestion): void {
@@ -159,17 +157,6 @@ function onSetInput(text: string): void {
 
 // ── 发送 / 执行 ──────────────────────────────────────────────────────────────
 
-function confirmInstruction(): void {
-  const x = inputMode.instruction()
-  if (!x) return
-  inputMode.backToInput()
-  // 历史候选项（id === null）不计次
-  if (x.id !== null && !x.from_history) {
-    touchInstruction(x.id).catch(e => console.error('Failed to count use:', e))
-  }
-  void saveAsInstructionText(x.content)
-}
-
 function confirmTool(withNode: boolean): void {
   void quickForm.submit(
     { tool: inputMode.tool(), slash: inputMode.slash() },
@@ -186,7 +173,6 @@ const { interceptKey } = useInputKeys({
     inputText.value = ''
     void sendFlowInput(text)
   },
-  confirmInstruction,
   confirmTool,
 })
 
@@ -303,19 +289,9 @@ function doSend(): void {
   }
 }
 
-/** 发送并把这个内容存为指令；保存失败给出可见提示，但不影响发送。 */
-async function saveAsInstructionText(text: string): Promise<void> {
-  try {
-    await createInstruction(text)
-  } catch (e) {
-    console.warn('保存指令失败:', e)
-    ElMessage.error('保存指令失败')
-  }
-  await sendMessage({ text, images: [] })
-}
-
 /**
- * Ctrl+Enter：在当前位置后面接一个 `send_command` 节点并走上去。
+ * Ctrl+Enter（和「存为指令节点」按钮）：在当前位置后面接一个 `send_command`
+ * 节点并走上去。
  *
  * 「连接法」和 `/scene` 一样：`apply-after` 接节点 → `nextStep` 走上去 →
  * 等流程停在该节点（`send_command` 是执行器里跑的那一类，不是停点，会被
@@ -343,9 +319,11 @@ async function createInstructionNode(text: string): Promise<void> {
   await nextStep(sid, node_id)
 }
 
-function saveAsInstruction(): void {
+function saveAsNode(): void {
   const text = inputText.value.trim()
-  if (text) void saveAsInstructionText(text)
+  if (!text) return
+  inputText.value = ''
+  void createInstructionNode(text)
 }
 
 /** 等输入时把一句话交给流程节点（走 ChatView 提供的提交入口，带 waitForStop 轮询）。 */
@@ -408,7 +386,6 @@ registerCommands(
 
 const slashItem = computed(() => inputMode.slash())
 const toolData = computed(() => inputMode.tool())
-const instructionData = computed(() => inputMode.instruction())
 </script>
 
 <template>
@@ -451,16 +428,6 @@ const instructionData = computed(() => inputMode.instruction())
       />
     </div>
 
-    <div
-      v-else-if="inputMode.mode.value === 'instruction' && instructionData"
-      ref="modePanelEl"
-      class="mode-panel mode-panel--instruction"
-      tabindex="-1"
-      @keydown="handleModeKey"
-    >
-      <InstructionBanner :instruction="instructionData" />
-    </div>
-
     <!-- 输入模式：候选列表 + 输入框 + 控件栏，全部在 InputBox 内 -->
     <template v-if="inputMode.mode.value === 'input'">
       <InputBox
@@ -479,7 +446,7 @@ const instructionData = computed(() => inputMode.instruction())
         :sop-name="sopName"
         :can-send="canSend"
         :send-label="sendLabel"
-        :can-save-instruction="!!inputText.trim()"
+        :can-save-node="!!inputText.trim()"
         @keydown="handleKeydown"
         @paste="images.onPaste"
         @drop="images.onDrop"
@@ -487,10 +454,10 @@ const instructionData = computed(() => inputMode.instruction())
         @remove-image="images.removePendingImage"
         @toggle-voice="voice.toggle()"
         @send="doSend"
-        @save-as-instruction="saveAsInstruction"
+        @save-as-node="saveAsNode"
         @resume="void resume()"
         @stop="stop"
-        @pick-instruction="onPickInstruction"
+        @pick-history="onPickHistory"
         @pick-tool="onPickTool"
         @pick-slash="onPickSlash"
         @pick-scene="onPickScene"

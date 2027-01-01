@@ -996,6 +996,8 @@ export async function postMessage(
   message: string,
   bindings?: Record<string, string>,
   imageAssetIds?: string[],
+  /** 这条用户消息标成 keep（「保留下一轮」开关带上来的）。 */
+  keep?: boolean,
 ): Promise<{ session_id: string; message_id: string }> {
   const resp = await httpFetch('/api/chat/message', {
     method: 'POST',
@@ -1007,6 +1009,7 @@ export async function postMessage(
       image_asset_ids: imageAssetIds?.length ? imageAssetIds : undefined,
       // 只在新建会话（sessionId 为空）时带绑定，后端对已有会话会忽略
       bindings: sessionId ? undefined : bindings,
+      keep: keep ? true : undefined,
     }),
   })
   if (!resp.ok) throw await errorFrom(resp, 'Failed to send message')
@@ -1049,6 +1052,8 @@ export interface StartRunOptions {
   thinkingEnabled?: boolean
   modelId?: string
   trustLevel?: number
+  /** 本轮禁用工具放行：tools 清单不变，执行时一律被拒。 */
+  disableTools?: boolean
 }
 
 /**
@@ -1066,6 +1071,7 @@ export function startRun(sessionId: string, opts: StartRunOptions = {}): Promise
   if (opts.thinkingEnabled !== undefined) params.set('thinking_enabled', String(opts.thinkingEnabled))
   if (opts.modelId) params.set('model_id', opts.modelId)
   if (opts.trustLevel !== undefined) params.set('trust_level', String(opts.trustLevel))
+  if (opts.disableTools) params.set('disable_tools', 'true')
 
   // 必须 await 它再订阅 —— 反了就会撞上「该会话没有进行中的对话」。
   return httpFetch(`/api/chat/stream?${params.toString()}`, { method: 'GET' })

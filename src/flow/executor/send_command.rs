@@ -57,6 +57,7 @@ impl StepExecutor for SendCommandExecutor {
                 max_iterations: cfg.max_loops,
                 step_id: Some(step_id),
                 keep_turn: cfg.keep_turn,
+                disable_tools: false,
                 wait_for_idle: true,
             },
         )

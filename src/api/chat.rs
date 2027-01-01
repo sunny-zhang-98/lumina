@@ -27,6 +27,9 @@ pub(crate) struct ChatQuery {
     /// 的这一轮；而新建会话时 `POST /api/chat/message` 才建出会话行，用户选档位
     /// 的那一刻还没有行可以写。缺省时回落会话已存的档位，再缺省则默认档。
     trust_level: Option<u8>,
+    /// 本轮禁用工具放行：tools 清单不变，执行时一律拒。
+    #[serde(default)]
+    disable_tools: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -203,6 +206,9 @@ pub(crate) struct PostMessageBody {
     /// `PUT /api/sessions/:id/plugin-bindings`。
     #[serde(default)]
     bindings: Option<HashMap<String, String>>,
+    /// 这条用户消息标成 `keep`（「保留下一轮」开关）。
+    #[serde(default)]
+    keep: Option<bool>,
 }
 
 /// POST /api/chat/message — 把用户消息写进 DB，返回会话 id。
@@ -311,7 +317,7 @@ pub(crate) async fn post_message(
         "user",
         &content_blocks,
         None,
-        None,
+        if body.keep.unwrap_or(false) { Some("keep") } else { None },
         None,
     )
     .await
@@ -388,6 +394,7 @@ pub(crate) async fn chat_stream(
             // 用户手打的消息：不来自任何流程节点，也不打 keep。
             step_id: None,
             keep_turn: false,
+            disable_tools: query.disable_tools.unwrap_or(false),
             wait_for_idle: false,
         },
     )
