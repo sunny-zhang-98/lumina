@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { RouterView } from 'vue-router'
-import GlobalNav from '@/components/GlobalNav.vue'
+import NavMenu from '@/components/NavMenu.vue'
 import CommandHelp from '@/components/CommandHelp.vue'
 import SopManagerDialog from '@/views/SopsView.vue'
 import { useCommands, cmd, type Command } from '@/composables/useCommands'
@@ -26,9 +26,9 @@ register(
 </script>
 
 <template>
-  <!-- 全局壳：左侧常驻导航 + 右侧内容区 -->
+  <!-- 全局壳：右上角导航下拉 + 内容区（不再有常驻左侧栏） -->
   <div class="app-shell">
-    <GlobalNav />
+    <NavMenu />
     <div class="app-content">
       <!-- 对话页切走不销毁（KeepAlive）：来回跳 /sops 不重连 WS、
            不重新拉工具和 SOP 列表、滚动位置和输入框内容都留着。
