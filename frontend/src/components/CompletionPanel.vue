@@ -20,6 +20,12 @@ const emit = defineEmits<{
 
 /** 多级补全时的路径标题（超过一层才显示）。 */
 const pathTitle = computed(() => props.completion.path.value.join(' › '))
+
+/** 当前模式名：栈顶那层的 key（指令 / 工具 / 更多 / 场景操作…）。 */
+const modeName = computed(() => props.completion.top.value?.key ?? '')
+
+/** 模式说明：栈顶槽的 `prompt`（函数形式按参数字求值，由 completion 求好了）。 */
+const modeDesc = computed(() => props.completion.prompt.value ?? '')
 </script>
 
 <template>
@@ -50,6 +56,12 @@ const pathTitle = computed(() => props.completion.path.value.join(' › '))
           <span v-if="c.count" class="ds-cand__count">×{{ c.count }}</span>
         </span>
       </template>
+    </div>
+    <!-- 状态行：当前模式 + 模式说明 + 操作提示，钉在面板底部 -->
+    <div class="ds-cand__footer">
+      <span v-if="modeName" class="ds-cand__mode">{{ modeName }}</span>
+      <span v-if="modeDesc" class="ds-cand__desc">{{ modeDesc }}</span>
+      <span class="ds-cand__keys">Ctrl+j/k 选择 · Enter 确认 · Esc 返回</span>
     </div>
   </div>
 </template>

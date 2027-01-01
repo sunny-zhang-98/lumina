@@ -36,7 +36,7 @@
   font-size: 13px;
   color: var(--ds-text);
 }
-.ds-cand.active { background: rgba(139, 92, 246, 0.18); }
+.ds-cand.active { background: var(--ds-primary-bg); }
 /* 自定义渲染（`Candidate.render`）整行接管：撑满、自己排。 */
 .ds-cand__custom {
   flex: 1;
@@ -75,8 +75,8 @@
 .ds-cand__tag {
   padding: 0 6px;
   border-radius: 4px;
-  background: rgba(139, 92, 246, 0.22);
-  color: #b39dff;
+  background: var(--ds-primary-bg);
+  color: var(--ds-primary);
   font-size: 11px;
   line-height: 16px;
 }
@@ -91,4 +91,33 @@
   padding: 12px;
   color: var(--ds-text-dim);
   font-size: 13px;
+}
+/* 状态行：模式 · 说明 · 按键提示，面板底部一行小字 */
+.ds-cand__footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--ds-border);
+  font-size: 11px;
+  color: var(--ds-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.ds-cand__mode {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--ds-primary-bg);
+  color: var(--ds-primary);
+  line-height: 16px;
+  flex-shrink: 0;
+}
+.ds-cand__desc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ds-cand__keys {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }

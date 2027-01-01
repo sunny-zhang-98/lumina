@@ -421,6 +421,8 @@ export function useCompletion(hooks?: CompletionHooks) {
   return {
     // 注册
     register,
+    /** 已注册的全部命令（`/help` 用它列菜单，不另维护一份清单）。 */
+    commands: () => commands,
     // 状态（模板用）
     showing, focused, loading, path, top,
     visible, items, highlight, highlightRow, hasHighlight, offset,

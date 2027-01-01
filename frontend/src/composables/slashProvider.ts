@@ -9,7 +9,7 @@ import { suggestInstructions, type Instruction } from '../api/instructions'
 import type { Candidate, CompletionLayer, InputCommand } from './useCompletion'
 
 /** `/` 菜单项与场景命令的内部 kind。 */
-export type SlashKind = 'send_command' | 'enter_scene'
+export type SlashKind = 'send_command' | 'enter_scene' | 'help'
 
 export interface SlashItem {
   kind: SlashKind
@@ -37,10 +37,15 @@ export interface Deps {
   onPickSend?: (content: string) => void
   /** 给状态机提供 pushLayer */
   pushLayer: (layer: CompletionLayer, q?: string) => void
+  /** 已注册的全部补全命令（`/help` 列菜单用）。 */
+  allCommands: () => { prefix: string; zh?: string }[]
+  /** 把整行写回输入框（`/help` 选中后回填该前缀）。 */
+  setInput: (text: string) => void
 }
 
 const SLASH_ITEMS: SlashItem[] = [
   { kind: 'send_command', label: 'send_command', zh: '发送一条指令', nodeType: 'send_command' },
+  { kind: 'help', label: 'help', zh: '所有输入命令' },
 ]
 
 function toCandidate(s: SlashItem): { id: string; label: string; sub: string; raw: SlashItem } {
@@ -97,10 +102,10 @@ function sceneLayer(deps: Deps, op: SceneOp): CompletionLayer {
       // `inherit_only` 的场景只能被 `extends` 继承，不进入栈候选。
       return scenes
         .filter(s => !s.inherit_only)
-        .filter(s => !kw || (s.title ?? s.name).toLowerCase().includes(kw))
+        .filter(s => !kw || s.name.toLowerCase().includes(kw) || (s.title ?? '').toLowerCase().includes(kw))
         .map(s => ({
           id: s.name,
-          label: s.title || s.name,
+          label: s.name,
           // 流链交给 `SceneCandidate` 自己排版（多行 / 配色）。
           render: SceneCandidate,
           renderProps: { title: s.title || s.name, name: s.name, chain: s.chain },
@@ -154,6 +159,10 @@ export function slashCommand(deps: Deps): InputCommand {
             deps.pushLayer(instructionLayer(deps), '')
             return false
           }
+          if (s.kind === 'help') {
+            deps.pushLayer(helpLayer(deps), '')
+            return false
+          }
           deps.onPickNode(s)
           return true
         },
@@ -199,5 +208,46 @@ export function popCommand(deps: Deps): InputCommand {
         },
       }
     },
+  }
+}
+
+/**
+ * `/help` 的帮助槽：把已注册的全部命令列出来（`prefix` + `zh`），
+ * 选中一条就把那个前缀写回输入框 —— 输入框内容一变，状态机自然切到该前缀。
+ */
+function helpLayer(deps: Deps): CompletionLayer {
+  return {
+    key: '帮助',
+    load() {
+      return deps
+        .allCommands()
+        // `/help` 自己不列，避免在帮助里看到「帮助」
+        .filter(c => c.prefix !== '/help')
+        .map(c => ({
+          id: `help:${c.prefix}`,
+          label: c.prefix,
+          sub: c.zh,
+          raw: c.prefix,
+        }))
+    },
+    onPick(item) {
+      deps.setInput(String(item.label))
+      return true
+    },
+    prompt: '选择一条命令，Enter 写入输入框',
+  }
+}
+
+/**
+ * `/help`：所有输入命令的入口。
+ *
+ * 前缀写成字面量 `"/help"`，和 `/` 是两条命令（最长前缀优先，`/h…` 会命中
+ * 这条；打 `/` 但后面不是 `help` 的仍然走 `/` 菜单）。
+ */
+export function helpCommand(deps: Deps): InputCommand {
+  return {
+    prefix: '/help',
+    zh: '所有输入命令',
+    layer: () => helpLayer(deps),
   }
 }

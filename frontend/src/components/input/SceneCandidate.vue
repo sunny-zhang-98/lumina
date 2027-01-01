@@ -33,45 +33,45 @@ const nodes = computed<FlowChainNode[]>(() =>
 
 <template>
   <div class="sc-cand">
-    <div class="sc-cand__head">
-      <span class="sc-cand__title">{{ title }}</span>
-      <span class="sc-cand__name">{{ name }}</span>
-    </div>
-    <FlowChain v-if="nodes.length" :nodes="nodes" />
+    <span class="sc-cand__name">{{ name }}</span>
+    <span class="sc-cand__title">{{ title }}</span>
+    <FlowChain v-if="nodes.length" class="sc-cand__chain" :nodes="nodes" />
     <span v-else class="sc-cand__empty">（空场景）</span>
   </div>
 </template>
 
 <style scoped>
+/* 单行：固定的 name / title 宽度 + 剩余的链 */
 .sc-cand {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.sc-cand__head {
-  display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.sc-cand__title {
+.sc-cand__name {
+  width: 120px;
+  flex-shrink: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex-shrink: 0;
 }
-.sc-cand__name {
+.sc-cand__title {
+  width: 120px;
+  flex-shrink: 0;
   color: var(--ds-text-dim);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sc-cand__chain {
   min-width: 0;
+  flex: 1;
 }
 .sc-cand__empty {
   color: var(--ds-text-dim);
   font-size: 11px;
   opacity: 0.6;
+  flex-shrink: 0;
 }
 </style>

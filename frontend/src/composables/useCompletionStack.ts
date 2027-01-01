@@ -6,7 +6,7 @@
 import { useCompletion } from './useCompletion'
 import { instructionCommand } from './instructionProvider'
 import { toolCommand } from './toolProvider'
-import { slashCommand, sceneCommands, popCommand } from './slashProvider'
+import { slashCommand, sceneCommands, popCommand, helpCommand } from './slashProvider'
 import type { Instruction } from '@/api/instructions'
 import type { ToolSuggestion } from '@/api/quickActions'
 import type { SceneOp, SlashItem } from './slashProvider'
@@ -42,6 +42,10 @@ export function useCompletionStack(deps: CompletionStackDeps) {
     onPopScene: deps.onPopScene,
     onPickSend: deps.onPickSend,
     pushLayer: completion.pushLayer,
+    /** 已注册的全部命令 —— `/help` 靠它列菜单，不另维护一份清单。 */
+    allCommands: () => completion.commands(),
+    /** `/help` 选中后回填前缀到输入框。 */
+    setInput: (text: string) => deps.setInput?.(text),
   }
 
   completion.register(instructionCommand({ onPickInstruction: deps.onPickInstruction }))
@@ -54,6 +58,7 @@ export function useCompletionStack(deps: CompletionStackDeps) {
   completion.register(slashCommand(sceneDeps))
   for (const c of sceneCommands(sceneDeps)) completion.register(c)
   completion.register(popCommand(sceneDeps))
+  completion.register(helpCommand(sceneDeps))
 
   return { completion }
 }

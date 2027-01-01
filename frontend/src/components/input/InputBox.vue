@@ -126,7 +126,7 @@ const placeholder = computed(() => {
       ? props.inputHint
       : '这次要做什么（回车继续）'
   }
-  return '输入消息，Enter 发送（# 指令 · : 工具 · / 更多）...'
+  return '输入消息，Enter 发送，/help 查看全部命令'
 })
 
 function onInput(e: Event): void {
