@@ -153,6 +153,24 @@ pub async fn delete_scene(
     Ok(Json(()))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SceneRenameBody {
+    pub to: String,
+}
+
+/// POST /api/scenes/{sop}/{scene}/rename
+pub async fn rename_scene(
+    State(state): State<Arc<AppState>>,
+    Path((sop, scene)): Path<(String, String)>,
+    Json(body): Json<SceneRenameBody>,
+) -> Result<Json<()>, ApiErr> {
+    state
+        .sops
+        .rename_scene(&sop, &scene, &body.to)
+        .map_err(map_err)?;
+    Ok(Json(()))
+}
+
 /// DELETE /api/sops/{name}/steps/{step_id}?mode=self|cascade
 ///
 /// `mode` 缺省 = `cascade`（连同下游子图一起删）。`self` = 只删自己，前驱接到后继。

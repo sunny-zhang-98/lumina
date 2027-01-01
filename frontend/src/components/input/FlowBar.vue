@@ -76,6 +76,12 @@ async function loadSceneNodes(): Promise<void> {
   nodesByScene.value = out
 }
 
+/** 场景弹窗里改了场景（重命名 / 删除 / 保存）：刷新出口下拉和当前流程状态。 */
+function onSceneDialogChanged(): void {
+  void loadSceneNodes()
+  if (session.id) void flow.refreshFlowState(session.id)
+}
+
 /** 拉当前节点的完整 step（`flow_state.current_step` 不带 `next`）。 */
 async function loadStepDetail(stepId: string): Promise<StepDraft | null> {
   const sop = session.sopName
@@ -369,6 +375,7 @@ watch(
     v-model="showSceneDialog"
     :sop-name="session.sopName"
     :scene="dialogScene"
+    @changed="onSceneDialogChanged"
   />
 </template>
 

@@ -433,9 +433,19 @@ impl SopRegistry {
         Ok(())
     }
 
-    pub fn remove_scene(&self, sop_name: &str, scene_name: &str) -> Result<(), StoreError> {        let lock = self.write_lock(sop_name);
+    pub fn remove_scene(&self, sop_name: &str, scene_name: &str) -> Result<(), StoreError> {
+        let lock = self.write_lock(sop_name);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         store::remove_scene(&self.root, sop_name, scene_name)?;
+        self.reload();
+        Ok(())
+    }
+
+    /// 重命名 scene（同步改 entry_scene / extends / next.scene）。
+    pub fn rename_scene(&self, sop_name: &str, old: &str, new: &str) -> Result<(), StoreError> {
+        let lock = self.write_lock(sop_name);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        store::rename_scene(&self.root, sop_name, old, new)?;
         self.reload();
         Ok(())
     }

@@ -192,6 +192,91 @@ pub fn save_scene(
     write_atomic(&yaml, &text)
 }
 
+/// 重命名 scene：改文件名，并同步所有引用（`entry_scene` / `extends` / `next.scene`）。
+pub fn rename_scene(
+    root: &Path,
+    sop_name: &str,
+    old: &str,
+    new: &str,
+) -> Result<(), StoreError> {
+    if new.is_empty() || new.chars().any(char::is_whitespace) {
+        return Err(StoreError::Invalid(vec![
+            "场景名不能为空或含空白".to_string()
+        ]));
+    }
+    if old == new {
+        return Ok(());
+    }
+
+    let mut sop = read_spec(root, sop_name)?;
+    let mut scenes = read_all_scenes(root, sop_name)?;
+
+    if !scenes.contains_key(old) {
+        return Err(StoreError::NotFound(format!(
+            "scene `{old}` 不存在于 SOP `{sop_name}`"
+        )));
+    }
+    if scenes.contains_key(new) {
+        return Err(StoreError::Invalid(vec![format!("场景 `{new}` 已存在")]));
+    }
+
+    // 按原位替换，保持场景顺序。
+    let mut renamed = scenes
+        .shift_remove(old)
+        .ok_or_else(|| StoreError::NotFound(format!("scene `{old}` 不存在于 SOP `{sop_name}`")))?;
+    renamed.name = new.to_string();
+    scenes.insert(new.to_string(), renamed);
+
+    if sop.entry_scene == old {
+        sop.entry_scene = new.to_string();
+    }
+
+    let mut dirty: Vec<String> = vec![new.to_string()];
+    for (name, scene) in scenes.iter_mut() {
+        let mut changed = false;
+        for e in scene.extends.iter_mut() {
+            if e == old {
+                *e = new.to_string();
+                changed = true;
+            }
+        }
+        for step in scene.steps.iter_mut() {
+            for n in step.next.iter_mut() {
+                if n.scene.as_deref() == Some(old) {
+                    n.scene = Some(new.to_string());
+                    changed = true;
+                }
+            }
+        }
+        if changed && name != new {
+            dirty.push(name.clone());
+        }
+    }
+
+    let tools = read_all_tools(root, sop_name)?;
+    let policies = read_all_policies(root, sop_name)?;
+    full_check(&sop, &scenes, &tools, &policies)?;
+
+    let scenes_dir = root.join(sop_name).join("scenes");
+
+    // 先写新文件，再写改动过的其他 scene，再写 sop.yaml，最后删旧文件。
+    for name in &dirty {
+        if let Some(scene) = scenes.get(name) {
+            let text = serde_yaml::to_string(scene)
+                .map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
+            write_atomic(&scenes_dir.join(format!("{name}.yaml")), &text)?;
+        }
+    }
+    let sop_text = serde_yaml::to_string(&sop)
+        .map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
+    write_atomic(&root.join(sop_name).join("sop.yaml"), &sop_text)?;
+
+    // 只有 touched scenes 需要重写；未改动的旧文件保持原样。
+    std::fs::remove_file(scenes_dir.join(format!("{old}.yaml")))
+        .map_err(|e| StoreError::Other(format!("删旧文件失败: {e}")))?;
+    Ok(())
+}
+
 pub fn remove_scene(root: &Path, sop_name: &str, scene_name: &str) -> Result<(), StoreError> {
     let sop = read_spec(root, sop_name)?;
     let mut scenes = read_all_scenes(root, sop_name)?;
@@ -293,3 +378,6 @@ pub fn remove(root: &Path, name: &str) -> Result<(), StoreError> {
     }
     std::fs::remove_dir_all(&dir).map_err(|e| StoreError::Other(format!("删目录失败: {e}")))
 }
+
+#[cfg(test)]
+mod tests;

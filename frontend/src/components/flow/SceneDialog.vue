@@ -10,12 +10,14 @@
  * 新建出来的场景是空的（steps: []，entry 是 nil uuid），和 `>` 手打新建那条路一致；只建不进入。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { ElDialog, ElMessage } from 'element-plus'
+import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import {
+  deleteScene,
   getScene,
   listScenes,
   putScene,
+  renameScene,
   type SceneMeta,
   type SceneSpec,
   type ResourceRule,
@@ -33,6 +35,8 @@ const props = defineProps<{
   /** 非空 = 编辑该场景；空 = 新建。 */
   scene?: string | null
 }>()
+
+const emit = defineEmits<{ changed: [] }>()
 
 /** 当前右侧打开的是哪个场景（空串 = 新建表单）。 */
 const activeScene = ref('')
@@ -65,6 +69,10 @@ const toolPicker = ref(false)
 const pickedTools = computed(() => Object.keys(form.tools))
 
 const isEdit = computed(() => Boolean(activeScene.value))
+
+const isEntry = computed(
+  () => scenes.value.find((s) => s.name === activeScene.value)?.is_entry ?? false,
+)
 
 function fillForm(spec?: SceneSpec): void {
   form.name = spec?.name ?? ''
@@ -142,6 +150,7 @@ function removeTool(n: string): void {
 }
 
 const canSubmit = computed(() => {
+  if (isEdit.value) return true
   const n = form.name.trim()
   return n.length > 0 && !/\s/.test(n)
 })
@@ -154,10 +163,9 @@ async function submit(): Promise<void> {
       const cur = await getScene(props.sopName, activeScene.value)
       await putScene(
         props.sopName,
-        n,
+        activeScene.value,
         {
           ...cur,
-          name: n,
           title: form.title.trim() || null,
           persona: form.prompt.trim() ? { layout: form.prompt } : null,
           tools: form.tools,
@@ -170,6 +178,7 @@ async function submit(): Promise<void> {
         null,
       )
       ElMessage.success('已保存')
+      emit('changed')
     } else {
       await confirmSceneCreate(props.sopName, {
         name: n,
@@ -182,11 +191,75 @@ async function submit(): Promise<void> {
         resources: form.resources,
       })
       ElMessage.success('已新建场景')
+      emit('changed')
+      visible.value = false
     }
-    visible.value = false
   } catch (e) {
     ElMessage.error(`${isEdit.value ? '保存' : '新建'}失败：${e instanceof Error ? e.message : String(e)}`)
   }
+}
+
+async function renameCurrent(): Promise<void> {
+  const old = activeScene.value
+  if (!old || !props.sopName) return
+  let to = ''
+  try {
+    const r = await ElMessageBox.prompt(
+      '新场景名（不能含空白，不能与已有场景重名）',
+      '重命名场景',
+      {
+        inputValue: old,
+        confirmButtonText: '重命名',
+        cancelButtonText: '取消',
+        inputValidator: (v: string) => {
+          const t = (v ?? '').trim()
+          if (!t) return '不能为空'
+          if (/\s/.test(t)) return '不能含空白'
+          if (t === old) return '和原名相同'
+          if (scenes.value.some((s) => s.name === t)) return '已有同名场景'
+          return true
+        },
+      },
+    )
+    to = (r.value ?? '').trim()
+  } catch {
+    return
+  }
+  try {
+    await renameScene(props.sopName, old, to)
+  } catch (e) {
+    ElMessage.error(`重命名失败：${e instanceof Error ? e.message : String(e)}`)
+    return
+  }
+  ElMessage.success('已重命名')
+  await loadScenes()
+  await loadScene(to)
+  emit('changed')
+}
+
+async function removeCurrent(): Promise<void> {
+  const name = activeScene.value
+  if (!name || !props.sopName) return
+  try {
+    await ElMessageBox.confirm(`删除场景「${name}」？删除后无法恢复。`, '删除场景', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    await deleteScene(props.sopName, name)
+  } catch (e) {
+    ElMessage.error(`删除失败：${e instanceof Error ? e.message : String(e)}`)
+    return
+  }
+  ElMessage.success('已删除')
+  fillForm()
+  activeScene.value = ''
+  await loadScenes()
+  emit('changed')
 }
 
 </script>
@@ -216,7 +289,10 @@ async function submit(): Promise<void> {
             :class="{ active: s.name === activeScene }"
             @click="loadScene(s.name)"
           >
-            <span class="sc-scene-title">{{ s.title || s.name }}</span>
+            <span class="sc-scene-text">
+              <span class="sc-scene-title">{{ s.title || s.name }}</span>
+              <span v-if="s.title" class="sc-scene-name">{{ s.name }}</span>
+            </span>
             <span v-if="s.is_entry" class="sc-flag">入口</span>
             <span
               v-if="s.inherit_only"
@@ -242,7 +318,16 @@ async function submit(): Promise<void> {
 
         <div class="sc-row">
           <label class="sc-label">名称</label>
-          <input v-model="form.name" class="sc-input" placeholder="场景名（文件名，不可重复）" />
+          <input
+            v-if="!isEdit"
+            v-model="form.name"
+            class="sc-input"
+            placeholder="场景名（文件名，不可重复）"
+          />
+          <span v-else class="sc-name-text">{{ activeScene }}</span>
+          <button v-if="isEdit" type="button" class="sc-rename" @click="renameCurrent">
+            重命名
+          </button>
         </div>
         <div class="sc-row">
           <label class="sc-label">标题</label>
@@ -331,6 +416,15 @@ async function submit(): Promise<void> {
     </div>
 
     <template #footer>
+      <el-button
+        v-if="isEdit"
+        type="danger"
+        plain
+        :disabled="isEntry"
+        :title="isEntry ? '入口场景不能删除' : ''"
+        @click="removeCurrent"
+        >删除场景</el-button
+      >
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :disabled="!canSubmit" @click="submit"
         >{{ isEdit ? '保存' : '新建' }}</el-button
@@ -411,12 +505,26 @@ async function submit(): Promise<void> {
   background: color-mix(in srgb, var(--ds-primary, #4f8cff) 12%, transparent);
 }
 
-.sc-scene-title {
+.sc-scene-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.sc-scene-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sc-scene-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--ds-text-dim);
 }
 
 .sc-flag {
@@ -486,6 +594,29 @@ async function submit(): Promise<void> {
   resize: vertical;
   font-family: inherit;
   line-height: 1.5;
+}
+
+.sc-name-text {
+  flex: 1;
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--ds-text-dim);
+  user-select: text;
+}
+
+.sc-rename {
+  flex: none;
+  padding: 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-sm);
+  background: transparent;
+  color: var(--ds-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sc-rename:hover {
+  color: var(--ds-primary, #4f8cff);
+  border-color: var(--ds-primary, #4f8cff);
 }
 
 .sc-section {

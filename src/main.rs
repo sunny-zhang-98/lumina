@@ -402,6 +402,10 @@ async fn main() {
                 .put(api::scenes::put_scene)
                 .delete(api::scenes::delete_scene),
         )
+        .route(
+            "/api/scenes/{sop}/{scene}/rename",
+            post(api::scenes::rename_scene),
+        )
         .route("/api/packs/tool-inputs", get(api::packs::tool_inputs))
         .route(
             "/api/sops/{sop}/tools",

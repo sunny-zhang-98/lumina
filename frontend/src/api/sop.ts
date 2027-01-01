@@ -197,6 +197,13 @@ export function deleteScene(sop: string, scene: string): Promise<void> {
   })
 }
 
+export function renameScene(sop: string, scene: string, to: string): Promise<void> {
+  return req(`/api/scenes/${encodeURIComponent(sop)}/${encodeURIComponent(scene)}/rename`, {
+    method: 'POST',
+    body: JSON.stringify({ to }),
+  })
+}
+
 export function deleteSop(name: string): Promise<void> {
   return req(`/api/sops/${encodeURIComponent(name)}`, { method: 'DELETE' })
 }
