@@ -72,6 +72,11 @@ pub fn validate_scene(scene: &SceneSpec) -> Vec<String> {
                 "scene `{}` 的资源规则 #{i} 缺少 match（glob 列表不能为空）",
                 scene.name
             ));
+        } else if r.match_.iter().all(|m| m.starts_with('!')) {
+            errs.push(format!(
+                "scene `{}` 的资源规则 #{i} 至少需要一个正向 glob",
+                scene.name
+            ));
         }
     }
 
@@ -498,4 +503,54 @@ fn check_cross_cycle(
 
 fn short(id: &Uuid) -> String {
     id.to_string().chars().take(8).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sop::spec::{ResourceAccess, ResourceMode, ResourceRule};
+
+    fn scene_with(resources: Vec<ResourceRule>) -> SceneSpec {
+        SceneSpec {
+            api_version: 2,
+            name: "s".to_string(),
+            title: None,
+            persona: None,
+            extends: vec![],
+            inherit_only: false,
+            remove: vec![],
+            tools: Default::default(),
+            policies: vec![],
+            resources,
+            resource_default: None,
+            entry: Uuid::nil(),
+            steps: vec![],
+        }
+    }
+
+    fn rule(matches: Vec<&str>) -> ResourceRule {
+        ResourceRule {
+            match_: matches.into_iter().map(str::to_string).collect(),
+            access: vec![ResourceAccess::Update],
+            mode: ResourceMode::Allow,
+            reason: String::new(),
+        }
+    }
+
+    /// 全靠排除 glob 的规则永不命中，在校验期就拦下来。
+    #[test]
+    fn negated_only_match_is_rejected() {
+        let errs = validate_scene(&scene_with(vec![rule(vec!["!doc/**"])]));
+        assert!(
+            errs.iter().any(|e| e.contains("至少需要一个正向 glob")),
+            "应当报错，实际: {errs:?}"
+        );
+    }
+
+    /// 正向 + 排除混着写是合法的。
+    #[test]
+    fn positive_plus_negated_is_fine() {
+        let errs = validate_scene(&scene_with(vec![rule(vec!["doc/**", "!doc/secret/**"])]));
+        assert!(errs.is_empty(), "不该报错: {errs:?}");
+    }
 }

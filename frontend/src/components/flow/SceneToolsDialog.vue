@@ -18,6 +18,8 @@ const props = defineProps<{
   stack?: string[]
   tools?: SceneTool[]
   resources?: SceneResource[]
+  /** 资源规则都没命中时的默认档位。 */
+  resourceDefault?: SceneResource['mode']
 }>()
 
 /** 当前 tab：tools / resources。 */
@@ -118,6 +120,11 @@ const rows = computed(() => {
         <template v-else>
           <div v-if="!resources?.length" class="st-empty">当前场景栈没有资源规则。</div>
           <ElTable v-else :data="resources" class="st-table" max-height="50vh">
+            <ElTableColumn label="#" width="46">
+              <template #default="{ row, $index }">
+                <span class="st-idx">{{ (row.index ?? $index) + 1 }}</span>
+              </template>
+            </ElTableColumn>
             <ElTableColumn label="场景" width="110">
               <template #default="{ row }">
                 <span class="st-scene">{{ row.scene || '未归属' }}</span>
@@ -140,6 +147,9 @@ const rows = computed(() => {
             </ElTableColumn>
             <ElTableColumn prop="reason" label="原因" min-width="180" show-overflow-tooltip />
           </ElTable>
+          <div v-if="resources?.length" class="st-default">
+            自上而下，第一条命中生效；都不命中 → {{ modeLabel(resourceDefault ?? 'ask') }}
+          </div>
         </template>
       </div>
 
@@ -157,6 +167,15 @@ const rows = computed(() => {
 
 .st-empty {
   font-size: 13px;
+  color: var(--ds-text-dim);
+}
+.st-idx {
+  font-family: var(--ds-font-mono, monospace);
+  color: var(--ds-text-dim);
+}
+.st-default {
+  margin-top: 6px;
+  font-size: 12px;
   color: var(--ds-text-dim);
 }
 

@@ -82,9 +82,16 @@ pub struct SceneSpec {
     #[serde(default)]
     pub policies: Vec<String>,
 
-    /// 资源规则（内联定义，见 `ResourceRule`）。继承时叠加（父在前，子在后）。
+    /// 资源规则（内联定义，见 `ResourceRule`）。继承时叠加（**子在前，父在后**）。
     #[serde(default)]
     pub resources: Vec<ResourceRule>,
+
+    /// 资源规则全部未命中时的默认档位。继承 / 栈叠加时上层覆盖；缺省 `ask`。
+    /// 仅当资源规则表非空时才参与裁决；规则表为空则资源层不生效。
+    ///
+    /// 与 `resources` 不同：规则表是「上层排在前面」，默认档位是「上层值为准」。
+    #[serde(default)]
+    pub resource_default: Option<ResourceMode>,
 
     pub entry: Uuid,
 
@@ -226,7 +233,10 @@ pub enum ResourceMode {
 }
 
 impl ResourceMode {
-    /// 取最严：deny > risky > ask > allow。用于多条规则命中时收敛成一条。
+    /// 取最严：deny > risky > ask > allow。
+    ///
+    /// 只用于**同一次调用多个资源命中之间**收敛（一个 hit 被放行不能掩盖
+    /// 另一个 hit 被拒绝）；单个 hit 内部是顺序优先，不走这里。
     pub fn severity(self) -> u8 {
         match self {
             Self::Allow => 0,
@@ -240,12 +250,14 @@ impl ResourceMode {
 /// 场景里的一条资源规则（内联在 `SceneSpec.resources`，不走 `policies/`）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResourceRule {
-    /// glob 列表，匹配资源值（如文件路径）。
+    /// glob 列表，匹配资源值（如文件路径）。以 `!` 开头的为**排除** glob：
+    /// 命中判定 = 至少一个正向 glob 命中 且 没有任何排除 glob 命中。
     #[serde(rename = "match", default)]
     pub match_: Vec<String>,
     /// 只对哪些操作生效。空 = 全部。
     #[serde(default)]
     pub access: Vec<ResourceAccess>,
+    /// 规则**顺序优先**：对某个命中自上而下扫，第一条命中的规则生效。
     pub mode: ResourceMode,
     /// 命中时给人看的原因。
     #[serde(default)]
@@ -318,6 +330,8 @@ pub struct SceneCapability {
     pub tools: IndexMap<String, ToolGrant>,
     /// 直接引用的策略名。
     pub policies: Vec<String>,
-    /// 资源规则（继承叠加，父在前）。
+    /// 资源规则（继承叠加，**子在前**）。
     pub resources: Vec<ResourceRule>,
+    /// 资源规则未命中时的默认档位（上层覆盖下层，见 `SceneSpec.resource_default`）。
+    pub resource_default: Option<ResourceMode>,
 }

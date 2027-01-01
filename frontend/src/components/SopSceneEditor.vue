@@ -121,6 +121,14 @@ const sceneResources = computed<import('@/api/sop').ResourceRule[]>({
   },
 })
 
+/** 资源规则都没命中时的默认档位（v-model 代理到 spec.resource_default）。 */
+const sceneResourceDefault = computed<import('@/api/sop').ResourceMode>({
+  get: () => spec.value?.resource_default ?? 'ask',
+  set: (mode) => {
+    if (spec.value) spec.value.resource_default = mode
+  },
+})
+
 const otherScenes = computed(() =>
   scenes.value.filter((s) => s.name !== sceneName.value).map((s) => s.name),
 )
@@ -332,7 +340,10 @@ async function save(): Promise<void> {
             </el-tab-pane>
 
             <el-tab-pane :label="`资源（${spec?.resources?.length ?? 0}）`" name="resources">
-              <SceneResourcesEditor v-model="sceneResources" />
+              <SceneResourcesEditor
+                v-model="sceneResources"
+                v-model:resource-default="sceneResourceDefault"
+              />
             </el-tab-pane>
           </el-tabs>
         </template>

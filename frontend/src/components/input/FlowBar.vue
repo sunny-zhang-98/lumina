@@ -333,6 +333,7 @@ watch(
       :stack="sceneStack"
       :tools="flow.flowState?.scene_tools ?? []"
       :resources="flow.flowState?.scene_resources ?? []"
+      :resource-default="flow.flowState?.resource_default"
     >
       <template #reference>
         <button

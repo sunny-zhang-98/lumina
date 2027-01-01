@@ -21,6 +21,7 @@ import {
   type SceneMeta,
   type SceneSpec,
   type ResourceRule,
+  type ResourceMode,
 } from '@/api/sop'
 import SceneResourcesEditor from '@/components/SceneResourcesEditor.vue'
 import { confirmSceneCreate } from '@/composables/sceneCreate'
@@ -55,6 +56,8 @@ const form = reactive({
   inherit_only: false,
   /** 场景级资源规则。 */
   resources: [] as ResourceRule[],
+  /** 资源规则全部未命中时的默认档位。 */
+  resource_default: 'ask' as ResourceMode,
 })
 
 /** 当前场景的节点链（完整 step 上下文） */
@@ -83,6 +86,7 @@ function fillForm(spec?: SceneSpec): void {
   form.extends = [...(spec?.extends ?? [])]
   form.inherit_only = spec?.inherit_only ?? false
   form.resources = spec?.resources ? [...spec.resources] : []
+  form.resource_default = spec?.resource_default ?? 'ask'
   steps.value = spec?.steps ? JSON.parse(JSON.stringify(spec.steps)) : []
 }
 
@@ -173,6 +177,7 @@ async function submit(): Promise<void> {
           extends: form.extends,
           inherit_only: form.inherit_only,
           resources: form.resources,
+          resource_default: form.resource_default,
           steps: steps.value,
         },
         null,
@@ -189,6 +194,7 @@ async function submit(): Promise<void> {
         extends: form.extends,
         inherit_only: form.inherit_only,
         resources: form.resources,
+        resource_default: form.resource_default,
       })
       ElMessage.success('已新建场景')
       emit('changed')
@@ -410,7 +416,7 @@ async function removeCurrent(): Promise<void> {
         </div>
 
         <div class="sc-section">
-          <SceneResourcesEditor v-model="form.resources" />
+          <SceneResourcesEditor v-model="form.resources" v-model:resource-default="form.resource_default" />
         </div>
       </div>
     </div>

@@ -22,6 +22,8 @@ export interface NewSceneInput {
   inherit_only?: boolean
   /** 场景级资源规则 */
   resources?: import('@/api/sop').ResourceRule[]
+  /** 资源规则都没命中时的默认档位 */
+  resource_default?: import('@/api/sop').ResourceMode
 }
 
 /** 按输入 PUT 一份空场景。`expectHash` 传 null（新建）。 */
@@ -38,6 +40,7 @@ export async function confirmSceneCreate(sop: string, input: NewSceneInput): Pro
     tools: input.tools ?? {},
     policies: input.policies ?? [],
     resources: input.resources ?? [],
+    resource_default: input.resource_default ?? 'ask',
     entry: NIL_UUID,
     steps: [],
   }

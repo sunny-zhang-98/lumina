@@ -445,6 +445,8 @@ pub struct SopConfig {
     pub global_danger: Vec<crate::agent::policy::Policy>,
     /// 资源规则（场景级，继承叠加后的结果）。
     pub resources: Vec<crate::sop::spec::ResourceRule>,
+    /// 资源规则全部未命中时的默认档位（场景级，继承/栈叠加后上层覆盖）。
+    pub resource_default: crate::sop::spec::ResourceMode,
     /// 工具名 → 该工具声明的资源字段。
     pub tool_resources: std::collections::HashMap<String, Vec<crate::sop::spec::ResourceDecl>>,
     /// 角色绑定的默认模型 ID（可选）

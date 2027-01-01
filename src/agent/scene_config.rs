@@ -145,6 +145,9 @@ pub(crate) fn build_stack(
         tool_policies,
         global_danger,
         resources,
+        resource_default: cap
+            .resource_default
+            .unwrap_or(crate::sop::spec::ResourceMode::Ask),
         tool_resources,
         default_model_id: sop.spec.default_model.clone(),
         meta_tools: sop.spec.meta_tools,

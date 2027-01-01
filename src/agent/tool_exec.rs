@@ -162,7 +162,7 @@ impl<'a> InCall<'a> {
         // 正经路径：白名单 + 策略链。
         //
         // 白名单与策略链都来自 `sop_config`（按当前 scene 合并好了）。
-        let (auto_run, chains, danger, resources, decls) = (
+        let (auto_run, chains, danger, resources, resource_default, decls) = (
             sop_config
                 .as_ref()
                 .and_then(|c| c.auto_run_for(&self.judged_name)),
@@ -178,6 +178,10 @@ impl<'a> InCall<'a> {
                 .as_ref()
                 .map(|c| c.resources.clone())
                 .unwrap_or_default(),
+            sop_config
+                .as_ref()
+                .map(|c| c.resource_default)
+                .unwrap_or(crate::sop::spec::ResourceMode::Ask),
             sop_config
                 .as_ref()
                 .and_then(|c| c.tool_resources.get(&self.judged_name).cloned())
@@ -225,6 +229,7 @@ impl<'a> InCall<'a> {
             &judged_input,
             &resources,
             &decls,
+            resource_default,
         ) {
             crate::agent::policy::Decision::Execute => Verdict::Allow,
             crate::agent::policy::Decision::Deny(reason) => Verdict::Deny(if reason.is_empty() {

@@ -47,8 +47,14 @@ fn resolve_rec(
             out.policies.push(p.clone());
         }
     }
-    // 资源规则：叠加，父在前、子在后（不覆盖、不去重）
-    out.resources.extend(scene.resources.iter().cloned());
+    // 资源规则：叠加，子在前、父在后（不覆盖、不去重）
+    // 顺序优先：排前面的先命中。子场景写在前面 = 子先于父。
+    let mine = scene.resources.clone();
+    out.resources.splice(0..0, mine);
+    // 默认档位：上层覆盖下层
+    if scene.resource_default.is_some() {
+        out.resource_default = scene.resource_default;
+    }
 }
 
 /// 检查从 `name` 出发的继承是否成环；返回环路径（首尾同名）。

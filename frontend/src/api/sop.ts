@@ -34,10 +34,11 @@ export type ResourceMode = 'allow' | 'ask' | 'risky' | 'deny'
 
 /** 场景级资源规则（内联定义，继承时叠加）。 */
 export interface ResourceRule {
-  /** glob 列表，匹配资源值（如文件路径）。 */
+  /** glob 列表，匹配资源值（如文件路径）。`!` 开头是排除项。 */
   match: string[]
   /** 只对哪些操作生效。空 = 全部。 */
   access: ResourceAccess[]
+  /** 规则表**顺序优先**：命中时自上而下第一条生效。 */
   mode: ResourceMode
   reason: string
 }
@@ -58,6 +59,8 @@ export interface SceneSpec {
   policies: string[]
   /** 场景级资源规则（内联，见 ResourceRule）。 */
   resources?: ResourceRule[]
+  /** 资源规则全部未命中时的默认档位；不填按 ask。 */
+  resource_default?: ResourceMode | null
   entry: string
   steps: SceneStep[]
 }

@@ -101,6 +101,7 @@ fn scene_resources(
                 return out;
             };
             out.push(serde_json::json!({
+                "index": idx,
                 "match": r.match_,
                 "access": r.access,
                 "mode": r.mode,
@@ -113,6 +114,7 @@ fn scene_resources(
     // 兜底：万一有规则没归属到（正常不会），仍然输出，scene 为 null。
     while let Some(r) = cap.resources.get(idx) {
         out.push(serde_json::json!({
+            "index": idx,
             "match": r.match_,
             "access": r.access,
             "mode": r.mode,
@@ -122,6 +124,18 @@ fn scene_resources(
         idx += 1;
     }
     out
+}
+
+/// 栈合并后的资源默认档位：规则全部未命中时用这一档。
+/// 栈底先、栈顶后，上层覆盖；都没有就 `ask`。
+fn merged_resource_default(sop: &crate::sop::LoadedSop, stack: &[String]) -> serde_json::Value {
+    let scenes = sop.scenes_map();
+    let cap = crate::sop::scene_stack::merge_scene_stack(stack, &scenes);
+    serde_json::to_value(
+        cap.resource_default
+            .unwrap_or(crate::sop::spec::ResourceMode::Ask),
+    )
+    .unwrap_or(serde_json::Value::Null)
 }
 
 #[derive(Deserialize)]
@@ -261,6 +275,7 @@ pub async fn flow_state(
             "scene_stack": scene_stack,
             "scene_tools": scene_tools(&state, &sop, &scene_stack),
             "scene_resources": scene_resources(&sop, &scene_stack),
+            "resource_default": merged_resource_default(&sop, &scene_stack),
             "current_step": null,
             "choices": [],
             "history": [],
@@ -312,6 +327,7 @@ pub async fn flow_state(
         "scene_stack": scene_stack,
         "scene_tools": scene_tools(&state, &sop, &scene_stack),
         "scene_resources": scene_resources(&sop, &scene_stack),
+        "resource_default": merged_resource_default(&sop, &scene_stack),
         "current_step": step,
         "choices": choices,
         "history": history,

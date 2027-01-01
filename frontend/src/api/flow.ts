@@ -325,6 +325,8 @@ export interface SceneResource {
   reason?: string
   /** 来自栈上哪个场景（null = 未归属）。 */
   scene?: string | null
+  /** 序号（0-based，按最终裁决顺序）。 */
+  index?: number
 }
 
 export interface FlowRuntimeState {
@@ -336,6 +338,8 @@ export interface FlowRuntimeState {
   scene_tools?: SceneTool[]
   /** 栈合并后的资源规则（栈底 → 栈顶叠加，不去重）。 */
   scene_resources?: SceneResource[]
+  /** 资源规则都没命中时的默认档位（栈合并后，上层覆盖）。 */
+  resource_default?: ResourceMode
   /** 当前所在节点。没有 = 会话没绑 SOP 或 SOP 没有起点。 */
   current_step?: {
     id: string

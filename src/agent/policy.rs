@@ -10,8 +10,11 @@
 //!   `tool` 字段匹配当前工具，多条取最严：`deny > risky > safe`。
 //! - `blacklist`：只服务 `auto_run=true` 的工具，**全票 pass 才放行**，任一 deny 询问。
 //! - `whitelist`：只服务 `auto_run=false` 的工具，**任一 pass 就快速放行**，否则询问。
-//! - `resource`（资源规则）：场景内联，按工具声明的资源字段抽值 → glob 匹配 → 四档
-//!   `deny > risky > ask > allow`，与上一层的结论取最严。
+//! - `resource`（资源规则）：场景内联，按工具声明的资源字段抽值 → glob 匹配。
+//!   **顺序优先**：对某个命中自上而下扫规则，第一条命中就生效；都不命中则用
+//!   场景的 `resource_default`（缺省 `ask`）。规则表为空 → 资源层不生效。
+//!   一次调用抽出多个命中时，各命中独立裁决，再按 `deny > risky > ask > allow`
+//!   取最严 —— 防止一个路径放行掩盖另一个路径被拒绝。
 //!
 //! 黑/白名单皆空 → 回退老的 `auto_run` 开关。
 
@@ -57,116 +60,63 @@ pub fn extract_resources(decls: &[ResourceDecl], params: &Value) -> Vec<Resource
     out
 }
 
+/// 用 `globset` 编译一条 glob（`*` 不跨 `/`、`**` 跨目录）。
+fn compile_glob(pat: &str) -> Option<globset::GlobMatcher> {
+    globset::GlobBuilder::new(pat)
+        .literal_separator(true)
+        .build()
+        .ok()
+        .map(|g| g.compile_matcher())
+}
+
 /// 一条资源规则是否命中某个 hit。
 ///
 /// `access` 为空 = 该种类的全部操作；否则要求 hit.access 在列表里。
-/// `match_` 用 glob（`*` 不跨 `/`，`**` 跨目录），任意一条命中即算。
+/// `match_` 用 glob（`*` 不跨 `/`，`**` 跨目录）：无 `!` 前缀的为正向 glob，
+/// 有 `!` 前缀的为排除 glob。判定 = 至少一个正向命中 **且** 无排除命中。
+/// 全是排除 glob 的规则永不命中。
 fn rule_matches(rule: &ResourceRule, hit: &ResourceHit) -> bool {
     if !rule.access.is_empty() && !rule.access.contains(&hit.access) {
         return false;
     }
-    rule.match_
-        .iter()
-        .any(|pat| glob_match(pat, &hit.value))
-}
-
-/// 极简 glob：`**` 跨目录、`*` 不跨 `/`、`?` 单字符、`[...]` 字符类。
-///
-/// 手写是为了零依赖（`globset` 没在 Cargo.toml 里）。行为与常见 glob 一致：
-/// `doc/**` 匹配 `doc/a.md` 与 `doc/x/y.md`，`doc/*.md` 不匹配 `doc/x/y.md`。
-fn glob_match(pat: &str, text: &str) -> bool {
-    let p: Vec<char> = pat.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    // 记忆化：dp[i][j] = pat[i..] 是否匹配 text[j..]
-    let mut memo = vec![vec![None::<bool>; t.len() + 1]; p.len() + 1];
-    fn go(
-        i: usize,
-        j: usize,
-        p: &[char],
-        t: &[char],
-        memo: &mut Vec<Vec<Option<bool>>>,
-    ) -> bool {
-        if let Some(v) = memo[i][j] {
-            return v;
+    let mut positive = false;
+    for pat in &rule.match_ {
+        if let Some(neg) = pat.strip_prefix('!') {
+            if compile_glob(neg).is_some_and(|g| g.is_match(&hit.value)) {
+                return false;
+            }
+        } else if compile_glob(pat).is_some_and(|g| g.is_match(&hit.value)) {
+            positive = true;
         }
-        let res = if i == p.len() {
-            j == t.len()
-        } else if p[i] == '*' && i + 1 < p.len() && p[i + 1] == '*' {
-            // `**`：可以跨 `/`，匹配任意字符序列（含空）
-            // 跳过 `**` 本身，或吃掉一个字符继续（但 `/**` 的边界语义见下）
-            let mut ok = go(i + 2, j, p, t, memo);
-            if !ok && j < t.len() {
-                ok = go(i, j + 1, p, t, memo);
-            }
-            ok
-        } else if p[i] == '*' {
-            // `*`：不跨 `/`
-            let mut ok = go(i + 1, j, p, t, memo);
-            if !ok && j < t.len() && t[j] != '/' {
-                ok = go(i, j + 1, p, t, memo);
-            }
-            ok
-        } else if p[i] == '?' {
-            j < t.len() && t[j] != '/' && go(i + 1, j + 1, p, t, memo)
-        } else if p[i] == '[' {
-            // 字符类：[abc] / [!abc]
-            let negate = i + 1 < p.len() && (p[i + 1] == '!' || p[i + 1] == '^');
-            let start = i + 1 + usize::from(negate);
-            let mut k = start;
-            let mut matched = false;
-            let mut hit_end = false;
-            while k < p.len() && p[k] != ']' {
-                // 支持 a-z 区间
-                if k + 2 < p.len() && p[k + 1] == '-' && p[k + 2] != ']' {
-                    let (lo, hi) = (p[k], p[k + 2]);
-                    if j < t.len() && t[j] >= lo && t[j] <= hi {
-                        matched = true;
-                    }
-                    k += 3;
-                } else {
-                    if j < t.len() && t[j] == p[k] {
-                        matched = true;
-                    }
-                    k += 1;
-                }
-            }
-            if k < p.len() && p[k] == ']' {
-                hit_end = true;
-            }
-            if !hit_end {
-                // 没闭合：当成普通字符 `[`
-                j < t.len() && t[j] == '[' && go(i + 1, j + 1, p, t, memo)
-            } else {
-                (matched != negate && j < t.len()) && go(k + 1, j + 1, p, t, memo)
-            }
-        } else {
-            j < t.len() && t[j] == p[i] && go(i + 1, j + 1, p, t, memo)
-        };
-        memo[i][j] = Some(res);
-        res
     }
-    go(0, 0, &p, &t, &mut memo)
+    positive
 }
 
-/// 对每条 hit 跑一遍资源规则，取最严的 mode。
+/// 对一次调用的所有资源命中做裁决。
 ///
-/// 返回 `None` = 没有规则命中（等价 allow）。
+/// - `rules` 为空 → `None`（资源层不生效，等价不限制）。
+/// - 每个命中：顺序扫规则，**第一条命中就生效**；都不命中 → `default_mode`。
+/// - 跨命中取 `severity()` 最大者。
 pub fn resource_decision(
     rules: &[ResourceRule],
     hits: &[ResourceHit],
+    default_mode: ResourceMode,
 ) -> Option<(ResourceMode, String)> {
+    if rules.is_empty() {
+        return None;
+    }
     let mut best: Option<(ResourceMode, String)> = None;
     for hit in hits {
-        for rule in rules {
-            if !rule_matches(rule, hit) {
-                continue;
-            }
-            let better = best
-                .as_ref()
-                .is_none_or(|(m, _)| rule.mode.severity() > m.severity());
-            if better {
-                best = Some((rule.mode, rule.reason.clone()));
-            }
+        let decided = rules
+            .iter()
+            .find(|r| rule_matches(r, hit))
+            .map(|r| (r.mode, r.reason.clone()))
+            .unwrap_or((default_mode, String::new()));
+        let better = best
+            .as_ref()
+            .is_none_or(|(m, _)| decided.0.severity() > m.severity());
+        if better {
+            best = Some(decided);
         }
     }
     best
@@ -296,10 +246,10 @@ pub fn evaluate(
     auto_run: bool,
     params: &Value,
 ) -> Decision {
-    evaluate_with_resources(chains, danger_rules, tool, auto_run, params, &[], &[])
+    evaluate_with_resources(chains, danger_rules, tool, auto_run, params, &[], &[], ResourceMode::Ask)
 }
 
-/// 同 `evaluate`，额外带上场景资源规则与工具资源声明。
+/// 同 `evaluate`，额外带上场景资源规则、工具资源声明、资源默认档位。
 pub fn evaluate_with_resources(
     chains: &Chains,
     danger_rules: &[Policy],
@@ -308,6 +258,7 @@ pub fn evaluate_with_resources(
     params: &Value,
     resources: &[ResourceRule],
     decls: &[ResourceDecl],
+    resource_default: ResourceMode,
 ) -> Decision {
     // 1. danger：全局规则（无需工具绑定），按策略自身的 tool 匹配，多条取最严
     //    `deny > risky > safe`。空原因用策略名兜底，让用户知道是哪条规则拦的。
@@ -341,8 +292,8 @@ pub fn evaluate_with_resources(
         whitelist_decision(&rules, params)
     };
 
-    // 2.5 资源规则：抽出命中 → 匹配 → 取最严，折成一个 Decision。
-    let res = match resource_decision(resources, &extract_resources(decls, params)) {
+    // 2.5 资源规则：抽出命中 → 顺序优先裁决（都不命中用默认档位）→ 折成一个 Decision。
+    let res = match resource_decision(resources, &extract_resources(decls, params), resource_default) {
         None | Some((ResourceMode::Allow, _)) => None,
         Some((ResourceMode::Ask, r)) => Some(Decision::AskUser {
             reason: if r.is_empty() { ASK_DEFAULT.to_string() } else { r },
@@ -385,379 +336,6 @@ pub fn evaluate_with_resources(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
+#[path = "policy/tests.rs"]
+mod tests;
 
-    fn danger(name: &str, tool: &str, script: &str) -> Policy {
-        Policy {
-            name: name.to_string(),
-            tool: tool.to_string(),
-            kind: "danger".to_string(),
-            script: script.to_string(),
-        }
-    }
-
-    const RISKY_RM: &str = r#"function check(p)
-  if type(p.command) == "string" and string.find(p.command, "^%s*rm%s") then
-    return "risky: 递归删除"
-  end
-  return "safe"
-end"#;
-
-    // 测什么：danger 命中 + auto_run=true + 无黑名单（Execute），应当被升级成危险询问。
-    // 期望：不能直接放行 —— 这是「危险检测产生控制」的核心不变量。
-    #[test]
-    fn danger_upgrades_execute_to_ask() {
-        let rules = vec![danger("rm", "fs.run_command", RISKY_RM)];
-        let d = evaluate(
-            &Chains::default(),
-            &rules,
-            "fs.run_command",
-            true,
-            &json!({"command":"rm -rf /"}),
-        );
-        assert!(
-            matches!(d, Decision::AskUser { danger: true, .. }),
-            "应当升级为危险询问，实际: {d:?}"
-        );
-
-        // 同一份规则，安全参数不该被问
-        let d = evaluate(
-            &Chains::default(),
-            &rules,
-            "fs.run_command",
-            true,
-            &json!({"command":"ls"}),
-        );
-        assert_eq!(d, Decision::Execute);
-    }
-
-    // 测什么：策略声明的 tool 与当前工具不同。
-    // 期望：不参与裁决（按策略自身 tool 匹配）。
-    #[test]
-    fn danger_of_other_tool_is_ignored() {
-        let rules = vec![danger("rm", "fs.edit_file", RISKY_RM)];
-        let d = evaluate(
-            &Chains::default(),
-            &rules,
-            "fs.run_command",
-            true,
-            &json!({"command":"rm -rf /"}),
-        );
-        assert_eq!(d, Decision::Execute);
-    }
-
-    // ── 黑白名单：只产 Execute / AskUser，不产 Deny ──────────────────────
-
-    const PASS: &str = r#"function check(p) return "pass" end"#;
-    const DENY: &str = r#"function check(p) return "deny: 不在白名单" end"#;
-
-    fn guard(name: &str, tool: &str, script: &str) -> Policy {
-        Policy {
-            name: name.to_string(),
-            tool: tool.to_string(),
-            kind: "blacklist".to_string(),
-            script: script.to_string(),
-        }
-    }
-
-    fn chains(blacklist: Vec<Policy>, whitelist: Vec<Policy>) -> Chains {
-        Chains {
-            blacklist,
-            whitelist,
-        }
-    }
-
-    /// 黑名单：全票 pass 才放行（空的也放行，等于「没有额外限制」）。
-    #[test]
-    fn blacklist_all_pass_executes() {
-        let c = chains(vec![guard("a", "fs.write_file", PASS)], vec![]);
-        assert_eq!(
-            evaluate(&c, &[], "fs.write_file", true, &json!({})),
-            Decision::Execute
-        );
-        let empty = Chains::default();
-        assert_eq!(
-            evaluate(&empty, &[], "fs.write_file", true, &json!({})),
-            Decision::Execute
-        );
-    }
-
-    /// 黑名单：任一 deny → 转人工（**不是拒绝**），取第一个 deny 的原因。
-    #[test]
-    fn blacklist_any_deny_asks_with_first_reason() {
-        let c = chains(
-            vec![
-                guard("a", "fs.write_file", DENY),
-                guard("b", "fs.write_file", r#"function check(p) return "deny: 第二条" end"#),
-            ],
-            vec![],
-        );
-        assert_eq!(
-            evaluate(&c, &[], "fs.write_file", true, &json!({})),
-            Decision::AskUser {
-                reason: "不在白名单".to_string(),
-                danger: false
-            }
-        );
-    }
-
-    /// 白名单：任一 pass 就放行，其余规则（哪怕 deny）不干扰。
-    #[test]
-    fn whitelist_any_pass_executes() {
-        let c = chains(
-            vec![],
-            vec![
-                guard("a", "fs.write_file", DENY),
-                guard("b", "fs.write_file", PASS),
-            ],
-        );
-        assert_eq!(
-            evaluate(&c, &[], "fs.write_file", false, &json!({})),
-            Decision::Execute
-        );
-    }
-
-    /// 白名单：全 deny → 询问（取第一个 deny 的原因）；无规则 → 询问「需确认」。
-    #[test]
-    fn whitelist_all_deny_or_empty_asks() {
-        let c = chains(
-            vec![],
-            vec![
-                guard("a", "fs.write_file", DENY),
-                guard("b", "fs.write_file", r#"function check(p) return "deny: 第二条" end"#),
-            ],
-        );
-        assert_eq!(
-            evaluate(&c, &[], "fs.write_file", false, &json!({})),
-            Decision::AskUser {
-                reason: "不在白名单".to_string(),
-                danger: false
-            }
-        );
-
-        let c = chains(vec![], vec![]);
-        assert_eq!(
-            evaluate(&c, &[], "fs.write_file", false, &json!({})),
-            Decision::AskUser {
-                reason: "需确认".to_string(),
-                danger: false
-            }
-        );
-    }
-
-    // ── danger：唯一的拒绝来源 ────────────────────────────────────────────
-
-    const DENY_DELETE: &str = r#"function check(p) return "deny: 不许删库" end"#;
-
-    /// danger deny **压过 whitelist 的 pass** —— 拒绝只来自 danger，且优先于一切。
-    #[test]
-    fn danger_deny_overrides_whitelist_pass() {
-        let c = chains(vec![], vec![guard("a", "fs.write_file", PASS)]);
-        let rules = vec![danger("no-delete", "fs.write_file", DENY_DELETE)];
-        assert_eq!(
-            evaluate(&c, &rules, "fs.write_file", false, &json!({})),
-            Decision::Deny("不许删库".to_string())
-        );
-    }
-
-    /// danger 多条取最严：deny 压 risky，参数顺序无关。
-    #[test]
-    fn danger_multiple_rules_take_the_severest() {
-        let risky = danger("rm", "fs.run_command", RISKY_RM);
-        let deny = danger("no-delete", "fs.run_command", DENY_DELETE);
-        let params = json!({"command": "rm -rf /"});
-
-        for rules in [vec![risky.clone(), deny.clone()], vec![deny.clone(), risky.clone()]] {
-            assert!(
-                matches!(
-                    evaluate(&Chains::default(), &rules, "fs.run_command", true, &params),
-                    Decision::Deny(_)
-                ),
-                "deny 应当压过 risky"
-            );
-        }
-    }
-
-    /// danger risky 与黑名单的询问合并成一条危险询问（原因相加、标 danger）。
-    #[test]
-    fn danger_risky_merges_with_guard_ask() {
-        let c = chains(vec![guard("a", "fs.run_command", DENY)], vec![]);
-        let rules = vec![danger("rm", "fs.run_command", RISKY_RM)];
-        let d = evaluate(
-            &c,
-            &rules,
-            "fs.run_command",
-            true,
-            &json!({"command": "rm -rf /"}),
-        );
-        match d {
-            Decision::AskUser { reason, danger } => {
-                assert!(danger, "必须标成危险询问");
-                assert!(reason.contains("递归删除"), "要带 danger 的原因: {reason}");
-                assert!(reason.contains("不在白名单"), "要带 guard 的原因: {reason}");
-            }
-            other => panic!("应当合并为危险询问，实际: {other:?}"),
-        }
-    }
-
-    /// guard 返回 `ask`（老脚本）→ 归 deny → 询问，不会更宽松。
-    #[test]
-    fn legacy_guard_ask_degrades_to_question() {
-        let c = chains(
-            vec![guard("a", "fs.write_file", r#"function check(p) return "ask" end"#)],
-            vec![],
-        );
-        assert!(matches!(
-            evaluate(&c, &[], "fs.write_file", true, &json!({})),
-            Decision::AskUser { danger: false, .. }
-        ));
-    }
-
-    // ── 资源规则 ──────────────────────────────────────────────────────────
-
-    use crate::sop::spec::{ResourceAccess, ResourceDecl, ResourceMode, ResourceRule};
-
-    fn decl(param: &str, access: ResourceAccess) -> ResourceDecl {
-        ResourceDecl {
-            param: param.to_string(),
-            kind: "path".to_string(),
-            access,
-        }
-    }
-
-    fn rule(matches: &[&str], access: &[ResourceAccess], mode: ResourceMode) -> ResourceRule {
-        ResourceRule {
-            match_: matches.iter().map(|s| s.to_string()).collect(),
-            access: access.to_vec(),
-            mode,
-            reason: String::new(),
-        }
-    }
-
-    #[test]
-    fn glob_semantics() {
-        assert!(glob_match("doc/**", "doc/a.md"));
-        assert!(glob_match("doc/**", "doc/x/y.md"));
-        assert!(!glob_match("doc/*.md", "doc/x/y.md"));
-        assert!(glob_match("doc/*.md", "doc/a.md"));
-        assert!(glob_match("**/*.env", "a/b/.env"));
-        assert!(glob_match("**/*.env", ".env"));
-        assert!(!glob_match("doc/**", "docs/a.md"));
-    }
-
-    #[test]
-    fn extract_resources_from_nested_param() {
-        let decls = vec![decl("path", ResourceAccess::Update)];
-        let hits = extract_resources(&decls, &json!({"path": "doc/a.md"}));
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].value, "doc/a.md");
-
-        // 嵌套 a.b
-        let decls = vec![decl("a.b", ResourceAccess::Read)];
-        let hits = extract_resources(&decls, &json!({"a": {"b": "x"}}));
-        assert_eq!(hits[0].value, "x");
-
-        // 缺失 / 非字符串 → 不产生 hit
-        assert!(extract_resources(&decls, &json!({"a": {"b": 1}})).is_empty());
-        assert!(extract_resources(&decls, &json!({})).is_empty());
-    }
-
-    /// 资源规则 deny → 直接拒绝（第二个拒绝来源）。
-    #[test]
-    fn resource_deny_is_a_denial() {
-        let r = vec![rule(&["doc/**"], &[ResourceAccess::Update], ResourceMode::Deny)];
-        let d = vec![decl("path", ResourceAccess::Update)];
-        let got = evaluate_with_resources(
-            &Chains::default(),
-            &[],
-            "fs.write_file",
-            true,
-            &json!({"path": "doc/a.md"}),
-            &r,
-            &d,
-        );
-        assert!(matches!(got, Decision::Deny(_)));
-    }
-
-    /// 资源规则 ask / risky 只产询问（risky 标 danger）。
-    #[test]
-    fn resource_ask_and_risky_are_questions() {
-        let d = vec![decl("path", ResourceAccess::Update)];
-        let ask = vec![rule(&["doc/**"], &[], ResourceMode::Ask)];
-        let got = evaluate_with_resources(
-            &Chains::default(),
-            &[],
-            "fs.write_file",
-            true,
-            &json!({"path": "doc/a.md"}),
-            &ask,
-            &d,
-        );
-        assert!(matches!(got, Decision::AskUser { danger: false, .. }));
-
-        let risky = vec![rule(&["doc/**"], &[], ResourceMode::Risky)];
-        let got = evaluate_with_resources(
-            &Chains::default(),
-            &[],
-            "fs.write_file",
-            true,
-            &json!({"path": "doc/a.md"}),
-            &risky,
-            &d,
-        );
-        assert!(matches!(got, Decision::AskUser { danger: true, .. }));
-    }
-
-    /// access 过滤：读操作不命中「只禁写」的规则。
-    #[test]
-    fn resource_access_filters() {
-        let r = vec![rule(&["doc/**"], &[ResourceAccess::Update], ResourceMode::Deny)];
-        let d = vec![decl("path", ResourceAccess::Read)];
-        let got = evaluate_with_resources(
-            &Chains::default(),
-            &[],
-            "fs.read_file",
-            true,
-            &json!({"path": "doc/a.md"}),
-            &r,
-            &d,
-        );
-        assert_eq!(got, Decision::Execute);
-    }
-
-    /// 无资源声明 → 规则不生效。
-    #[test]
-    fn no_decls_no_resource_hit() {
-        let r = vec![rule(&["doc/**"], &[], ResourceMode::Deny)];
-        let got = evaluate_with_resources(
-            &Chains::default(),
-            &[],
-            "fs.write_file",
-            true,
-            &json!({"path": "doc/a.md"}),
-            &r,
-            &[],
-        );
-        assert_eq!(got, Decision::Execute);
-    }
-
-    /// 资源 deny 与 danger risky 取最严 → deny。
-    #[test]
-    fn resource_deny_beats_danger_risky() {
-        let r = vec![rule(&["doc/**"], &[], ResourceMode::Deny)];
-        let d = vec![decl("path", ResourceAccess::Update)];
-        let danger_rules = vec![danger("rm", "fs.run_command", RISKY_RM)];
-        let got = evaluate_with_resources(
-            &Chains::default(),
-            &danger_rules,
-            "fs.run_command",
-            true,
-            &json!({"command": "rm -rf /", "path": "doc/a.md"}),
-            &r,
-            &d,
-        );
-        assert!(matches!(got, Decision::Deny(_)), "实际: {got:?}");
-    }
-}

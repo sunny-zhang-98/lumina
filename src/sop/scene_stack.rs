@@ -30,8 +30,13 @@ pub fn merge_scene_stack(
                 out.policies.push(p);
             }
         }
-        // 资源规则：栈底在前、栈顶在后，叠加
-        out.resources.extend(cap.resources);
+        // 资源规则：栈顶在前、栈底在后（顺序优先 → 栈顶先命中）
+        let mine = cap.resources;
+        out.resources.splice(0..0, mine);
+        // 默认档位：栈底先、栈顶后，上层覆盖
+        if cap.resource_default.is_some() {
+            out.resource_default = cap.resource_default;
+        }
     }
     out
 }
@@ -63,6 +68,7 @@ mod tests {
                 .collect::<IndexMap<_, _>>(),
             policies: vec![],
             resources: vec![],
+            resource_default: None,
             entry: Uuid::nil(),
             steps: vec![],
             inherit_only: false,
@@ -93,5 +99,27 @@ mod tests {
         // 上层覆盖
         assert_eq!(cap.tools["t2"].auto_run, true);
         assert_eq!(cap.tools["t3"].auto_run, true);
+    }
+
+    /// `resource_default` 栈底先、栈顶后，上层覆盖；没配就是 `None`。
+    #[test]
+    fn stack_resource_default_top_wins() {
+        use crate::sop::spec::ResourceMode;
+
+        let mut scenes = HashMap::new();
+        let mut a = scene("a", &[], vec![]);
+        a.resource_default = Some(ResourceMode::Allow);
+        let mut b = scene("b", &[], vec![]);
+        b.resource_default = Some(ResourceMode::Ask);
+        let c = scene("c", &[], vec![]); // 不配 → 不覆盖
+        scenes.insert("a".to_string(), a);
+        scenes.insert("b".to_string(), b);
+        scenes.insert("c".to_string(), c);
+
+        let cap = merge_scene_stack(
+            &["a".to_string(), "b".to_string(), "c".to_string()],
+            &scenes,
+        );
+        assert_eq!(cap.resource_default, Some(ResourceMode::Ask));
     }
 }
