@@ -243,6 +243,8 @@ async function applyBulk(action: MessageAction | null): Promise<void> {
   try {
     await setMessageActions(ids, action)
     await refreshNav()
+    // 标记改了，上下文视图跟着变 —— 顶部「上下文」读数要同步刷新。
+    void session.refreshContextTokens()
   } catch (e) {
     console.error('Failed to set message actions:', e)
   }
