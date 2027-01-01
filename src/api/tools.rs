@@ -8,7 +8,10 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
+use std::sync::{LazyLock, Mutex};
 use uuid::Uuid;
+use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 fn bad(msg: &str) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, msg.to_string())
@@ -41,11 +44,24 @@ fn suggestion_of(t: std::sync::Arc<dyn crate::tools::Tool>, params: Value, use_c
     })
 }
 
-/// 关键字命中：空关键字全过，否则**只**匹配英文工具名（`:` 面板要打英文，
-/// 中文拼音难打，所以中文名不参与匹配、只做展示）。
-fn hit(kw: &str, name: &str) -> bool {
-    kw.is_empty() || name.to_lowercase().contains(kw)
+/// 工具候选的模糊匹配（fzf 那套 Smith-Waterman 打分，见 `nucleo-matcher`）。
+///
+/// 空关键字全过（返回 0），否则**只**匹配英文工具名（`:` 面板要打英文，
+/// 中文拼音难打，所以中文名不参与匹配、只做展示）。命中的分数越大越靠前，
+/// `None` = 不匹配。
+fn match_score(kw: &str, name: &str) -> Option<i64> {
+    if kw.is_empty() {
+        return Some(0);
+    }
+    let pattern = Pattern::parse(kw, CaseMatching::Ignore, Normalization::Smart);
+    let mut buf = Vec::new();
+    let haystack = Utf32Str::new(name, &mut buf);
+    let mut matcher = MATCHER.lock().unwrap_or_else(|e| e.into_inner());
+    pattern.score(haystack, &mut matcher).map(i64::from)
 }
+
+/// 全局唯一的 matcher：构造一次、复用内部 scratch buffer。
+static MATCHER: LazyLock<Mutex<Matcher>> = LazyLock::new(|| Mutex::new(Matcher::new(Config::DEFAULT)));
 
 /// GET /api/tools
 pub(crate) async fn list_tools(State(state): State<Arc<AppState>>) -> Json<Vec<serde_json::Value>> {
@@ -176,15 +192,16 @@ pub(crate) async fn suggest_tools(
     let limit = q.limit.unwrap_or(10).min(200);
     let kw = q.q.trim().to_lowercase();
 
-    let mut items: Vec<Value> = Vec::new();
+    let mut items: Vec<(i64, Value)> = Vec::new();
     // 已返回的 `(内部工具名, 参数文本)`，三种来源共用一套去重。
     let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
 
     let step_id = q.step_id.as_deref().and_then(|s| Uuid::parse_str(s).ok());
 
     fn push(
-        items: &mut Vec<Value>,
+        items: &mut Vec<(i64, Value)>,
         seen: &mut std::collections::HashSet<(String, String)>,
+        score: i64,
         t: std::sync::Arc<dyn crate::tools::Tool>,
         params: Value,
         use_count: i64,
@@ -192,7 +209,7 @@ pub(crate) async fn suggest_tools(
     ) {
         let key = (t.def().name.clone(), params.to_string());
         if seen.insert(key) {
-            items.push(suggestion_of(t, params, use_count, from_history));
+            items.push((score, suggestion_of(t, params, use_count, from_history)));
         }
     }
 
@@ -220,8 +237,8 @@ pub(crate) async fn suggest_tools(
         // `config.tool` / `config.params`。别的节点上用过什么，那是别人的事。
         if let Some((tool, params)) = node_tool_of(&state, step_id) {
             if let Some(t) = state.registry.get(&tool) {
-                if hit(&kw, &tools::to_api_name(&tool)) {
-                    push(&mut items, &mut seen, t, params, 0, false);
+                if let Some(score) = match_score(&kw, &tools::to_api_name(&tool)) {
+                    push(&mut items, &mut seen, score, t, params, 0, false);
                 }
             }
         }
@@ -249,23 +266,29 @@ pub(crate) async fn suggest_tools(
             let Some(t) = state.registry.get(&internal) else {
                 continue;
             };
-            if !hit(&kw, &tools::to_api_name(&internal)) {
+            let Some(score) = match_score(&kw, &tools::to_api_name(&internal)) else {
                 continue;
-            }
-            push(&mut items, &mut seen, t, u.params, u.use_count, true);
+            };
+            push(&mut items, &mut seen, score, t, u.params, u.use_count, true);
         }
     }
 
-    // 按使用次数降序（来源 1 的 use_count 恒 0 —— 它还没被调过，停在最后是合理的）。
-    items.sort_by(|a, b| {
-        let ca = a["use_count"].as_i64().unwrap_or(0);
-        let cb = b["use_count"].as_i64().unwrap_or(0);
-        cb.cmp(&ca).then_with(|| {
-            a["tool"]
-                .as_str()
-                .unwrap_or("")
-                .cmp(b["tool"].as_str().unwrap_or(""))
-        })
+    // 模糊匹配分数降序优先；同分按使用次数降序（来源 1 的 use_count 恒 0 ——
+    // 它还没被调过，停在最后是合理的），再按工具名字典序。
+    // kw 为空时 match_score 全给 0，等价于原来「只按使用次数」的排序。
+    items.sort_by(|(sa, a), (sb, b)| {
+        sb.cmp(sa)
+            .then_with(|| {
+                let ca = a["use_count"].as_i64().unwrap_or(0);
+                let cb = b["use_count"].as_i64().unwrap_or(0);
+                cb.cmp(&ca)
+            })
+            .then_with(|| {
+                a["tool"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["tool"].as_str().unwrap_or(""))
+            })
     });
 
     // ── 补位：不全的话用全量工具列表填满 ──
@@ -281,12 +304,52 @@ pub(crate) async fn suggest_tools(
         let Some(t) = state.registry.get(&name) else {
             continue;
         };
-        if !hit(&kw, &tools::to_api_name(&name)) {
+        let Some(score) = match_score(&kw, &tools::to_api_name(&name)) else {
             continue;
-        }
-        push(&mut items, &mut seen, t, serde_json::json!({}), 0, true);
+        };
+        push(&mut items, &mut seen, score, t, serde_json::json!({}), 0, true);
     }
 
     items.truncate(limit);
-    Json(Value::Array(items))
+    Json(Value::Array(items.into_iter().map(|(_, v)| v).collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::match_score;
+
+    #[test]
+    fn empty_keyword_matches_all_with_zero_score() {
+        assert_eq!(match_score("", "fs_read_file"), Some(0));
+    }
+
+    #[test]
+    fn underscore_optional() {
+        // `readfile` 也要能命中 `fs_read_file`
+        assert!(match_score("readfile", "fs_read_file").is_some());
+        assert!(match_score("read_file", "fs_read_file").is_some());
+    }
+
+    #[test]
+    fn subsequence_matches() {
+        // fzf 式模糊匹配：`rf` 也能命中 `read_file`
+        assert!(match_score("rf", "read_file").is_some());
+    }
+
+    #[test]
+    fn case_insensitive() {
+        assert!(match_score("FS", "fs_read_file").is_some());
+    }
+
+    #[test]
+    fn unrelated_is_none() {
+        assert_eq!(match_score("zzz", "fs_read_file"), None);
+    }
+
+    #[test]
+    fn closer_match_scores_higher() {
+        let a = match_score("read", "read_file").unwrap();
+        let b = match_score("read", "fs_read_file").unwrap();
+        assert!(a > b, "前缀命中应高于中间命中: {a} <= {b}");
+    }
 }

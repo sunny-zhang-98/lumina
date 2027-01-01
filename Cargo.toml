@@ -51,6 +51,8 @@ tracing = "0.1"
 notify = "6"
 # 启动后自动打开浏览器（LUMINA_OPEN_BROWSER=0 关闭；容器里默认关）
 open = "5"
+# 工具候选模糊匹配（fzf 那套 Smith-Waterman 打分），`:` 面板按输入排序
+nucleo-matcher = "0.3"
 
 # 体积优化：把 30M 的二进制压到 15M 量级。
 # 前四条只影响编译耗时或调试体验，不影响运行；
