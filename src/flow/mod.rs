@@ -414,23 +414,11 @@ impl SessionLive {
         if scene.spec.steps.iter().all(|s| s.id != target.node) {
             return Err(format!("目标节点不存在: {}", target.node));
         }
-        self.commit_position(target.node).await?;
-        // 按出口记下的 op 重放栈：(push / replace / reset, target.scene)。
-        let op = entry.and_then(|n| parse_op(n.op.as_deref()));
-        if let Some(op) = op {
-            self.ensure_scene_stack().await;
-            let mut stack = self.scene_stack();
-            match op {
-                SceneOp::Push => stack.push(target.scene.clone()),
-                SceneOp::Replace => match stack.last_mut() {
-                    Some(top) => *top = target.scene.clone(),
-                    None => stack.push(target.scene.clone()),
-                },
-                SceneOp::Reset => stack = vec![target.scene.clone()],
-                _ => {}
-            }
-            self.set_scene_stack(stack);
+        // 按出口记下的 op 重放栈，统一走 scene_op（写 scene 记录 + 定位到 entry + 播报 + drive）。
+        if let Some(op) = entry.and_then(|n| parse_op(n.op.as_deref())) {
+            return self.scene_op(op, Some(&target.scene)).await;
         }
+        self.commit_position(target.node).await?;
         self.drive(None).await
     }
 
