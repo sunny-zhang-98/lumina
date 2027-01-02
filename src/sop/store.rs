@@ -289,14 +289,26 @@ pub fn remove_scene(root: &Path, sop_name: &str, scene_name: &str) -> Result<(),
         ]));
     }
     scenes.shift_remove(scene_name);
-    let tools = read_all_tools(root, sop_name)?;
-    let policies = read_all_policies(root, sop_name)?;
-    full_check(&scenes, &tools, &policies)?;
 
-    let yaml = root
-        .join(sop_name)
-        .join("scenes")
-        .join(format!("{scene_name}.yaml"));
+    // 只做一件事：清掉其他 scene 里指向它的 next 引用；不做任何校验。
+    let scenes_dir = root.join(sop_name).join("scenes");
+    for (name, scene) in scenes.iter_mut() {
+        let mut changed = false;
+        for step in scene.steps.iter_mut() {
+            let before = step.next.len();
+            step.next.retain(|n| n.scene.as_deref() != Some(scene_name));
+            if step.next.len() != before {
+                changed = true;
+            }
+        }
+        if changed {
+            let text = serde_yaml::to_string(scene)
+                .map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
+            write_atomic(&scenes_dir.join(format!("{name}.yaml")), &text)?;
+        }
+    }
+
+    let yaml = scenes_dir.join(format!("{scene_name}.yaml"));
     std::fs::remove_file(&yaml).map_err(|e| StoreError::Other(format!("删文件失败: {e}")))
 }
 
