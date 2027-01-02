@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import type { Branch } from '@/api/chat'
 
 /**
@@ -20,114 +19,33 @@ const emit = defineEmits<{
   switch: [branchId: string | null]
 }>()
 
-const open = ref(false)
-
 function pick(id: string | null): void {
   emit('switch', id)
-  open.value = false
 }
+
 </script>
 
 <template>
-  <div class="branch-switcher">
-    <button
-      class="branch-chip"
-      :class="{ active: open }"
-      title="切换对话分支"
-      @click="open = !open"
-    >
+  <el-dropdown trigger="click" @command="pick">
+    <el-button link size="small" title="切换对话分支">
       ⑂ {{ activeBranchId ? (branchLabels[activeBranchId] ?? '分支') : '主分支' }}
-      <span v-if="branches.length" class="branch-count">{{ branches.length + 1 }}</span>
-    </button>
-
-    <div v-if="open" class="branch-panel">
-      <button
-        class="branch-item"
-        :class="{ active: activeBranchId === null }"
-        @click="pick(null)"
-      >主分支</button>
-      <button
-        v-for="b in branches"
-        :key="b.id"
-        class="branch-item"
-        :class="{ active: activeBranchId === b.id }"
-        @click="pick(b.id)"
-      >{{ branchLabels[b.id] ?? b.id.slice(0, 8) }}</button>
-      <div v-if="branches.length === 0" class="branch-empty">
-        还没有分叉。在任意消息上点「⤴ 分叉」开一条新线。
-      </div>
-    </div>
-  </div>
+    </el-button>
+    <template #dropdown>
+      <el-dropdown-menu>
+        <el-dropdown-item
+          :command="null"
+          :disabled="activeBranchId === null"
+        >主分支</el-dropdown-item>
+        <el-dropdown-item
+          v-for="b in branches"
+          :key="b.id"
+          :command="b.id"
+          :disabled="activeBranchId === b.id"
+        >{{ branchLabels[b.id] ?? b.id.slice(0, 8) }}</el-dropdown-item>
+        <el-dropdown-item v-if="branches.length === 0" disabled>
+          还没有分叉。在任意消息上点「⤴ 分叉」开一条新线。
+        </el-dropdown-item>
+      </el-dropdown-menu>
+    </template>
+  </el-dropdown>
 </template>
-
-<style scoped>
-.branch-switcher { position: relative; }
-
-.branch-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: transparent;
-  border: none;
-  color: var(--ds-text-soft);
-  padding: 2px 4px;
-  border-radius: var(--ds-r-sm);
-  font-size: 0.85rem;
-  font-family: inherit;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color 0.15s;
-}
-.branch-chip:hover, .branch-chip.active {
-  color: var(--ds-text-strong);
-  background: transparent;
-}
-
-.branch-count {
-  font-size: 0.68rem;
-  background: var(--ds-primary);
-  color: var(--ds-primary-ink);
-  border-radius: 999px;
-  padding: 0 5px;
-}
-
-.branch-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 50;
-  min-width: 200px;
-  max-width: 320px;
-  background: var(--ds-surface);
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-md);
-  box-shadow: var(--ds-shadow-dropdown);
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.branch-item {
-  text-align: left;
-  background: transparent;
-  border: none;
-  color: var(--ds-text);
-  border-radius: var(--ds-r-sm);
-  padding: 6px 10px;
-  font-size: 0.8rem;
-  cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.branch-item:hover { background: var(--ds-surface-3); }
-.branch-item.active { background: var(--ds-primary); color: var(--ds-primary-ink); }
-
-.branch-empty {
-  padding: 8px 10px;
-  font-size: 0.75rem;
-  color: var(--ds-text-dim);
-  line-height: 1.5;
-}
-</style>

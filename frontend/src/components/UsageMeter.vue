@@ -51,7 +51,7 @@ const cacheHitRate = computed<string | null>(() => {
     >·</span><span
       class="usage-rate-inline"
       title="缓存命中率：缓存命中 ÷ 输入侧总量"
-    >命中 {{ cacheHitRate }}</span></template></button>
+    >{{ cacheHitRate }}</span></template></button>
 
     <button
       class="usage-chip context-chip"

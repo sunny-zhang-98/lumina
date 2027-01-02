@@ -4,7 +4,7 @@
  *
  * 场景就是包 —— 直接选本 SOP 的工具和策略，并可继承其他场景。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listScenes,
@@ -12,16 +12,17 @@ import {
   getScene,
   putScene,
   deleteScene,
+  renameScene,
   type SceneMeta,
   type SceneSpec,
 } from '@/api/sop'
+import { confirmSceneCreate } from '@/composables/sceneCreate'
 import { listTools, listPolicies, type ToolItem, type PolicyItem } from '@/api/items'
 import ScenePolicyBoard from '@/components/policy/ScenePolicyBoard.vue'
 import SceneResourcesEditor from '@/components/SceneResourcesEditor.vue'
 import ToolPickerModal from '@/components/ToolPickerModal.vue'
-import SceneNodeChain from '@/components/flow/SceneNodeChain.vue'
 
-const props = defineProps<{ sop: string }>()
+const props = defineProps<{ sop: string; initialScene?: string | null }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const scenes = ref<SceneMeta[]>([])
@@ -70,6 +71,16 @@ function onPolicySave(names: string[]): void {
   s.policies = sceneLevel
 }
 
+/** 只重拉场景列表（重命名后场景名变了，列表要跟上）。 */
+async function loadItems(): Promise<void> {
+  if (!props.sop) return
+  const sc = await listScenes(props.sop)
+  scenes.value = sc
+  if (!sc.some((s) => s.name === sceneName.value)) {
+    sceneName.value = sc.find((s) => s.is_entry)?.name ?? sc[0]?.name ?? ''
+  }
+}
+
 async function loadAll(): Promise<void> {
   if (!props.sop) return
   loading.value = true
@@ -82,8 +93,12 @@ async function loadAll(): Promise<void> {
     scenes.value = sc
     tools.value = tl
     policies.value = pl
-    if (!scenes.value.some((s) => s.name === sceneName.value)) {
-      sceneName.value = scenes.value.find((s) => s.is_entry)?.name ?? scenes.value[0]?.name ?? ''
+    // 指定了要定位的场景且在列表里 → 选它；否则退回入口场景 / 第一个。
+    const init = props.initialScene ?? ''
+    if (init && sc.some((s) => s.name === init)) {
+      sceneName.value = init
+    } else if (!sc.some((s) => s.name === sceneName.value)) {
+      sceneName.value = sc.find((s) => s.is_entry)?.name ?? sc[0]?.name ?? ''
     }
     await loadScene()
   } finally {
@@ -91,12 +106,96 @@ async function loadAll(): Promise<void> {
   }
 }
 
+/** 新建中（左侧列表暂时没有这个场景）。 */
+const isNew = ref(false)
+/** 新建表单草稿。 */
+const newForm = ref({ name: '', title: '', prompt: '' })
+
+/** 当前场景是不是入口场景（入口场景不能删）。 */
+const isEntryScene = computed(
+  () => scenes.value.find((s) => s.name === sceneName.value)?.is_entry ?? false,
+)
+
+/** 载入某个场景到 spec（`spec` 为 null 时退出新建态）。 */
 async function loadScene(): Promise<void> {
+  isNew.value = false
   if (!props.sop || !sceneName.value) {
     spec.value = null
     return
   }
   spec.value = await getScene(props.sop, sceneName.value)
+}
+
+/** 左侧「＋」：进入新建表单。 */
+function startNew(): void {
+  isNew.value = true
+  sceneName.value = ''
+  spec.value = null
+  newForm.value = { name: '', title: '', prompt: '' }
+}
+
+/** 新建场景：只建不进入（与 `>` 手打同一条路）。 */
+const canCreate = computed(() => {
+  const n = newForm.value.name.trim()
+  return n.length > 0 && !/\s/.test(n) && !scenes.value.some((s) => s.name === n)
+})
+
+async function createScene(): Promise<void> {
+  if (!props.sop || !canCreate.value) return
+  const n = newForm.value.name.trim()
+  try {
+    await confirmSceneCreate(props.sop, {
+      name: n,
+      title: newForm.value.title.trim() || null,
+      prompt: newForm.value.prompt,
+    })
+    ElMessage.success('已新建场景')
+    emit('changed')
+    isNew.value = false
+    sceneName.value = n
+    await loadAll()
+  } catch (e) {
+    ElMessage.error(`新建失败：${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+/** 重命名当前场景（不能含空白、不能重名）。 */
+async function renameCurrent(): Promise<void> {
+  const old = sceneName.value
+  if (!old || !props.sop) return
+  let to = ''
+  try {
+    const r = await ElMessageBox.prompt(
+      '新场景名（不能含空白，不能与已有场景重名）',
+      '重命名场景',
+      {
+        inputValue: old,
+        confirmButtonText: '重命名',
+        cancelButtonText: '取消',
+        inputValidator: (v: string) => {
+          const t = (v ?? '').trim()
+          if (!t) return '不能为空'
+          if (/\s/.test(t)) return '不能含空白'
+          if (t === old) return '和原名相同'
+          if (scenes.value.some((s) => s.name === t)) return '已有同名场景'
+          return true
+        },
+      },
+    )
+    to = (r.value ?? '').trim()
+  } catch {
+    return
+  }
+  try {
+    await renameScene(props.sop, old, to)
+  } catch (e) {
+    ElMessage.error(`重命名失败：${e instanceof Error ? e.message : String(e)}`)
+    return
+  }
+  ElMessage.success('已重命名')
+  await loadItems()
+  await loadScene()
+  emit('changed')
 }
 
 watch(
@@ -105,6 +204,12 @@ watch(
     void loadAll()
   },
   { immediate: true },
+)
+watch(
+  () => props.initialScene,
+  (n) => {
+    if (n && scenes.value.some((s) => s.name === n)) sceneName.value = n
+  },
 )
 watch(sceneName, () => {
   void loadScene()
@@ -172,6 +277,15 @@ function setAutoRun(name: string, v: boolean): void {
   if (g) g.auto_run = v
 }
 
+/** persona 的提示词：写到 spec.persona.layout，空则整段清掉。 */
+const scenePrompt = computed<string>({
+  get: () => spec.value?.persona?.layout ?? '',
+  set: (v) => {
+    if (!spec.value) return
+    spec.value.persona = v.trim() ? { layout: v } : null
+  },
+})
+
 async function removeScene(name: string): Promise<void> {
   if (!props.sop) return
   try {
@@ -214,14 +328,15 @@ async function save(): Promise<void> {
       <aside class="scene-side">
         <div class="side-head">
           <span>场景</span>
+          <el-button link size="small" title="新建场景" @click="startNew">＋</el-button>
         </div>
         <div class="scene-list">
           <div
             v-for="s in scenes"
             :key="s.name"
             class="ds-item ds-item--inline"
-            :class="{ active: s.name === sceneName }"
-            @click="sceneName = s.name"
+            :class="{ active: !isNew && s.name === sceneName }"
+            @click="isNew ? (isNew = false) : (sceneName = s.name)"
           >
             <span class="ds-item__name scene-title">{{ s.title || s.name }}</span>
             <span v-if="s.is_entry" class="ds-item__flag">入口</span>
@@ -236,11 +351,43 @@ async function save(): Promise<void> {
         </div>
       </aside>
 
-      <div class="main">
+      <div class="scene-main">
+        <!-- 新建场景 -->
+        <template v-if="isNew">
+          <div class="head">
+            <strong class="cur-scene">新建场景</strong>
+            <el-button class="head-del" @click="startNew">取消</el-button>
+            <el-button type="primary" :disabled="!canCreate" @click="createScene">新建</el-button>
+          </div>
+          <div class="row">
+            <span class="lbl">名称</span>
+            <el-input
+              v-model="newForm.name"
+              placeholder="场景名（文件名，必填，不能含空白）"
+            />
+          </div>
+          <div class="row">
+            <span class="lbl">标题</span>
+            <el-input v-model="newForm.title" placeholder="展示用标题（不填用名称）" />
+          </div>
+          <div class="row">
+            <span class="lbl">提示词</span>
+            <el-input
+              v-model="newForm.prompt"
+              type="textarea"
+              :rows="4"
+              placeholder="这个场景的人格 / 提示词（不填则沿用 SOP 提示词）"
+            />
+          </div>
+        </template>
+
+        <template v-else>
         <div class="head">
-          <strong class="cur-scene">{{ sceneName }}</strong>
+          <strong class="cur-scene ds-item__name">{{ sceneName }}</strong>
+          <el-button v-if="sceneName" link size="small" @click="renameCurrent">重命名</el-button>
           <el-button
-            :disabled="!sceneName"
+            :disabled="!sceneName || isEntryScene"
+            :title="isEntryScene ? '入口场景不能删除' : ''"
             class="head-del"
             type="danger"
             plain
@@ -250,18 +397,26 @@ async function save(): Promise<void> {
           <el-button type="primary" @click="save">保存</el-button>
         </div>
 
-        <SceneNodeChain
-          v-if="sceneName"
-          :sop-name="props.sop"
-          :scene-name="sceneName"
-          :steps="spec?.steps ?? []"
-          :scenes="scenes"
-          @changed="() => { void loadAll(); emit('changed') }"
-        />
-
         <div v-if="loading" class="empty">加载中…</div>
         <div v-else-if="!spec" class="empty">这个 SOP 还没有场景。</div>
         <template v-else>
+          <div class="row">
+            <span class="lbl">标题</span>
+            <el-input
+              :model-value="spec.title ?? ''"
+              placeholder="展示用标题（不填用名称）"
+              @update:model-value="spec.title = $event || null"
+            />
+          </div>
+          <div class="row">
+            <span class="lbl">提示词</span>
+            <el-input
+              v-model="scenePrompt"
+              type="textarea"
+              :rows="4"
+              placeholder="这个场景的人格 / 提示词（不填则沿用 SOP 提示词）"
+            />
+          </div>
           <div class="row">
             <span class="lbl">继承场景</span>
             <el-select
@@ -347,6 +502,7 @@ async function save(): Promise<void> {
             </el-tab-pane>
           </el-tabs>
         </template>
+        </template>
       </div>
     </div>
   </div>
@@ -391,7 +547,7 @@ async function save(): Promise<void> {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.main {
+.scene-main {
   flex: 1;
   min-width: 0;
   display: flex;

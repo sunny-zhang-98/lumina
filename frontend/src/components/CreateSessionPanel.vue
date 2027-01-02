@@ -99,12 +99,7 @@ async function remove(s: SopItem): Promise<void> {
         <p class="cp-sub">选一个 SOP</p>
       </div>
       <!-- 会话列表入口：和聊天页头部的「会话」同一个出口 —— 没有它，建新会话这一屏就回不到旧会话 -->
-      <button
-        type="button"
-        class="hdr-link"
-        title="切换会话（快捷键 s）"
-        @click="emit('openSessions')"
-      >会话</button>
+      <el-button link size="small" title="切换会话（快捷键 s）" @click="emit('openSessions')">会话</el-button>
     </header>
 
     <section class="cp-sops">
@@ -207,22 +202,6 @@ async function remove(s: SopItem): Promise<void> {
 }
 .cp-head-main {
   min-width: 0;
-}
-/* 与聊天页头部的 `.hdr-link` 同款：无边框纯文字链接 */
-.hdr-link {
-  flex: none;
-  border: none;
-  background: transparent;
-  padding: 2px 4px;
-  font-size: 0.85rem;
-  font-family: inherit;
-  color: var(--ds-text-soft);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color 0.15s;
-}
-.hdr-link:hover {
-  color: var(--ds-text-strong);
 }
 .cp-head h1 {
   font-size: 1.5rem;

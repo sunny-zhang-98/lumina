@@ -24,17 +24,38 @@ const sops = ref<SceneSopMeta[]>([])
 const sopName = ref('')
 const activeSop = computed(() => sops.value.find((s) => s.name === sopName.value) ?? null)
 const tab = ref<'sop' | 'scenes' | 'tools' | 'policies'>('sop')
+const tabOptions = [
+  { label: 'SOP', value: 'sop' },
+  { label: '场景', value: 'scenes' },
+  { label: '工具', value: 'tools' },
+  { label: '策略', value: 'policies' },
+]
 const tools = ref<ToolItem[]>([])
 const policies = ref<PolicyItem[]>([])
 const activeTool = ref<ToolItem | null>(null)
 const activePolicy = ref<PolicyItem | null>(null)
 const loading = ref(false)
 
+/** 弹窗两个状态：list = SOP 列表；detail = 某个 SOP 的内容（tab / 场景 / 工具 / 策略）。 */
+const view = ref<'list' | 'detail'>('list')
+
+function openDetail(name: string, toTab?: 'sop' | 'scenes' | 'tools' | 'policies'): void {
+  sopName.value = name
+  mgr.scene = ''
+  if (toTab) tab.value = toTab
+  view.value = 'detail'
+}
+
+function backToList(): void {
+  view.value = 'list'
+}
+
 async function loadSops(): Promise<void> {
   sops.value = await listSops()
   const qSop = mgr.sop
   if (qSop && sops.value.some((s) => s.name === qSop)) {
     sopName.value = qSop
+    view.value = 'detail'
     return
   }
   if (!sops.value.some((s) => s.name === sopName.value)) {
@@ -204,6 +225,8 @@ watch(
   async (v) => {
     if (!v) return
     tab.value = mgr.tab
+    // 从别处带参打开（指定 sop / policy / scene）才直接进详情，否则回列表
+    view.value = mgr.sop || mgr.scene || mgr.policy ? 'detail' : 'list'
     if (!session.providers.length) {
       try {
         session.providers = await fetchProviders()
@@ -227,46 +250,53 @@ watch(
 <template>
   <ElDialog
     v-model="mgr.visible"
-    title="SOP 管理"
     width="1100px"
     top="6vh"
     append-to-body
     destroy-on-close
   >
-  <div class="page">
-    <aside class="sidebar">
-      <div class="side-head">
-        <span>SOP</span>
+  <template #header>
+    <div class="dialog-head">
+      <template v-if="view === 'list'">
+        <h3 class="list-title">SOP 管理</h3>
         <el-button size="small" type="primary" @click="createSop">＋ 新建</el-button>
-      </div>
-      <div class="sop-list">
-        <div
-          v-for="s in sops"
-          :key="s.name"
-          class="ds-item"
-          :class="{ active: s.name === sopName, bad: s.errors.length > 0 }"
-          @click="sopName = s.name"
-        >
-          <div class="ds-item__title">
-            <span class="ds-item__name">{{ s.title || s.name }}</span>
-            <span v-if="s.errors.length" class="ds-tag ds-tag--danger">有问题</span>
-          </div>
-          <div class="ds-item__sub">{{ s.name }} · {{ s.scene_count ?? 0 }} 个场景</div>
+      </template>
+      <template v-else>
+        <button type="button" class="back-btn" @click="backToList">←</button>
+        <div class="detail-head__text">
+          <strong class="detail-title">{{ activeSop?.title || sopName }}</strong>
+          <span class="detail-sub">{{ sopName }}</span>
         </div>
-        <div v-if="!sops.length" class="empty">还没有 SOP。</div>
+          <el-segmented v-model="tab" size="small" :options="tabOptions" />
+      </template>
+    </div>
+  </template>
+  <div class="page">
+    <!-- ── 状态一：SOP 列表 ── -->
+    <template v-if="view === 'list'">
+      <div class="list-view">
+        <div class="sop-grid">
+          <button
+            v-for="s in sops"
+            :key="s.name"
+            type="button"
+            class="sop-card"
+            :class="{ 'sop-card--bad': s.errors.length > 0 }"
+            @click="openDetail(s.name)"
+          >
+            <span class="sop-card__title">{{ s.title || s.name }}</span>
+            <span v-if="s.errors.length" class="sop-card__tag">有问题</span>
+            <span class="sop-card__sub">{{ s.name }}</span>
+            <span class="sop-card__meta">{{ s.scene_count ?? 0 }} 个场景</span>
+          </button>
+          <div v-if="!sops.length" class="empty">还没有 SOP。</div>
+        </div>
       </div>
-    </aside>
+    </template>
 
-    <main class="main">
-      <div class="tabs">
-        <el-radio-group v-model="tab" size="small">
-          <el-radio-button value="sop">SOP</el-radio-button>
-          <el-radio-button value="scenes">场景</el-radio-button>
-          <el-radio-button value="tools">工具</el-radio-button>
-          <el-radio-button value="policies">策略</el-radio-button>
-        </el-radio-group>
-      </div>
-
+    <!-- ── 状态二：SOP 详情 ── -->
+    <template v-else>
+      <main class="sop-main">
       <div v-loading="loading" class="body">
         <div v-if="activeSop?.errors.length" class="err-box">
           <div class="err-title">这个 SOP 有问题：</div>
@@ -288,6 +318,7 @@ watch(
           v-if="tab === 'scenes' && sopName"
           :key="`scene-${sopName}`"
           :sop="sopName"
+          :initial-scene="mgr.scene || null"
           @changed="loadItems"
         />
 
@@ -353,11 +384,13 @@ watch(
         </template>
       </div>
     </main>
+    </template>
   </div>
   </ElDialog>
 </template>
 
 <style scoped>
+/* 弹窗外壳：两态共用一个 flex 容器 */
 .page {
   display: flex;
   height: 100%;
@@ -367,28 +400,136 @@ watch(
   min-height: 420px;
   max-height: 68vh;
 }
-.sidebar {
-  width: 240px;
-  flex: none;
+/* ── 状态一：SOP 列表 ── */
+.list-view {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
-.side-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.list-title {
+  margin: 0;
+  font-size: 0.95rem;
   font-weight: 600;
+  color: var(--ds-text-strong);
 }
-.sop-list {
+/* 卡片网格：2 列，自动撑满，滚动交给容器 */
+.sop-grid {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+  align-content: start;
+  padding: 2px;
+}
+.sop-card {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-md);
+  background: var(--ds-surface-2);
+  color: var(--ds-text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, transform 0.15s;
 }
-.main {
+.sop-card:hover {
+  border-color: var(--ds-primary-border);
+  background: var(--ds-surface-3);
+  transform: translateY(-1px);
+}
+.sop-card--bad {
+  border-color: var(--ds-danger-border-soft);
+}
+.sop-card__title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ds-text-strong);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sop-card__tag {
+  padding: 1px 6px;
+  border-radius: var(--ds-r-full);
+  background: var(--ds-danger-bg);
+  color: var(--ds-danger);
+  font-size: 0.68rem;
+}
+.sop-card__sub {
+  font-size: 0.72rem;
+  color: var(--ds-text-dim);
+  font-family: var(--ds-font-mono);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sop-card__meta {
+  font-size: 0.72rem;
+  color: var(--ds-text-soft);
+}
+
+/* 弹窗标题栏：两态共用，列表态是标题+新建，详情态是返回+当前 SOP */
+.dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.detail-head__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.detail-title {
+  font-size: 0.95rem;
+  color: var(--ds-text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-sub {
+  font-size: 0.7rem;
+  color: var(--ds-text-dim);
+  font-family: var(--ds-font-mono);
+}
+.back-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-sm);
+  background: transparent;
+  color: var(--ds-text-soft);
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.back-btn:hover {
+  color: var(--ds-primary);
+  border-color: var(--ds-primary-border);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 详情头部 + 内容区 */
+.sop-main {
   flex: 1;
   min-width: 0;
   overflow: auto;
@@ -396,13 +537,8 @@ watch(
   flex-direction: column;
   gap: 10px;
 }
-.tabs {
-  flex: none;
-}
-.body {
-  flex: 1;
-  min-height: 0;
-}
+
+/* 错误提示 */
 .err-box {
   margin-bottom: 10px;
   padding: 8px 12px;
@@ -421,6 +557,8 @@ watch(
   padding-left: 18px;
   line-height: 1.5;
 }
+
+/* 工具 / 策略 tab 的左右分栏 */
 .split {
   display: flex;
   gap: 16px;
@@ -442,6 +580,8 @@ watch(
   min-width: 0;
   overflow: auto;
 }
+
+/* 空态 */
 .empty {
   color: var(--ds-text-dim, #999);
   font-size: 0.85rem;
@@ -449,3 +589,4 @@ watch(
   text-align: center;
 }
 </style>
+

@@ -13,6 +13,7 @@ import {
   type SopItem,
 } from '@/api/chat'
 import { toUiMessages } from '@/utils/messageShape'
+import { Connection, Cpu, Folder, Setting, WarnTriangleFilled } from '@element-plus/icons-vue'
 import { useFlowStore } from '@/stores/flow'
 import { useChatSession } from '@/stores/session'
 import { useSopManager } from '@/stores/sopManager'
@@ -26,8 +27,8 @@ import PluginModal from '@/components/PluginModal.vue'
 import MessageNav from '@/components/MessageNav.vue'
 import MessageItem from '@/components/MessageItem.vue'
 import BranchSwitcher from '@/components/BranchSwitcher.vue'
-import WorkspacePicker from '@/components/WorkspacePicker.vue'
 import UsageMeter from '@/components/UsageMeter.vue'
+import WorkspacePicker from '@/components/WorkspacePicker.vue'
 import ToolPreviewModal from '@/components/ToolPreviewModal.vue'
 import ControlPanel from '@/components/input/ControlPanel.vue'
 import {useChatScroll} from '@/composables/useChatScroll'
@@ -303,9 +304,18 @@ watch(isStreaming, streaming => {
   if (!streaming) void session.refreshContextTokens()
 })
 
-/** 顶部「角色配置」：打开 SOP 管理弹窗（设置页签）。 */
-function openRoleEditor(): void {
-  sopManager.open({ sop: session.sopName, tab: 'sop' })
+/** 顶部「角色配置」：打开 SOP 管理弹窗，直接落到当前 SOP 的当前运行场景。 */
+async function openRoleEditor(): Promise<void> {
+  // 弹窗打开的是「正在跑的」场景，以最新运行态为准，别用可能过期的 flowState。
+  const sid = session.id
+  if (sid) await flow.refreshFlowState(sid)
+  // 栈顶才是当前场景；scene 字段可能被同名场景盖平，用栈尾更准。
+  const stack = flow.flowState?.scene_stack ?? []
+  sopManager.open({
+    sop: session.sopName,
+    tab: 'scenes',
+    scene: stack[stack.length - 1] ?? '',
+  })
 }
 
 /** 创建会话面板上的「＋ 新建 SOP」：打开 SOP 管理弹窗。 */
@@ -440,15 +450,11 @@ provide(
 
     <main v-else class="chat-view">
       <div class="chat-header">
-        <h1><Icon name="agent" :size="18" /> {{ session.sopTitle || session.sopName || '未绑定 SOP' }}</h1>
-
-        <!-- 角色 = 流：提示词就是这张流的「人设」，放在顶部随手可改 -->
-        <button class="hdr-link" title="编辑当前角色的提示词与工具" @click="openRoleEditor">角色配置</button>
-
+        <el-button link size="small" :icon="Cpu" title="编辑当前角色的提示词与工具" @click="openRoleEditor">
+          {{ session.sopTitle || session.sopName || '未绑定 SOP' }}
+        </el-button>
         <!-- 会话列表入口：没有按钮的话用户只能靠快捷键 `s` 摸到它 -->
-        <button class="hdr-link" title="切换会话（快捷键 s）" @click="showSessions = true">会话</button>
-
-        <button class="hdr-link" title="查看插件与实例绑定" @click="showPluginModal = true">插件</button>
+        <el-button link size="small" title="切换会话（快捷键 s）" @click="showSessions = true">会话</el-button>
 
         <BranchSwitcher
           v-if="session.id"
@@ -458,14 +464,23 @@ provide(
           @switch="session.switchBranch"
         />
 
-        <!-- 工作目录：本机工具的作用范围。放顶栏，和角色 / 会话这些「这一整个会话怎么跑」的在同一层 -->
-        <WorkspacePicker v-model="session.workspaceRoot" :disabled="!session.id" />
-
         <UsageMeter
           v-if="session.id"
           :usage="session.usage"
           :contextTokens="session.contextTokens"
         />
+
+        <!-- 会话级设置：工作目录、插件（都依赖当前会话） -->
+        <el-popover placement="bottom-end" trigger="click" :width="260">
+          <template #reference>
+            <el-button link size="small" title="会话设置" :icon="Setting" />
+          </template>
+          <div class="hdr-set">
+            <el-button link size="small" :icon="Connection" @click="showPluginModal = true">插件</el-button>
+            <el-button link size="small" :icon="Folder" style="margin-left: 0;" disabled>工作目录</el-button>
+            <WorkspacePicker v-model="session.workspaceRoot" />
+          </div>
+        </el-popover>
       </div>
 
       <div class="messages-wrap">
@@ -482,7 +497,7 @@ provide(
 
         <!-- 本轮报错：错误事件在这里显形。以前只进 `run.error`，界面无一处读取。 -->
         <div v-if="session.runError" class="run-error">
-          <span class="run-error__icon"><Icon name="warnFilled" :size="14" /></span>
+          <span class="run-error__icon"><el-icon><WarnTriangleFilled /></el-icon></span>
           <span class="run-error__text">{{ session.runError }}</span>
           <el-button v-if="session.errorAction" link type="primary" @click="router.push(session.errorAction.to)">
             {{ session.errorAction.label }}
@@ -621,21 +636,12 @@ provide(
   margin: 0;
 }
 
-/* 顶部文字链接：无边框无底色，hover 才变淡 → 深，靠颜色变化提示可点 */
-.hdr-link {
-  border: none;
-  background: transparent;
-  padding: 2px 4px;
-  font-size: 0.85rem;
-  font-family: inherit;
-  color: var(--ds-text-soft);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color 0.15s;
-}
-
-.hdr-link:hover {
-  color: var(--ds-text-strong);
+/* 会话设置浮层：条目竖排 */
+.hdr-set {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
 }
 
 /* 「新建会话」—— 主操作，用主色，和左侧紫色的辅助按钮区分 */

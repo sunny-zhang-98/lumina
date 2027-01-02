@@ -9,7 +9,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useFlowStore } from '@/stores/flow'
 import { useChatSession } from '@/stores/session'
-import SceneDialog from '@/components/flow/SceneDialog.vue'
+import { useSopManager } from '@/stores/sopManager'
 import SceneToolsDialog from '@/components/flow/SceneToolsDialog.vue'
 import FlowChain from '@/components/flow/FlowChain.vue'
 import StepEditPopover from '@/components/flow/StepEditPopover.vue'
@@ -26,6 +26,7 @@ defineProps<{
 // 流程状态在 store 里，任何组件直接读。
 const flow = useFlowStore()
 const session = useChatSession()
+const sopManager = useSopManager()
 
 /** 链：后端排好序的「走过 + 当前 + 待选」。空链时不画。 */
 const chain = computed(() => flow.flowState?.chain ?? [])
@@ -39,11 +40,17 @@ const editing = ref(false)
 const draft = ref('')
 /** 链组件（滚动到最右端、改名时聚焦输入框都靠它）。 */
 const chainRef = ref<InstanceType<typeof FlowChain> | null>(null)
-/** 场景弹窗：新建 / 编辑共用。`dialogScene` 非空 = 编辑该场景，空 = 新建。 */
-const showSceneDialog = ref(false)
-const dialogScene = ref<string | null>(null)
 /** 工具清单面板：显示栈合并后的工具。 */
 const showToolsDialog = ref(false)
+
+/** 编辑当前 SOP 的场景：打开 SOP 管理弹窗的场景 tab，定位到当前运行场景。 */
+function openSceneEditor(): void {
+  sopManager.open({
+    sop: session.sopName,
+    tab: 'scenes',
+    scene: flow.flowState?.scene ?? '',
+  })
+}
 
 /** 链上这一项是不是当前节点（改名的可点范围只在它上面）。 */
 function isCurrent(n: { step_id: string }): boolean {
@@ -74,12 +81,6 @@ async function loadSceneNodes(): Promise<void> {
     out[s.name] = s.chain.map(c => ({ id: c.id, title: c.title }))
   }
   nodesByScene.value = out
-}
-
-/** 场景弹窗里改了场景（重命名 / 删除 / 保存）：刷新出口下拉和当前流程状态。 */
-function onSceneDialogChanged(): void {
-  void loadSceneNodes()
-  if (session.id) void flow.refreshFlowState(session.id)
 }
 
 /** 拉当前节点的完整 step（`flow_state.current_step` 不带 `next`）。 */
@@ -326,7 +327,7 @@ watch(
       type="button"
       class="flow-edit"
       title="编辑当前 SOP 的场景"
-      @click="dialogScene = flow.flowState?.scene ?? null; showSceneDialog = true"
+      @click="openSceneEditor"
     ><Icon name="edit" :size="12" /></button>
     <SceneToolsDialog
       v-model="showToolsDialog"
@@ -370,13 +371,6 @@ watch(
     :anchor="editAnchor"
     @save="onSaveStep"
     @delete="onDeleteStep"
-  />
-
-  <SceneDialog
-    v-model="showSceneDialog"
-    :sop-name="session.sopName"
-    :scene="dialogScene"
-    @changed="onSceneDialogChanged"
   />
 </template>
 

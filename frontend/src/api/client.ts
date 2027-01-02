@@ -37,12 +37,23 @@ export async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await http.request<T>({
     url,
     method,
-    headers: init?.headers as Record<string, string> | undefined,
+    headers: formHeaders(init),
     // init.body 可能是 JSON 字符串，也可能已经是对象/FormData。
     data: parseBody(init?.body),
   })
   if (resp.status === 204) return undefined as T
   return resp.data
+}
+
+/**
+ * 发送 FormData 时要把全局默认的 `Content-Type: application/json` 抹掉，
+ * 否则浏览器不会自己生成 `multipart/form-data; boundary=...` 那段头，
+ * axum 的 Multipart 解析器会报 `Invalid boundary`。
+ */
+function formHeaders(init?: RequestInit): Record<string, string> | undefined {
+  const isForm = typeof FormData !== 'undefined' && init?.body instanceof FormData
+  if (!isForm) return init?.headers as Record<string, string> | undefined
+  return { ...(init?.headers as Record<string, string> | undefined), 'Content-Type': '' }
 }
 
 function parseBody(body: BodyInit | null | undefined): unknown {
@@ -68,7 +79,7 @@ export async function httpFetch(url: string, init?: RequestInit): Promise<Respon
   const resp = await http.request<unknown>({
     url,
     method,
-    headers: init?.headers as Record<string, string> | undefined,
+    headers: formHeaders(init),
     data: parseBody(init?.body),
     validateStatus: () => true,
   })

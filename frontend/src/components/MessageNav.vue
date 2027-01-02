@@ -350,6 +350,7 @@ async function summarizeToHere(): Promise<void> {
             :key="key"
             class="action-chip"
             :class="{ 'chip-warn': key === 'summarize', 'chip-danger': key === 'exclude', 'chip-muted': key === 'prune' }"
+            v-show="key !== 'prune' || hasSceneSelection"
             @click="applyBulk(key)"
           >{{ label }}</button>
           <button class="action-chip" title="清除标记" @click="applyBulk(null)">清除</button>
