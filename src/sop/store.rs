@@ -197,9 +197,9 @@ pub fn rename_scene(
     old: &str,
     new: &str,
 ) -> Result<(), StoreError> {
-    if new.is_empty() || new.chars().any(char::is_whitespace) {
+    if !validate::is_valid_scene_name(new) {
         return Err(StoreError::Invalid(vec![
-            "场景名不能为空或含空白".to_string()
+            "场景名非法：只能用字母、数字、下划线，且不能以数字开头".to_string(),
         ]));
     }
     if old == new {

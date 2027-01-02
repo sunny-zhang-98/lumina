@@ -74,11 +74,11 @@ pub struct SceneSpec {
     #[serde(default)]
     pub remove: Vec<String>,
 
-    /// 工具名 → 工具授权（`auto_run` + 绑定的策略名）。
+    /// 工具名 → 工具授权（`auto_run`）。
     #[serde(default)]
     pub tools: IndexMap<String, ToolGrant>,
 
-    /// 策略名 → 直接引用的策略（不绑到某个工具，按策略自身的 tool 生效）。
+    /// 场景引用的策略名（按策略自身的 `tool` 生效）。
     #[serde(default)]
     pub policies: Vec<String>,
 
@@ -102,10 +102,6 @@ pub struct SceneSpec {
 pub struct ToolGrant {
     #[serde(default)]
     pub auto_run: bool,
-
-    /// 绑定的策略名（本 SOP 的 `policies/`）。
-    #[serde(default)]
-    pub policies: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

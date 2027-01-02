@@ -1,53 +1,19 @@
-// 新建场景的公共逻辑：`>` 手打（空场景）与「新建场景」弹窗（带字段）共用一个 PUT。
-//
-// 场景是空的：steps 为空 + entry 是 nil uuid。空场景合法（validate_scene 已放宽）。
+// 新建场景：只给名字，其余字段由后端填默认值（空场景：入口是一个 user_talk 节点）。
 
-import { putScene, type SceneSpec } from '@/api/sop'
+import { createScene } from '@/api/sop'
 
-/** 空场景的 entry 占位（空 steps 时后端不校验 entry）。 */
-export const NIL_UUID = '00000000-0000-0000-0000-000000000000'
+/** 场景名规则：和变量名一样 `^[A-Za-z_][A-Za-z0-9_]*$`（与后端 validate::is_valid_scene_name 一致）。 */
+export const SCENE_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-export interface NewSceneInput {
-  /** 场景名（文件名），必填 */
-  name: string
-  title?: string | null
-  /** 提示词（persona.layout）。空串 = 不填。 */
-  prompt?: string
-  tools?: Record<string, { auto_run: boolean; policies: string[] }>
-  /** 直接引用的策略名 */
-  policies?: string[]
-  /** 继承的场景名 */
-  extends?: string[]
-  /** 只作父场景用：能被继承，不能入栈 */
-  inherit_only?: boolean
-  /** 场景级资源规则 */
-  resources?: import('@/api/sop').ResourceRule[]
-  /** 资源规则都没命中时的默认档位 */
-  resource_default?: import('@/api/sop').ResourceMode
+/** 场景名是否合法。 */
+export function isValidSceneName(name: string): boolean {
+  return SCENE_NAME_RE.test(name)
 }
 
-/** 按输入 PUT 一份空场景。`expectHash` 传 null（新建）。 */
-export async function confirmSceneCreate(sop: string, input: NewSceneInput): Promise<void> {
-  const prompt = input.prompt?.trim() ?? ''
-  const spec: SceneSpec = {
-    apiVersion: 2,
-    name: input.name,
-    title: input.title ?? null,
-    persona: prompt ? { layout: prompt } : null,
-    extends: input.extends ?? [],
-    inherit_only: input.inherit_only ?? false,
-    remove: [],
-    tools: input.tools ?? {},
-    policies: input.policies ?? [],
-    resources: input.resources ?? [],
-    resource_default: input.resource_default ?? 'ask',
-    entry: NIL_UUID,
-    steps: [],
+/** 新建场景（只给名字）。 */
+export async function confirmSceneCreate(sop: string, name: string): Promise<void> {
+  if (!isValidSceneName(name)) {
+    throw new Error('场景名非法：只能用字母、数字、下划线，且不能以数字开头')
   }
-  await putScene(sop, input.name, spec, null)
-}
-
-/** 只给名字的快捷建空场景（`>` 手打不存在的场景时用）。 */
-export function createEmptyScene(sop: string, name: string, title?: string | null): Promise<void> {
-  return confirmSceneCreate(sop, { name, title: title ?? name })
+  await createScene(sop, name)
 }

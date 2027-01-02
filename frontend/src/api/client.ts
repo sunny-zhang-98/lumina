@@ -31,14 +31,21 @@ http.interceptors.response.use(
   },
 )
 
+/** 请求体：直接给对象即可（axios 会按 `Content-Type: application/json` 序列化），
+ * FormData 原样透传；传字符串时为兼容旧调用点（能 parse 就 parse）。 */
+export type Body = BodyInit | Record<string, unknown> | unknown[] | object | null | undefined
+
+/** `req` 的 init：body 放宽成可直接给对象。 */
+export type ReqInit = Omit<RequestInit, 'body'> & { body?: Body }
+
 /** GET/POST/PUT/PATCH/DELETE 的简单封装：直接拿 data，204 返回 undefined。 */
-export async function req<T>(url: string, init?: RequestInit): Promise<T> {
+export async function req<T>(url: string, init?: ReqInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase()
   const resp = await http.request<T>({
     url,
     method,
     headers: formHeaders(init),
-    // init.body 可能是 JSON 字符串，也可能已经是对象/FormData。
+    // init.body 可能是对象（直接给）、JSON 字符串，也可能已经是 FormData。
     data: parseBody(init?.body),
   })
   if (resp.status === 204) return undefined as T
@@ -50,13 +57,13 @@ export async function req<T>(url: string, init?: RequestInit): Promise<T> {
  * 否则浏览器不会自己生成 `multipart/form-data; boundary=...` 那段头，
  * axum 的 Multipart 解析器会报 `Invalid boundary`。
  */
-function formHeaders(init?: RequestInit): Record<string, string> | undefined {
+function formHeaders(init?: ReqInit): Record<string, string> | undefined {
   const isForm = typeof FormData !== 'undefined' && init?.body instanceof FormData
   if (!isForm) return init?.headers as Record<string, string> | undefined
   return { ...(init?.headers as Record<string, string> | undefined), 'Content-Type': '' }
 }
 
-function parseBody(body: BodyInit | null | undefined): unknown {
+function parseBody(body: Body): unknown {
   if (typeof body !== 'string') return body
   try {
     return JSON.parse(body)

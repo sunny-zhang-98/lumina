@@ -8,10 +8,10 @@
  * 这里只做「看 + 勾」。策略的脚本、新建、删除都在策略管理页（`/sops?tab=policies`），
  * 点某一行会**新开页面**跳过去并定位到那条策略，本面板的勾选状态不受影响。
  *
- * 绑定落点（与后端 `agent/scene_config.rs` 一致）：
+ * 绑定落点：**只写当前场景的 `spec.policies`**（策略挂哪个工具由策略自身的
+ * `tool` 字段决定）。
  * - danger：全局生效，**场景不能引用** → 只读，勾选置灰。
- * - 其它：策略 `tool` 是场景里已选工具 → 写进 `spec.tools[tool].policies`；
- *   工具没选 → 写进 `spec.policies`（场景级引用）。
+ * - 其它：勾选即挂到当前场景（立即 emit `save`，父组件自动落盘）。
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -34,14 +34,11 @@ const KIND_TONE: Record<PolicyKind, string> = {
 const props = defineProps<{
   /** 所属 SOP。 */
   sop: string
-  /** 已挂载的策略**名**（全部，含场景级与工具级）。 */
+  /** 已挂载的策略**名**（= 当前场景的 `spec.policies`）。 */
   boundNames: string[]
-  /** 当前场景已选的工具名（用于判定「工具级 / 场景级」）。 */
-  sceneTools: string[]
 }>()
 
 const emit = defineEmits<{
-  close: []
   save: [names: string[]]
 }>()
 
@@ -81,11 +78,18 @@ watch(
   { immediate: true },
 )
 
+/** 切换场景 / 父组件改了 spec.policies → 同步勾选状态。 */
+watch(
+  () => props.boundNames.join('\u0000'),
+  () => {
+    bound.value = [...props.boundNames]
+  },
+)
+
 /** 库里出现过的工具名（筛选用）。 */
 const toolOptions = computed(() => {
   const s = new Set<string>()
   for (const p of lib.value) if (p.tool) s.add(p.tool)
-  for (const t of props.sceneTools) s.add(t)
   return [...s].sort((a, b) => a.localeCompare(b))
 })
 
@@ -115,11 +119,6 @@ function bindable(p: PolicyItem): boolean {
   return p.kind !== 'danger'
 }
 
-/** 挂载落点文案。 */
-function targetOf(p: PolicyItem): string {
-  return props.sceneTools.includes(p.tool) ? `工具 ${p.tool}` : '场景级'
-}
-
 function toggle(p: PolicyItem): void {
   if (!bindable(p)) return
   if (isBound(p.name)) {
@@ -127,6 +126,7 @@ function toggle(p: PolicyItem): void {
   } else {
     bound.value = [...bound.value, p.name]
   }
+  emitSave()
 }
 
 /** 打开 SOP 管理弹窗 → 策略 tab → 定位这条策略。 */
@@ -135,18 +135,17 @@ function openPolicy(p: PolicyItem): void {
 }
 
 /**
- * 确定：把已挂的策略交回父组件。
+ * 勾选即回写父组件（自动保存，没有「确定」）。
  *
  * 没有顺序 UI —— 输出顺序 = 当前列表顺序（工具名 → 策略名），
  * 这样勾选结果与看到的一致，不依赖点击先后。
  */
-function confirmAll(): void {
+function emitSave(): void {
   const order = new Map(rows.value.map((p, i) => [p.name, i]))
   emit(
     'save',
     bound.value.slice().sort((a, b) => (order.get(a) ?? 1e9) - (order.get(b) ?? 1e9)),
   )
-  emit('close')
 }
 </script>
 
@@ -159,7 +158,6 @@ function confirmAll(): void {
           危险检测全局生效（场景不能引用）；黑名单 / 白名单可挂到当前场景。点策略名新开页面去编辑。
         </p>
       </div>
-      <button type="button" class="ds-btn ds-btn--sm" @click="emit('close')">收起</button>
     </div>
 
     <div class="filter">
@@ -195,7 +193,7 @@ function confirmAll(): void {
           }}</span>
           <span class="row-tool">{{ p.tool }}</span>
           <button v-if="bindable(p)" type="button" class="lvl" @click="openPolicy(p)">
-            {{ isBound(p.name) ? targetOf(p) : '编辑' }}
+            编辑
           </button>
         </div>
         <div v-if="rows.length === 0" class="empty">没有匹配的策略。</div>
@@ -203,11 +201,7 @@ function confirmAll(): void {
     </div>
 
     <div class="ft">
-      <span class="ft-hint">挂载关系点「确定」生效</span>
-      <div class="ft-ops">
-        <button type="button" class="ds-btn ds-btn--sm" @click="emit('close')">取消</button>
-        <button type="button" class="ds-btn ds-btn--primary ds-btn--sm" @click="confirmAll">确定</button>
-      </div>
+      <span class="ft-hint">勾选即保存到当前场景</span>
     </div>
   </div>
 </template>

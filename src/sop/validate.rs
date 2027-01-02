@@ -45,6 +45,19 @@ pub fn validate_sop(spec: &SopSpec, dir_name: &str) -> Vec<String> {
     errs
 }
 
+/// 场景名规则：和变量名一样 `^[A-Za-z_][A-Za-z0-9_]*$`。
+///
+/// 场景名是文件名（`scenes/<name>.yaml`）、也是 yaml 里的 `name`、还是 URL 路径段，
+/// 用一个「变量名」形状能同时躲开 `/`、空白、`..` 这些麻烦。
+pub fn is_valid_scene_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 pub fn validate_scene(scene: &SceneSpec) -> Vec<String> {
     let mut errs = Vec::new();
 
@@ -56,6 +69,11 @@ pub fn validate_scene(scene: &SceneSpec) -> Vec<String> {
     }
     if scene.name.trim().is_empty() {
         errs.push("scene 的 name 为空".to_string());
+    } else if !is_valid_scene_name(&scene.name) {
+        errs.push(format!(
+            "scene 的 name `{}` 非法：只能用字母、数字、下划线，且不能以数字开头",
+            scene.name
+        ));
     }
     for e in &scene.extends {
         if e.trim().is_empty() {
@@ -309,13 +327,6 @@ pub fn validate_capability(
                 errs.push(format!("scene `{name}` 引用了不存在的策略: `{p}`"));
             }
         }
-        for grant in scene.tools.values() {
-            for p in &grant.policies {
-                if !policy_names.contains(p) {
-                    errs.push(format!("scene `{name}` 引用了不存在的策略: `{p}`"));
-                }
-            }
-        }
         for parent in &scene.extends {
             if !scenes.contains_key(parent) {
                 errs.push(format!("scene `{name}` 继承了不存在的场景: `{parent}`"));
@@ -548,5 +559,24 @@ mod tests {
     fn positive_plus_negated_is_fine() {
         let errs = validate_scene(&scene_with(vec![rule(vec!["doc/**", "!doc/secret/**"])]));
         assert!(errs.is_empty(), "不该报错: {errs:?}");
+    }
+
+    /// 场景名 = 变量名形状：字母/下划线开头，其后字母数字下划线。
+    #[test]
+    fn scene_name_must_be_identifier() {
+        assert!(is_valid_scene_name("start"));
+        assert!(is_valid_scene_name("_tmp2"));
+        assert!(is_valid_scene_name("scene_A"));
+        for bad in ["", "1abc", "a-b", "a.b", "a b", "中文", "a/b"] {
+            assert!(!is_valid_scene_name(bad), "`{bad}` 不该合法");
+        }
+
+        let mut s = scene_with(vec![]);
+        s.name = "1bad".to_string();
+        let errs = validate_scene(&s);
+        assert!(
+            errs.iter().any(|e| e.contains("非法")),
+            "应当报错，实际: {errs:?}"
+        );
     }
 }

@@ -47,11 +47,8 @@ mod tests {
     use indexmap::IndexMap;
     use uuid::Uuid;
 
-    fn grant(auto_run: bool, policies: &[&str]) -> ToolGrant {
-        ToolGrant {
-            auto_run,
-            policies: policies.iter().map(|s| s.to_string()).collect(),
-        }
+    fn grant(auto_run: bool) -> ToolGrant {
+        ToolGrant { auto_run }
     }
 
     fn scene(name: &str, extends: &[&str], tools: Vec<(&str, ToolGrant)>) -> SceneSpec {
@@ -83,11 +80,11 @@ mod tests {
             scene(
                 "a",
                 &[],
-                vec![("t1", grant(false, &[])), ("t2", grant(false, &[]))],
+                vec![("t1", grant(false)), ("t2", grant(false))],
             ),
         );
-        scenes.insert("b".to_string(), scene("b", &[], vec![("t2", grant(true, &[]))]));
-        scenes.insert("c".to_string(), scene("c", &[], vec![("t3", grant(true, &[]))]));
+        scenes.insert("b".to_string(), scene("b", &[], vec![("t2", grant(true))]));
+        scenes.insert("c".to_string(), scene("c", &[], vec![("t3", grant(true))]));
 
         let cap = merge_scene_stack(
             &["a".to_string(), "b".to_string(), "c".to_string()],

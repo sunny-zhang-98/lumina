@@ -124,18 +124,10 @@ pub(crate) fn build_stack(
         }
     }
 
-    // 场景直接引用的策略（blacklist / whitelist）
+    // 场景引用的策略（blacklist / whitelist）
     for pname in &cap.policies {
         if let Some(def) = sop.policies.get(pname) {
             policy_to_chain(pname, def, &mut tool_policies);
-        }
-    }
-    // 工具绑定的策略（blacklist / whitelist）
-    for grant in cap.tools.values() {
-        for pname in &grant.policies {
-            if let Some(def) = sop.policies.get(pname) {
-                policy_to_chain(pname, def, &mut tool_policies);
-            }
         }
     }
 

@@ -14,7 +14,7 @@
 import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { SopItem } from '@/api/chat'
-import { deleteSop } from '@/api/flow'
+import { deleteSop } from '@/api/sop'
 import WorkspacePicker from '@/components/WorkspacePicker.vue'
 
 const props = defineProps<{

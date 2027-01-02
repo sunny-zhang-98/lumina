@@ -9,6 +9,8 @@ export type StepType = 'user_talk' | 'send_command' | 'tool_call'
 export interface NextStep {
   scene?: string | null
   node?: string | null
+  /** 产生这条跨场景出口的栈操作（push / replace / reset）。手画连线为空。 */
+  op?: string | null
 }
 
 export interface SceneStep {
@@ -22,8 +24,6 @@ export interface SceneStep {
 
 export interface ToolGrant {
   auto_run: boolean
-  /** 绑定的策略名（本 SOP 的 policies/）。 */
-  policies: string[]
 }
 
 /** 资源操作：读 / 新建 / 改 / 删。 */
@@ -118,10 +118,11 @@ export function getSopDetail(name: string): Promise<SopDetail> {
   return req(`/api/sops/${encodeURIComponent(name)}`)
 }
 
-export function putSop(name: string, spec: SopSpec, expectHash: string | null): Promise<void> {
-  return req(`/api/sops/${encodeURIComponent(name)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ spec, expect_hash: expectHash }),
+/** 新建 SOP：只给名字，其余字段（含入口场景 start）由后端补全。 */
+export function createSop(name: string): Promise<void> {
+  return req('/api/sops', {
+    method: 'POST',
+    body: { name },
   })
 }
 
@@ -144,7 +145,7 @@ export function patchSopMeta(
 ): Promise<{ saved: boolean; name: string }> {
   return req(`/api/sops/${encodeURIComponent(name)}/meta`, {
     method: 'PATCH',
-    body: JSON.stringify({ ...patch, expect_hash: expectHash }),
+    body: { ...patch, expect_hash: expectHash },
   })
 }
 
@@ -167,19 +168,68 @@ export function listScenes(sop: string): Promise<SceneMeta[]> {
 }
 
 export function getScene(sop: string, scene: string): Promise<SceneSpec> {
-  return req(`/api/scenes/${encodeURIComponent(sop)}/${encodeURIComponent(scene)}`)
+  return req(`/api/scenes/${encodeURIComponent(sop)}/${scene}`)
 }
 
-export function putScene(
+/** 新建场景（同名已存在会被后端拒绝）。只给名字，其余字段后端填默认值。 */
+export function createScene(sop: string, name: string): Promise<void> {
+  return req(`/api/scenes/${encodeURIComponent(sop)}`, {
+    method: 'POST',
+    body: { name },
+  })
+}
+
+/** 改场景基础信息（标题 / 提示词 / 继承 / 仅继承）。链不动。 */
+export function patchSceneMeta(
   sop: string,
   scene: string,
-  spec: SceneSpec,
-  expectHash: string | null,
+  patch: {
+    title?: string | null
+    persona?: { layout: string } | null
+    extends?: string[]
+    inherit_only?: boolean
+  },
 ): Promise<void> {
-  return req(`/api/scenes/${encodeURIComponent(sop)}/${encodeURIComponent(scene)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ spec, expect_hash: expectHash }),
-  })
+  return req(
+    `/api/scenes/${encodeURIComponent(sop)}/${scene}/meta`,
+    { method: 'PATCH', body: patch },
+  )
+}
+
+/** 改工具授权 + remove。链不动。 */
+export function putSceneTools(
+  sop: string,
+  scene: string,
+  body: { tools: Record<string, ToolGrant>; remove: string[] },
+): Promise<void> {
+  return req(
+    `/api/scenes/${encodeURIComponent(sop)}/${scene}/tools`,
+    { method: 'PUT', body },
+  )
+}
+
+/** 改场景引用的策略名。链不动。 */
+export function putScenePolicies(
+  sop: string,
+  scene: string,
+  policies: string[],
+): Promise<void> {
+  return req(
+    `/api/scenes/${encodeURIComponent(sop)}/${scene}/policies`,
+    { method: 'PUT', body: { policies } },
+  )
+}
+
+/** 改资源规则 + 默认档位。链不动。 */
+export function putSceneResources(
+  sop: string,
+  scene: string,
+  body: { resources: ResourceRule[]; resource_default?: ResourceMode | null },
+): Promise<void> {
+  return req(
+    `/api/scenes/${encodeURIComponent(sop)}/${scene}/resources`,
+    { method: 'PUT', body },
+  )
 }
 
 export type DeleteMode = 'self' | 'cascade'
@@ -195,15 +245,15 @@ export function deleteStep(sop: string, stepId: string, mode: DeleteMode = 'casc
 }
 
 export function deleteScene(sop: string, scene: string): Promise<void> {
-  return req(`/api/scenes/${encodeURIComponent(sop)}/${encodeURIComponent(scene)}`, {
+  return req(`/api/scenes/${encodeURIComponent(sop)}/${scene}`, {
     method: 'DELETE',
   })
 }
 
 export function renameScene(sop: string, scene: string, to: string): Promise<void> {
-  return req(`/api/scenes/${encodeURIComponent(sop)}/${encodeURIComponent(scene)}/rename`, {
+  return req(`/api/scenes/${encodeURIComponent(sop)}/${scene}/rename`, {
     method: 'POST',
-    body: JSON.stringify({ to }),
+    body: { to },
   })
 }
 

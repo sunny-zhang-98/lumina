@@ -115,7 +115,11 @@ async function onSaveStep(d: StepDraft): Promise<void> {
     type: d.type,
     title: d.title,
     config: d.config,
-    next: d.next.map((n) => ({ scene: n.scene ?? null, node: n.node ?? null })),
+    next: d.next.map((n) => ({
+      scene: n.scene ?? null,
+      node: n.node ?? null,
+      op: n.op ?? null,
+    })),
   })
   if (!ok) return
   ElMessage.success('已保存')
@@ -188,7 +192,11 @@ async function onDeleteChoice(index: number): Promise<void> {
       type: detail.type,
       title: detail.title,
       config: detail.config ?? {},
-      next: next.map(n => ({ scene: n.scene ?? null, node: n.node ?? null })),
+      next: next.map((n) => ({
+        scene: n.scene ?? null,
+        node: n.node ?? null,
+        op: n.op ?? null,
+      })),
     })
     if (ok) ElMessage.success('已删除该待选')
   } finally {

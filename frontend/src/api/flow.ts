@@ -1,237 +1,19 @@
-// SOP 流程图的 API 封装。
+// 流程图 / 运行态 API 封装。
 //
-// **SOP 即流**：没有「流程表」了，一张图就是一份 `sop.yaml`。
-// 编辑模型也跟着变了 —— 以前节点/连线各有一个接口、点一下发一次请求；
-// 现在只有一个 `PUT /api/sops/{name}`，要求提交**完整的** `SopSpec`。
-// 所以画布不能再「改一处发一次」，必须先攒草稿，最后一次性保存。
-//
-// 两个函数就够了：
-// - `getSop(name)` 拿原始 spec + 指纹
-// - `saveSop(name, spec, expectHash)` 原样送回
+// 场景与 SOP 的读写（scene / 链 / 元信息）在 `./sop.ts`，这里只管**运行态**：
+// 拉 flow 状态、推进、场景栈操作。`patchStep` 是 flow 侧的写口。
 
 import { req } from './client'
-import type { ResourceAccess, ResourceMode } from './sop'
+import type { ResourceAccess, ResourceMode, StepType } from './sop'
 
-// ── 与后端 `SopSpec` 一对一的类型 ─────────────────────────────────────────
-//
-// 字段名、大小写、可选性必须与 `src/sop/spec.rs` 完全一致，否则
-// `PUT` 会被后端拒掉（`deny_unknown_fields` 没开，但缺必填字段会失败）。
+export type { StepType }
 
-export type StepType = 'switch_mode' | 'scene' | 'send_command' | 'user_talk' | 'prune' | 'tool_call'
+// ── 写 ──
 
-export interface StepNode {
-  id: string
-  type: StepType
-  title: string
-  /** 不透明配置。switch_mode 是 `{ mode_id }`，send_command 是一整套发送参数，tool_call 是 `{ tool, params }`。 */
-  config: Record<string, unknown>
-  /** 下游出口，就是目标节点的 id。连线不存名字，按钮文字取目标节点标题。 */
-  next: string[]
-  /**
-   * 画布坐标。`undefined` = 文件里没写（前端网格兜底摆放，不回写）。
-   *
-   * 拖动结束和「自动布局」都走 `patchSopPositions` 单独落盘，**不**产生
-   * 「未保存」状态 —— 摆位置是纯展示操作。
-   */
-  position?: { x: number; y: number }
-}
-
-export interface PromptSpec {
-  layout: string
-}
-
-export interface ToolPerm {
-  auto_run: boolean
-}
-
-export interface ModeDef {
-  name: string
-  /** 工具名 → 是否免确认。 */
-  auto_run?: Record<string, boolean>
-  /** 工具名 → 策略名列表（引用顶层 `policies`）。 */
-  policies?: Record<string, string[]>
-}
-
-export interface PolicyDef {
-  /** `blacklist` / `whitelist` / `danger`。 */
-  kind: string
-  /** 绑定的工具名。 */
-  tool: string
-  name?: string
-  /** Lua 脚本，必须定义 `function check(params)`。 */
-  script: string
-}
-
-/**
- * 一份完整的 `sop.yaml`。
- *
- * 这个结构会被原样 `PUT` 回去，所以**不要**在这里做任何字段增删 ——
- * 后端序列化时用的就是同一份结构。
- */
-export interface SopSpec {
-  apiVersion: number
-  name: string
-  title?: string | null
-  description?: string | null
-  version?: string | null
-  prompt: PromptSpec
-  tools: Record<string, ToolPerm>
-  /** 是否下发元工具基础对（`tool.list` / `tool.detail`）。 */
-  meta_tools?: boolean
-  /** 是否额外下发 `tool.invoke`。依赖 `meta_tools`。 */
-  enable_invoke?: boolean
-  /** 是否额外下发 `tool.request`。依赖 `meta_tools`。 */
-  enable_request?: boolean
-  default_model?: string | null
-  /** 模式 id（UUID）→ 模式定义。 */
-  modes: Record<string, ModeDef>
-  /** 策略名 → 策略定义。定义一次，全局复用。 */
-  policies: Record<string, PolicyDef>
-  /** 会话开局的默认工作模式，必须是 `modes` 的某个 key。 */
-  default_mode?: string | null
-  /** 脚本原文，本步不解析。 */
-  scripts: Record<string, unknown>
-  /** 起点节点 id。 */
-  entry: string
-  nodes: StepNode[]
-}
-
-/** `GET /api/sops/{name}` 的响应（只取本文件用得到的字段）。 */
-export interface SopDetail {
-  name: string
-  ok: boolean
-  path: string
-  title: string | null
-  description: string | null
-  version: string | null
-  prompt: string | null
-  entry: string | null
-  tools: unknown
-  modes: unknown
-  nodes: unknown[]
-  connects: unknown[]
-  /** 原始 spec，直接改这个。 */
-  spec: SopSpec | null
-  /** 回写时带上，防覆盖别人的改动。 */
-  fingerprint: string | null
-  errors: string[]
-}
-
-// ── 读写 ──
-
-/** 读一份 SOP。失败（含加载失败）都从 `ok` / `errors` 里看。 */
-export function getSop(name: string): Promise<SopDetail> {
-  return req<SopDetail>(`/api/sops/${encodeURIComponent(name)}`)
-}
-
-/**
- * 保存一份 SOP。
- *
- * `expectHash` 传打开时拿到的 `fingerprint`：磁盘被别人改过会抛 409。
- * 新建传 `null`。
- */
-export function saveSop(
-  name: string,
-  spec: SopSpec,
-  expectHash: string | null,
-): Promise<{ ok: boolean }> {
-  return req<{ ok: boolean }>(`/api/sops/${encodeURIComponent(name)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ spec, expect_hash: expectHash }),
-  })
-}
-
-// ── 分段写 ──────────────────────────────────────────────────────────────
-//
-// 两个弹窗（角色设置 / 画布）都在改同一份 `sop.yaml`。如果各自都整份 `PUT`，
-// 就会互相覆盖对方没在看的字段。所以按「谁管哪段」拆成两个接口，
-// 后端保证每次只动指定的那几个字段，其余原样保留。
-
-/**
- * 只改「角色那一段」：标题 / 提示词 / 工具 / 元工具 / 默认模型 / 默认模式。
- *
- * **全部必填**：传什么就设什么。空字符串就是空值 —— 标题空 = 退回用 `name`
- * 显示，模型空 = 用系统默认，默认模式空 = 不指定。没有「不传 = 不动」。
- *
- * `nodes` / `next` / `modes` / `policies` / `scripts` 永远不碰。
- */
-export interface SopMetaPatch {
-  title: string
-  /** 系统提示词（对应 `prompt.layout`）。 */
-  prompt: string
-  /** 工具名 → 放行配置。整表替换。 */
-  tools: Record<string, ToolPerm>
-  meta_tools: boolean
-  enable_invoke: boolean
-  enable_request: boolean
-  /** 默认模型。空字符串 = 用系统默认。 */
-  default_model: string
-  /** 默认工作模式（UUID 字符串）。空字符串 = 不指定。 */
-  default_mode: string
-}
-
-export function patchSopMeta(
-  name: string,
-  patch: SopMetaPatch,
-  expectHash: string | null,
-): Promise<{ ok: boolean }> {
-  return req<{ ok: boolean }>(`/api/sops/${encodeURIComponent(name)}/meta`, {
-    method: 'PATCH',
-    body: JSON.stringify({ ...patch, expect_hash: expectHash }),
-  })
-}
-
-/**
- * 只改「一个工作模式」：名称 / 放行表 / 策略。
- *
- * **只传要改的字段** —— 没传的后端保持原值。这和 `patchSopMeta` 的
- * 「传什么就设什么」不同：那边是一个完整编辑面板，这边是就地改一项。
- *
- * `nodes` / `prompt` / `tools` / 顶层 `policies` / 其它模式都不碰，
- * 所以和画布整份 `PUT` 同时开着也不会互相覆盖。
- */
-export interface SopModePatch {
-  name?: string
-  auto_run?: Record<string, boolean>
-  policies?: Record<string, string[]>
-}
-
-export function patchSopMode(
-  name: string,
-  modeId: string,
-  patch: SopModePatch,
-  expectHash: string | null,
-): Promise<{ saved: boolean; name: string; mode_id: string }> {
-  return req(`/api/sops/${encodeURIComponent(name)}/modes/${encodeURIComponent(modeId)}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ ...patch, expect_hash: expectHash }),
-  })
-}
-
-/**
- * 只改「顶层策略库」`spec.policies`（整表替换）。
- */
-export function patchSopPolicies(
-  name: string,
-  policies: Record<string, PolicyDef>,
-  expectHash: string | null,
-): Promise<{ saved: boolean; name: string }> {
-  return req(`/api/sops/${encodeURIComponent(name)}/policies`, {
-    method: 'PATCH',
-    body: JSON.stringify({ policies, expect_hash: expectHash }),
-  })
-}
-
-/**
- * 删掉一份 SOP 的整个目录。**不可恢复**，调用方必须先二次确认。
- *
- * 只删磁盘上的文件，不动数据库：已绑这条 SOP 的会话记录还在，
- * 只是它们之后再加载就找不到 spec 了。
- */
 /**
  * 改一个节点的完整内容：`type` / `title` / `config` / `next`。
  *
- * 后端 `PATCH /api/sops/{name}/steps/{step_id}`：在同一把写锁里「读 scene → 改 → 写回」，
+ * 后端 `PATCH /api/sops/{name}/steps/{step_id}`：在同一把写锁里「读 scene → 改 → 写回」,
  * 节点所属 scene 由后端反查。`id` / `position` 保留不变。
  */
 export function patchStep(
@@ -242,25 +24,19 @@ export function patchStep(
     title: string
     config: Record<string, unknown>
     /** `null` = 不改出口（只改标题时传）。 */
-    next: { scene: string | null; node: string | null }[] | null
+    next: { scene: string | null; node: string | null; op?: string | null }[] | null
   },
 ): Promise<void> {
   return req<void>(
     `/api/sops/${encodeURIComponent(name)}/steps/${encodeURIComponent(stepId)}`,
     {
       method: 'PATCH',
-      body: JSON.stringify(patch),
+      body: patch,
     },
   )
 }
 
-export function deleteSop(name: string): Promise<{ deleted: boolean; name: string }> {
-  return req<{ deleted: boolean; name: string }>(`/api/sops/${encodeURIComponent(name)}`, {
-    method: 'DELETE',
-  })
-}
-
-// ── 运行态（这两条没变，仍然按 session 查） ──
+// ── 运行态（按 session 查） ──
 
 export interface FlowChoice {
   /** 目标所在 scene。点卡片推进时后端按 step_id 定位，这个用于展示跨场景。 */
@@ -371,11 +147,11 @@ export function nextStep(
 ): Promise<{ ok: boolean }> {
   return req<{ ok: boolean }>('/api/flows/next', {
     method: 'POST',
-    body: JSON.stringify({
+    body: {
       session_id: sessionId,
       target_step_id: targetStepId,
       next_index: nextIndex,
-    }),
+    },
   })
 }
 
@@ -392,11 +168,11 @@ export function routeTo(
 ): Promise<{ ok: boolean }> {
   return req<{ ok: boolean }>('/api/flows/route', {
     method: 'POST',
-    body: JSON.stringify({
+    body: {
       session_id: sessionId,
       from_step_id: fromStepId,
       to_step_id: toStepId,
-    }),
+    },
   })
 }
 
@@ -409,7 +185,7 @@ export function routeTo(
 export function submitFlowInput(sessionId: string, text: string): Promise<{ ok: boolean }> {
   return req<{ ok: boolean }>('/api/flows/input', {
     method: 'POST',
-    body: JSON.stringify({ session_id: sessionId, text }),
+    body: { session_id: sessionId, text },
   })
 }
 
@@ -437,7 +213,7 @@ export function sceneOp(
 ): Promise<SceneOpResult> {
   return req<SceneOpResult>('/api/flows/scene', {
     method: 'POST',
-    body: JSON.stringify({ session_id: sessionId, op, scene }),
+    body: { session_id: sessionId, op, scene },
   })
 }
 

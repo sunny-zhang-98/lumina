@@ -53,11 +53,23 @@ interfaces:
     - path: "GET /api/scenes/{sop}"
       desc: "场景列表"
       caller: "前端场景管理页"
+    - path: "POST /api/scenes/{sop}"
+      desc: "新建场景（同名已存在则 409）"
+      caller: "前端场景管理页 / 新建 SOP 入口场景"
     - path: "GET /api/scenes/{sop}/{scene}"
       desc: "读单个场景"
       caller: "前端场景管理页"
-    - path: "PUT /api/scenes/{sop}/{scene}"
-      desc: "保存场景"
+    - path: "PATCH /api/scenes/{sop}/{scene}/meta"
+      desc: "改场景基础信息（标题/提示词/继承/仅继承），链不动"
+      caller: "前端场景管理页"
+    - path: "PUT /api/scenes/{sop}/{scene}/tools"
+      desc: "改场景工具授权 + remove，链不动"
+      caller: "前端场景管理页"
+    - path: "PUT /api/scenes/{sop}/{scene}/policies"
+      desc: "改场景引用的策略名，链不动"
+      caller: "前端场景管理页"
+    - path: "PUT /api/scenes/{sop}/{scene}/resources"
+      desc: "改场景资源规则 + 默认档位，链不动"
       caller: "前端场景管理页"
     - path: "DELETE /api/scenes/{sop}/{scene}"
       desc: "删除场景"
@@ -85,8 +97,11 @@ interfaces:
     - symbol: "SopRegistry::save_sop"
       desc: "写 SOP 壳"
       caller: "api::sops"
-    - symbol: "SopRegistry::save_scene"
-      desc: "写单个场景"
+    - symbol: "SopRegistry::create_scene"
+      desc: "新建场景（同名拒绝）"
+      caller: "api::scenes"
+    - symbol: "SopRegistry::update_scene_meta / _tools / _policies / _resources"
+      desc: "只改各自字段（链不动）"
       caller: "api::scenes"
     - symbol: "SopRegistry::save_tool_pack"
       desc: "写工具包"
@@ -119,6 +134,13 @@ files:
     - src/sop/load.rs
     - src/sop/validate.rs
     - src/sop/store.rs
+    - src/sop/scene.rs
+    - src/sop/scene_stack.rs
+    - src/sop/update/mod.rs
+    - src/sop/update/meta.rs
+    - src/sop/update/tools.rs
+    - src/sop/update/policies.rs
+    - src/sop/update/resources.rs
     - src/sop/watch.rs
     - src/sop/builtin.rs
     - src/pack/mod.rs

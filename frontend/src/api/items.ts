@@ -40,7 +40,7 @@ export function listTools(sop: string): Promise<ToolItem[]> {
 export function createTool(sop: string, spec: ToolItem): Promise<void> {
   return req(`/api/sops/${enc(sop)}/tools`, {
     method: 'POST',
-    body: JSON.stringify(spec),
+    body: spec,
   })
 }
 
@@ -52,7 +52,7 @@ export function updateTool(
 ): Promise<void> {
   return req(`/api/sops/${enc(sop)}/tools/${enc(name)}`, {
     method: 'PUT',
-    body: JSON.stringify({ ...spec, expect_hash: expectHash }),
+    body: { ...spec, expect_hash: expectHash },
   })
 }
 
@@ -67,7 +67,7 @@ export function listPolicies(sop: string): Promise<PolicyItem[]> {
 export function createPolicy(sop: string, spec: PolicyItem): Promise<void> {
   return req(`/api/sops/${enc(sop)}/policies`, {
     method: 'POST',
-    body: JSON.stringify(spec),
+    body: spec,
   })
 }
 
@@ -79,7 +79,7 @@ export function updatePolicy(
 ): Promise<void> {
   return req(`/api/sops/${enc(sop)}/policies/${enc(name)}`, {
     method: 'PUT',
-    body: JSON.stringify({ ...spec, expect_hash: expectHash }),
+    body: { ...spec, expect_hash: expectHash },
   })
 }
 

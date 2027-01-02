@@ -6,10 +6,13 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::sop::spec::{Next, SceneSpec, StepNode, StepType};
+use crate::sop::spec::{
+    Next, PromptSpec, ResourceMode, ResourceRule, SceneSpec, StepNode, StepType, ToolGrant,
+};
 use crate::sop::DeleteMode;
 use crate::sop::StoreError;
 use crate::AppState;
+use indexmap::IndexMap;
 use uuid::Uuid;
 
 pub type ApiErr = (StatusCode, String);
@@ -122,25 +125,148 @@ pub async fn get_scene(
 }
 
 #[derive(Debug, Deserialize)]
-pub struct ScenePutBody {
-    pub spec: SceneSpec,
-    pub expect_hash: Option<String>,
+pub struct SceneCreateBody {
+    pub name: String,
 }
 
-pub async fn put_scene(
+/// POST /api/scenes/{sop} —— 新建场景（同名已存在则拒绝）。
+///
+/// 只收一个 `name`：其余字段由后端填默认值 —— 空场景的 `entry` 是一个
+/// `user_talk` 节点，`tools` / `policies` / `resources` 都空。
+pub async fn create_scene(
+    State(state): State<Arc<AppState>>,
+    Path(sop): Path<String>,
+    Json(body): Json<SceneCreateBody>,
+) -> Result<Json<()>, ApiErr> {
+    let name = body.name.trim().to_string();
+    if !crate::sop::validate::is_valid_scene_name(&name) {
+        return Err(bad(
+            "场景名非法：只能用字母、数字、下划线，且不能以数字开头",
+        ));
+    }
+    // 快路径：同名已存在直接 409（锁内 create_scene 仍会兜底拒绝）。
+    let Some(loaded) = state.sops.get(&sop) else {
+        return Err(not_found(format!("SOP 不存在: {sop}")));
+    };
+    if loaded.scene(&name).is_some() {
+        return Err((StatusCode::CONFLICT, format!("场景 `{name}` 已存在")));
+    }
+    let entry = Uuid::new_v4();
+    let spec = SceneSpec {
+        api_version: 2,
+        name,
+        title: None,
+        persona: None,
+        extends: vec![],
+        inherit_only: false,
+        remove: vec![],
+        tools: Default::default(),
+        policies: vec![],
+        resources: vec![],
+        resource_default: Some(crate::sop::spec::ResourceMode::Ask),
+        entry,
+        steps: vec![StepNode {
+            id: entry,
+            r#type: StepType::UserTalk,
+            title: "开始".to_string(),
+            config: serde_json::json!({}),
+            next: vec![],
+            position: None,
+        }],
+    };
+    state.sops.create_scene(&sop, &spec).map_err(map_err)?;
+    Ok(Json(()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SceneMetaBody {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub persona: Option<PromptSpec>,
+    #[serde(default)]
+    pub extends: Vec<String>,
+    #[serde(default)]
+    pub inherit_only: bool,
+}
+
+/// PATCH /api/scenes/{sop}/{scene}/meta —— 改基础信息（链不动）。
+pub async fn patch_scene_meta(
     State(state): State<Arc<AppState>>,
     Path((sop, scene)): Path<(String, String)>,
-    Json(body): Json<ScenePutBody>,
+    Json(body): Json<SceneMetaBody>,
 ) -> Result<Json<()>, ApiErr> {
-    if body.spec.name != scene {
-        return Err(bad(format!(
-            "路径里的 scene（{scene}）与 spec.name（{}）不一致",
-            body.spec.name
-        )));
-    }
     state
         .sops
-        .save_scene(&sop, &body.spec, body.expect_hash.as_deref())
+        .update_scene_meta(
+            &sop,
+            &scene,
+            body.title,
+            body.persona,
+            body.extends,
+            body.inherit_only,
+        )
+        .map_err(map_err)?;
+    Ok(Json(()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SceneToolsBody {
+    #[serde(default)]
+    pub tools: IndexMap<String, ToolGrant>,
+    #[serde(default)]
+    pub remove: Vec<String>,
+}
+
+/// PUT /api/scenes/{sop}/{scene}/tools —— 改工具授权 + remove（链不动）。
+pub async fn put_scene_tools(
+    State(state): State<Arc<AppState>>,
+    Path((sop, scene)): Path<(String, String)>,
+    Json(body): Json<SceneToolsBody>,
+) -> Result<Json<()>, ApiErr> {
+    state
+        .sops
+        .update_scene_tools(&sop, &scene, body.tools, body.remove)
+        .map_err(map_err)?;
+    Ok(Json(()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ScenePoliciesBody {
+    #[serde(default)]
+    pub policies: Vec<String>,
+}
+
+/// PUT /api/scenes/{sop}/{scene}/policies —— 改场景引用的策略名（链不动）。
+pub async fn put_scene_policies(
+    State(state): State<Arc<AppState>>,
+    Path((sop, scene)): Path<(String, String)>,
+    Json(body): Json<ScenePoliciesBody>,
+) -> Result<Json<()>, ApiErr> {
+    state
+        .sops
+        .update_scene_policies(&sop, &scene, body.policies)
+        .map_err(map_err)?;
+    Ok(Json(()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SceneResourcesBody {
+    #[serde(default)]
+    pub resources: Vec<ResourceRule>,
+    #[serde(default)]
+    pub resource_default: Option<ResourceMode>,
+}
+
+/// PUT /api/scenes/{sop}/{scene}/resources —— 改资源规则 + 默认档位（链不动）。
+pub async fn put_scene_resources(
+    State(state): State<Arc<AppState>>,
+    Path((sop, scene)): Path<(String, String)>,
+    Json(body): Json<SceneResourcesBody>,
+) -> Result<Json<()>, ApiErr> {
+    state
+        .sops
+        .update_scene_resources(&sop, &scene, body.resources, body.resource_default)
         .map_err(map_err)?;
     Ok(Json(()))
 }

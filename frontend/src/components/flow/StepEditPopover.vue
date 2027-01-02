@@ -22,7 +22,7 @@ export interface StepDraft {
   type: StepType
   title: string
   config: Record<string, unknown>
-  next: { scene?: string | null; node?: string | null }[]
+  next: { scene?: string | null; node?: string | null; op?: string | null }[]
 }
 
 const visible = defineModel<boolean>('modelValue', { default: false })
@@ -58,7 +58,8 @@ const TYPE_LABEL: Record<StepType, string> = {
 const form = reactive<{
   title: string
   type: StepType
-  next: { scene: string; node: string }[]
+  /** `op` 是跨场景出口的来源记录（push / replace / reset），必须原样带回去。 */
+  next: { scene: string; node: string; op?: string | null }[]
 }>({
   title: '',
   type: 'user_talk',
@@ -89,6 +90,7 @@ function fill(step: StepDraft): void {
   form.next = (step.next ?? []).map((n) => ({
     scene: n.scene ?? '',
     node: n.node ?? '',
+    op: n.op ?? null,
   }))
 
   cmd.content = typeof c.content === 'string' ? c.content : ''
@@ -124,7 +126,7 @@ function nodeOptions(scene: string): { id: string; title: string }[] {
 }
 
 function addNext(): void {
-  form.next.push({ scene: '', node: '' })
+  form.next.push({ scene: '', node: '', op: null })
 }
 
 function removeNext(i: number): void {
@@ -182,7 +184,7 @@ function submit(): void {
     config,
     next: form.next
       .filter((n) => n.scene || n.node)
-      .map((n) => ({ scene: n.scene || null, node: n.node || null })),
+      .map((n) => ({ scene: n.scene || null, node: n.node || null, op: n.op ?? null })),
   })
 }
 

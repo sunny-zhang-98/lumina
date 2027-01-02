@@ -14,6 +14,7 @@ pub mod scene;
 pub mod scene_stack;
 pub mod spec;
 pub mod store;
+pub mod update;
 pub mod validate;
 pub mod watch;
 
@@ -299,19 +300,6 @@ impl SopRegistry {
         }
 
         store::save_scene(&self.root, sop_name, &spec, None)?;
-        self.reload();
-        Ok(())
-    }
-
-    pub fn save_scene(
-        &self,
-        sop_name: &str,
-        spec: &SceneSpec,
-        expect_hash: Option<&str>,
-    ) -> Result<(), StoreError> {
-        let lock = self.write_lock(sop_name);
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        store::save_scene(&self.root, sop_name, spec, expect_hash)?;
         self.reload();
         Ok(())
     }

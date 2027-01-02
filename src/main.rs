@@ -355,13 +355,14 @@ async fn main() {
         )
         .route("/api/plugin-ws", get(api::plugins::plugin_ws))
         .route("/api/history/user", get(api::history::user_texts))
-        .route("/api/sops", get(api::sops::list_sops))
+        .route(
+            "/api/sops",
+            get(api::sops::list_sops).post(api::sops::create_sop),
+        )
         .route("/api/sops/reload", post(api::sops::reload_sops))
         .route(
             "/api/sops/{name}",
-            get(api::sops::get_sop)
-                .put(api::sops::save_sop)
-                .delete(api::sops::delete_sop),
+            get(api::sops::get_sop).delete(api::sops::delete_sop),
         )
         .route(
             "/api/sops/{name}/meta",
@@ -382,13 +383,27 @@ async fn main() {
         )
         .route(
             "/api/scenes/{sop}",
-            get(api::scenes::list_scenes),
+            get(api::scenes::list_scenes).post(api::scenes::create_scene),
         )
         .route(
             "/api/scenes/{sop}/{scene}",
-            get(api::scenes::get_scene)
-                .put(api::scenes::put_scene)
-                .delete(api::scenes::delete_scene),
+            get(api::scenes::get_scene).delete(api::scenes::delete_scene),
+        )
+        .route(
+            "/api/scenes/{sop}/{scene}/meta",
+            axum::routing::patch(api::scenes::patch_scene_meta),
+        )
+        .route(
+            "/api/scenes/{sop}/{scene}/tools",
+            axum::routing::put(api::scenes::put_scene_tools),
+        )
+        .route(
+            "/api/scenes/{sop}/{scene}/policies",
+            axum::routing::put(api::scenes::put_scene_policies),
+        )
+        .route(
+            "/api/scenes/{sop}/{scene}/resources",
+            axum::routing::put(api::scenes::put_scene_resources),
         )
         .route(
             "/api/scenes/{sop}/{scene}/rename",

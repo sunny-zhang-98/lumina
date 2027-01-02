@@ -167,37 +167,79 @@ pub(crate) async fn get_sop(
 }
 
 #[derive(Debug, serde::Deserialize)]
-pub(crate) struct SaveBody {
-    spec: sop::SopSpec,
-    #[serde(default)]
-    expect_hash: Option<String>,
+pub(crate) struct SopCreateBody {
+    name: String,
 }
 
-/// PUT /api/sops/{name} —— 保存 SOP 壳（元信息）。
-pub(crate) async fn save_sop(
+/// POST /api/sops —— 新建 SOP，只收一个 `name`。
+///
+/// 其余字段由后端填默认值，并同时建好入口场景（同名 `start`，带一个
+/// `user_talk` 节点）—— 新建完就是一个能跑的 SOP。
+pub(crate) async fn create_sop(
     State(state): State<Arc<AppState>>,
-    Path(name): Path<String>,
-    Json(body): Json<SaveBody>,
+    Json(body): Json<SopCreateBody>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    if body.spec.name != name {
+    let name = body.name.trim().to_string();
+    if name.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "SOP 名不能为空".to_string()));
+    }
+    if name.contains('/') || name.contains('\\') {
         return Err((
             StatusCode::BAD_REQUEST,
-            format!(
-                "路径里的 name（{name}）与 spec.name（{}）不一致",
-                body.spec.name
-            ),
+            "SOP 名不能包含 / 或 \\".to_string(),
         ));
     }
-
-    let errs = sop::validate::validate_sop(&body.spec, &name);
-    if !errs.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, errs.join("\n")));
+    if state.sops.get(&name).is_some() {
+        return Err((StatusCode::CONFLICT, format!("SOP `{name}` 已存在")));
     }
 
-    match state.sops.save_sop(&body.spec, body.expect_hash.as_deref()) {
-        Ok(()) => Ok(Json(json!({ "saved": true, "name": name }))),
-        Err(e) => Err(sop_err(e, &name)),
-    }
+    let entry_scene = "start".to_string();
+    let spec = sop::spec::SopSpec {
+        api_version: 2,
+        name: name.clone(),
+        title: None,
+        description: None,
+        version: None,
+        prompt: sop::spec::PromptSpec {
+            layout: "你是助手".to_string(),
+        },
+        default_model: None,
+        meta_tools: false,
+        enable_invoke: false,
+        enable_request: false,
+        entry_scene,
+    };
+    state.sops.save_sop(&spec, None).map_err(|e| sop_err(e, &name))?;
+
+    let entry = uuid::Uuid::new_v4();
+    let scene = sop::spec::SceneSpec {
+        api_version: 2,
+        name: "start".to_string(),
+        title: None,
+        persona: None,
+        extends: vec![],
+        inherit_only: false,
+        remove: vec![],
+        tools: Default::default(),
+        policies: vec![],
+        resources: vec![],
+        resource_default: Some(sop::spec::ResourceMode::Ask),
+        entry,
+        steps: vec![sop::spec::StepNode {
+            id: entry,
+            r#type: sop::spec::StepType::UserTalk,
+            title: "开始".to_string(),
+            config: serde_json::json!({}),
+            next: vec![],
+            position: None,
+        }],
+    };
+    state
+        .sops
+        .create_scene(&name, &scene)
+        .map_err(|e| sop_err(e, &name))?;
+
+    Ok(Json(json!({ "created": true, "name": name })))
 }
 
 /// PATCH /api/sops/{name}/meta —— 只改 SOP 壳的元信息。

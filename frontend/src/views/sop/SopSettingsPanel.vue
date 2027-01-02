@@ -5,19 +5,11 @@
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import {
-  getSopDetail,
-  patchSopMeta,
-  putScene,
-  putSop,
-  type SopDetail,
-  type SopSpec,
-} from '@/api/sop'
+import { getSopDetail, patchSopMeta, type SopDetail } from '@/api/sop'
 import { useChatSession } from '@/stores/session'
 
 const props = defineProps<{
   sessionSopName: string | null
-  mode?: 'edit' | 'create'
 }>()
 
 const session = useChatSession()
@@ -29,20 +21,12 @@ const emit = defineEmits<{
   deleted: [sopName: string]
 }>()
 
-const mode = ref<'edit' | 'create'>(props.mode ?? 'edit')
 const sopName = ref<string | null>(props.sessionSopName)
 
 watch(
   () => props.sessionSopName,
   (n) => {
     sopName.value = n
-  },
-)
-
-watch(
-  () => props.mode,
-  (m) => {
-    if (m) mode.value = m
   },
 )
 
@@ -61,8 +45,6 @@ const baseDetail = ref<SopDetail | null>(null)
 const baseHash = ref<string | null>(null)
 const loading = ref(false)
 
-const isCreate = computed(() => mode.value === 'create')
-
 /** 入口场景下拉项：继承专用（inherit_only）的场景不能当入口，过滤掉；当前值不在列表里也保留。 */
 const sceneOptions = computed<string[]>(() => {
   const names = (baseDetail.value?.scenes ?? [])
@@ -77,7 +59,6 @@ const sceneOptions = computed<string[]>(() => {
 watch(
   sopName,
   async (n) => {
-    mode.value = 'edit'
     baseDetail.value = null
     baseHash.value = null
     if (!n) return
@@ -117,7 +98,6 @@ watch(metaTools, (on) => {
 
 const canSave = computed(() => {
   if (saving.value || loading.value) return false
-  if (isCreate.value) return name.value.trim().length > 0
   return !!baseDetail.value
 })
 
@@ -130,66 +110,23 @@ function askDelete(): void {
 async function save(): Promise<void> {
   saving.value = true
   try {
-    const newName = name.value.trim()
-    if (!newName) return
-    const sceneName = entryScene.value.trim() || 'start'
-
-    if (isCreate.value) {
-      // 先建 sop.yaml 壳（save_scene 依赖它），再写入口 scene。
-      const spec: SopSpec = {
-        apiVersion: 2,
-        name: newName,
-        title: title.value.trim() || null,
-        description: description.value.trim() || null,
-        version: null,
-        prompt: { layout: prompt.value },
-        default_model: modelId.value || null,
+    if (!sopName.value) return
+    await patchSopMeta(
+      sopName.value,
+      {
+        title: title.value,
+        prompt: prompt.value,
+        description: description.value,
+        entry_scene: entryScene.value,
         meta_tools: metaTools.value,
         enable_invoke: enableInvoke.value,
         enable_request: enableRequest.value,
-        entry_scene: sceneName,
-      }
-      await putSop(newName, spec, null)
-
-      const entry = crypto.randomUUID()
-      await putScene(
-        newName,
-        sceneName,
-        {
-          apiVersion: 2,
-          name: sceneName,
-          title: null,
-          persona: null,
-          extends: [],
-          remove: [],
-          tools: {},
-          policies: [],
-          entry,
-          steps: [{ id: entry, type: 'user_talk', title: '开始', config: {}, next: [] }],
-        },
-        null,
-      )
-      ElMessage.success('已创建')
-      emit('saved', newName)
-    } else {
-      if (!sopName.value) return
-      await patchSopMeta(
-        sopName.value,
-        {
-          title: title.value,
-          prompt: prompt.value,
-          description: description.value,
-          entry_scene: entryScene.value,
-          meta_tools: metaTools.value,
-          enable_invoke: enableInvoke.value,
-          enable_request: enableRequest.value,
-          default_model: modelId.value ?? '',
-        },
-        baseHash.value,
-      )
-      ElMessage.success('已保存')
-      emit('saved', sopName.value)
-    }
+        default_model: modelId.value ?? '',
+      },
+      baseHash.value,
+    )
+    ElMessage.success('已保存')
+    emit('saved', sopName.value)
   } catch (e) {
     const status = (e as { status?: number }).status
     ElMessage.error(
@@ -212,7 +149,7 @@ async function save(): Promise<void> {
           <input
             v-model="name"
             class="rs-name"
-            :disabled="!isCreate"
+            disabled
             placeholder="SOP 名字（等于目录名，建好后不能改）"
           />
 
@@ -284,13 +221,12 @@ async function save(): Promise<void> {
 
     <div class="rs-foot">
       <button
-        v-if="!isCreate"
         class="ds-btn ds-btn--danger"
         :disabled="!sopName"
         @click="askDelete"
       >删除</button>
       <button class="ds-btn ds-btn--primary" :disabled="!canSave" @click="save">
-        {{ saving ? (isCreate ? '创建中…' : '保存中…') : isCreate ? '创建' : '保存' }}
+        {{ saving ? '保存中…' : '保存' }}
       </button>
     </div>
   </div>

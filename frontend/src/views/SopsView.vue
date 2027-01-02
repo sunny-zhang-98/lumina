@@ -8,7 +8,13 @@
 import { computed, ref, watch } from 'vue'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
-import { listSops, getSopDetail, putSop, putScene, deleteSop, type SceneSopMeta } from '@/api/sop'
+import {
+  listSops,
+  getSopDetail,
+  createSop as createSopApi,
+  deleteSop,
+  type SceneSopMeta,
+} from '@/api/sop'
 import { fetchProviders, fetchTools } from '@/api/chat'
 import { useChatSession } from '@/stores/session'
 import { useSopManager } from '@/stores/sopManager'
@@ -108,40 +114,8 @@ async function createSop(): Promise<void> {
   } catch {
     return
   }
-  const sceneName = 'start'
   try {
-    await putSop(
-      name,
-      {
-        apiVersion: 2,
-        name,
-        prompt: { layout: '你是助手' },
-        meta_tools: false,
-        enable_invoke: false,
-        enable_request: false,
-        entry_scene: sceneName,
-      },
-      null,
-    )
-
-    const entry = crypto.randomUUID()
-    await putScene(
-      name,
-      sceneName,
-      {
-        apiVersion: 2,
-        name: sceneName,
-        title: null,
-        persona: null,
-        extends: [],
-        remove: [],
-        tools: {},
-        policies: [],
-        entry,
-        steps: [{ id: entry, type: 'user_talk', title: '开始', config: {}, next: [] }],
-      },
-      null,
-    )
+    await createSopApi(name)
 
     ElMessage.success(`已建 SOP \`${name}\`（含入口场景 start）`)
     await loadSops()

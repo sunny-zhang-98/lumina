@@ -51,7 +51,7 @@ import {
 } from '@/api/chat'
 import { ChatSessions } from '@/api/chatSessions'
 import { runStateToMessages } from '@/api/runStateToMessage'
-import { getSop } from '@/api/flow'
+import { getSopDetail } from '@/api/sop'
 import { toUiMessages } from '@/utils/messageShape'
 import { ElMessage } from 'element-plus'
 
@@ -330,7 +330,7 @@ export const useChatSession = defineStore('session', () => {
       // 没有 meta_tools。读失败就退回「用名字显示 / 当作没开元工具」。
       if (sopName.value) {
         const name = sopName.value
-        getSop(name)
+        getSopDetail(name)
           .then(d => {
             // 期间用户可能又切走了，别把结果写到新会话头上。
             if (sopName.value !== name) return

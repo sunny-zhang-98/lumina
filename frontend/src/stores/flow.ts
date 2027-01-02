@@ -220,7 +220,7 @@ export const useFlowStore = defineStore('flow', () => {
     type: import('@/api/sop').StepType
     title: string
     config: Record<string, unknown>
-    next: { scene: string | null; node: string | null }[] | null
+    next: { scene: string | null; node: string | null; op?: string | null }[] | null
   }): Promise<boolean> {
     if (!sopName || !stepId) return false
     try {

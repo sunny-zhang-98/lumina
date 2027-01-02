@@ -43,13 +43,13 @@ const TYPE_LABEL: Record<StepType, string> = {
   user_talk: '用户对话',
   send_command: '发指令',
   tool_call: '调用工具',
-} as Record<StepType, string>
+}
 
 const TYPE_ICON: Record<StepType, string> = {
   user_talk: 'user',
   send_command: 'chat',
   tool_call: 'tools',
-} as Record<StepType, string>
+}
 
 function typeIcon(n: FlowChainNode): string {
   return TYPE_ICON[n.type] ?? 'box'
