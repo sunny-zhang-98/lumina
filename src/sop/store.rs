@@ -78,7 +78,6 @@ fn read_all_policies(
 
 /// 全量校验：场景自身 + 能力引用 + 跨场景连线。
 fn full_check(
-    sop: &SopSpec,
     scenes: &IndexMap<String, SceneSpec>,
     tools: &IndexMap<String, ToolSpec>,
     policies: &IndexMap<String, PolicySpec>,
@@ -94,7 +93,7 @@ fn full_check(
         ));
     }
     if errs.is_empty() {
-        errs.extend(validate::validate_cross_scene(sop, scenes));
+        errs.extend(validate::validate_cross_scene(scenes));
     }
     if errs.is_empty() {
         Ok(())
@@ -128,7 +127,7 @@ pub fn save_sop(
     if errs.is_empty() {
         if let Ok(scenes) = read_all_scenes(root, &spec.name) {
             if !scenes.is_empty() {
-                errs.extend(validate::validate_cross_scene(spec, &scenes));
+                errs.extend(validate::validate_cross_scene(&scenes));
             }
         }
     }
@@ -171,7 +170,6 @@ pub fn save_scene(
         .join("scenes")
         .join(format!("{}.yaml", spec.name));
 
-    let sop = read_spec(root, sop_name)?;
     let mut scenes = read_all_scenes(root, sop_name)?;
 
     if let Some(expected) = expect_hash {
@@ -185,7 +183,7 @@ pub fn save_scene(
     scenes.insert(spec.name.clone(), spec.clone());
     let tools = read_all_tools(root, sop_name)?;
     let policies = read_all_policies(root, sop_name)?;
-    full_check(&sop, &scenes, &tools, &policies)?;
+    full_check(&scenes, &tools, &policies)?;
 
     let text = serde_yaml::to_string(spec)
         .map_err(|e| StoreError::Other(format!("序列化失败: {e}")))?;
@@ -255,7 +253,7 @@ pub fn rename_scene(
 
     let tools = read_all_tools(root, sop_name)?;
     let policies = read_all_policies(root, sop_name)?;
-    full_check(&sop, &scenes, &tools, &policies)?;
+    full_check(&scenes, &tools, &policies)?;
 
     let scenes_dir = root.join(sop_name).join("scenes");
 
@@ -293,7 +291,7 @@ pub fn remove_scene(root: &Path, sop_name: &str, scene_name: &str) -> Result<(),
     scenes.shift_remove(scene_name);
     let tools = read_all_tools(root, sop_name)?;
     let policies = read_all_policies(root, sop_name)?;
-    full_check(&sop, &scenes, &tools, &policies)?;
+    full_check(&scenes, &tools, &policies)?;
 
     let yaml = root
         .join(sop_name)

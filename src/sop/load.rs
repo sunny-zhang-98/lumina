@@ -321,7 +321,7 @@ fn load_one(dir: &Path, dir_name: &str, yaml: &Path) -> Result<LoadedSop, Vec<St
         &scene_specs,
         &policy_specs.keys().cloned().collect::<HashSet<_>>(),
     ));
-    errs.extend(validate::validate_cross_scene(&spec, &scene_specs));
+    errs.extend(validate::validate_cross_scene(&scene_specs));
 
     // 场景继承展开
     let scene_map: HashMap<String, SceneSpec> = scene_specs

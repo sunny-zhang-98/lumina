@@ -336,10 +336,7 @@ pub fn validate_capability(
 }
 
 /// 跨 scene 校验：连线引用的 scene / node 存在性 + 自动环检测。
-pub fn validate_cross_scene(
-    sop: &SopSpec,
-    scenes: &indexmap::IndexMap<String, SceneSpec>,
-) -> Vec<String> {
+pub fn validate_cross_scene(scenes: &indexmap::IndexMap<String, SceneSpec>) -> Vec<String> {
     let mut errs = Vec::new();
 
     let entry_by_scene: HashMap<&str, Uuid> = scenes
@@ -384,7 +381,6 @@ pub fn validate_cross_scene(
         check_cross_cycle(scenes, &entry_by_scene, &mut errs);
     }
 
-    let _ = sop;
     errs
 }
 
